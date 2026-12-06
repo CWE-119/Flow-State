@@ -1,0 +1,192 @@
+mod app;
+mod assistant;
+mod audio;
+mod connections;
+mod dashboard;
+mod learning;
+mod notes;
+mod theme;
+mod views;
+mod widgets;
+use anyhow::{Context, Result};
+use clap::{Parser, Subcommand};
+use std::path::PathBuf;
+#[derive(Parser)]
+#[command(
+    name = "focusflow",
+    version,
+    about = "Local-first Rust workspace for notes, focus, diagrams, and AI assistance"
+)]
+struct Args {
+    /// Native workspace database. Defaults to a separate native user-data directory.
+    #[arg(long)]
+    db: Option<PathBuf>,
+    #[command(subcommand)]
+    command: Option<Action>,
+}
+#[derive(Subcommand)]
+enum Action {
+    /// Copy an Electron or native workspace into a NEW database; source is untouched.
+    Migrate {
+        source: PathBuf,
+        destination: PathBuf,
+    },
+    /// Check the native database and print record counts.
+    Check,
+    /// Export selected notes in a portable JSON bundle.
+    Share {
+        #[arg(long, required = true, value_delimiter = ',')]
+        notes: Vec<i64>,
+        output: PathBuf,
+    },
+    /// Import a portable sharing bundle without overwriting existing notes.
+    Import { input: PathBuf },
+    /// Create and verify a SQLite backup at a NEW destination.
+    Backup { output: PathBuf },
+    /// Execute an explicitly selected sandboxed text-transform plugin.
+    Plugin {
+        manifest: PathBuf,
+        input: PathBuf,
+        output: PathBuf,
+    },
+    /// Run a complete isolated storage/command/plugin smoke test.
+    Smoke,
+}
+fn default_path() -> Result<PathBuf> {
+    Ok(
+        directories::ProjectDirs::from("org", "FocusFlow", "FocusFlow Native")
+            .context("Could not locate user data directory; pass --db")?
+            .data_local_dir()
+            .join("workspace.db"),
+    )
+}
+fn main() -> Result<()> {
+    let args = Args::parse();
+    if let Some(Action::Migrate {
+        source,
+        destination,
+    }) = &args.command
+    {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&focusflow_storage::migrate_copy(source, destination)?)?
+        );
+        return Ok(());
+    }
+    if let Some(Action::Plugin {
+        manifest,
+        input,
+        output,
+    }) = &args.command
+    {
+        anyhow::ensure!(
+            std::fs::metadata(input)?.len() <= focusflow_domain::MAX_TEXT as u64,
+            "Input too large"
+        );
+        let plugin = focusflow_plugins::Plugin::load(manifest)?;
+        focusflow_storage::write_new_file(
+            output,
+            plugin
+                .transform(&std::fs::read_to_string(input)?)?
+                .as_bytes(),
+        )?;
+        return Ok(());
+    }
+    if matches!(args.command, Some(Action::Smoke)) {
+        return smoke();
+    }
+    let path = args.db.unwrap_or(default_path()?);
+    match args.command {
+        Some(Action::Check) => {
+            anyhow::ensure!(
+                path.is_file(),
+                "Workspace does not exist: {}",
+                path.display()
+            );
+            let store = focusflow_storage::Store::open(&path)?;
+            store.check()?;
+            let w = store.workspace()?;
+            println!(
+                "Integrity OK: {} notes, {} tasks, {} cards, {} drawings",
+                w.notes.len(),
+                w.tasks.len(),
+                w.cards.len(),
+                w.drawings.len()
+            );
+        }
+        Some(Action::Share { notes, output }) => {
+            let mut s = focusflow_application::Service::open(&path)?;
+            s.execute(focusflow_application::Command::ExportBundle {
+                ids: notes,
+                path: output,
+            })?;
+        }
+        Some(Action::Import { input }) => {
+            let mut s = focusflow_application::Service::open(&path)?;
+            s.execute(focusflow_application::Command::ImportBundle(input))?;
+        }
+        Some(Action::Backup { output }) => {
+            focusflow_storage::Store::open(&path)?.backup(&output)?
+        }
+        None => {
+            let options = eframe::NativeOptions {
+                viewport: eframe::egui::ViewportBuilder::default()
+                    .with_title("FocusFlow · Native Workspace")
+                    .with_inner_size([1360., 900.])
+                    .with_min_inner_size([900., 600.]),
+                ..Default::default()
+            };
+            eframe::run_native(
+                "FocusFlow",
+                options,
+                Box::new(move |cc| Ok(Box::new(app::App::new(cc, path)))),
+            )
+            .map_err(|e| anyhow::anyhow!("Desktop startup failed: {e}"))?;
+        }
+        _ => unreachable!(),
+    }
+    Ok(())
+}
+fn smoke() -> Result<()> {
+    let dir = std::env::temp_dir().join(format!("focusflow-smoke-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&dir)?;
+    let result = (|| -> Result<()> {
+        let path = dir.join("workspace.db");
+        let mut service = focusflow_application::Service::open(&path)?;
+        let events = service.execute(focusflow_application::Command::SaveNote(
+            focusflow_domain::Note {
+                title: "Smoke note".into(),
+                content: focusflow_domain::diagrams::TEMPLATES[0].1.into(),
+                ..Default::default()
+            },
+        ))?;
+        let id = events
+            .iter()
+            .find_map(|e| {
+                if let focusflow_application::Event::NoteSaved(n) = e {
+                    Some(n.id)
+                } else {
+                    None
+                }
+            })
+            .context("No saved note")?;
+        service.execute(focusflow_application::Command::ExportBundle {
+            ids: vec![id],
+            path: dir.join("share.json"),
+        })?;
+        service.execute(focusflow_application::Command::Backup(
+            dir.join("backup.db"),
+        ))?;
+        drop(service);
+        let store = focusflow_storage::Store::open(&path)?;
+        store.check()?;
+        anyhow::ensure!(
+            store.note(id)?.content == focusflow_domain::diagrams::TEMPLATES[0].1,
+            "Diagram changed in round trip"
+        );
+        println!("PASS: create, persist, share, verified backup, reopen, lossless ASCII diagram");
+        Ok(())
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    result
+}

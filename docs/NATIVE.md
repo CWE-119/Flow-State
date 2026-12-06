@@ -1,0 +1,52 @@
+# Native Rust development build
+
+The new `crates/` workspace runs without React, Electron, Node, or a local web server. The existing application remains available while native parity is completed. This is a development build, not a finished replacement release. See [the prioritized platform plan](PLATFORM_PLAN.md).
+
+## Run and validate
+
+```sh
+cargo run -p focusflow-desktop -- --db /path/to/native-workspace.db
+cargo test --workspace --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo fmt --all -- --check
+cargo run -p focusflow-desktop -- smoke
+```
+
+Use Rust 1.92 or newer (required by the locked dependency set). This checkout is validated on Rust 1.99.1; the lower declared toolchain compatibility has not been tested. Linux builds need the usual native windowing/graphics dependencies and ALSA development libraries for optional audio input. No microphone is opened until Start is selected.
+
+## Migrate safely
+
+Close the old app before migrating when possible. Use a **new destination**:
+
+```sh
+cargo run -p focusflow-desktop -- migrate /path/to/electron.db /path/to/native-copy.db
+cargo run -p focusflow-desktop -- --db /path/to/native-copy.db check
+cargo run -p focusflow-desktop -- --db /path/to/native-copy.db
+```
+
+Migration uses SQLite backup, validates table counts and database integrity, and refuses overwrites. Native startup refuses an original legacy database; migrate a copy first. Keep the original and a separate backup until you have verified your own content.
+
+## Available in the native build
+
+- Familiar FOCUS dashboard and theme palette, stopwatch, task/reminder entry, activity grid.
+- Markdown notes, folders, SQLite full-text search, autosave, recovered drafts, revisions, native text clipboard.
+- Study workspaces, readings, workload-bounded plans, source notes, spaced recall, workspace-attributed focus time.
+- Canvas LMS and Google Calendar import; optional alerts while running. A failed partial fetch does not replace existing deadlines.
+- Configurable OpenAI-compatible, Ollama and Anthropic streaming adapters. Context is explicitly chosen and output can be copied or saved for review.
+- Freehand boards with undo/redo and JSON clipboard; ASCII diagram templates and lossless text/SVG export.
+- Selected-note bundles, Markdown export, verified SQLite backup and copy migration.
+- Explicit WebAssembly text-transform plugins with output preview and bounded execution.
+
+## Connections
+
+Use Connections in the clock card or Settings. Profiles store configuration, not secret values. Supply credentials for the session or name an environment variable. Do not paste credentials into shared notes or commit them. Canvas uses a token; Google supports an access token, a configured refresh-token flow, or API keys for public calendars. The application does not yet implement a complete interactive OAuth authorization wizard.
+
+Network adapters are covered by fixture/mock tests; those are not proof of successful access to your institution or account. Local notes, plans, timer and recall work without any connection. Notifications require the app to be running; there is no background system scheduler yet.
+
+## Plugin example
+
+Load `examples/plugins/ascii-uppercase/plugin.json` in Plugins. Its WAT module transforms selected input and cannot import host/WASI functions. ABI version 1 exports memory, `alloc(i32) -> i32`, and `transform(ptr, len) -> i64` with output pointer in the high 32 bits and length in the low 32 bits. Manifests declare `selected-text`; the host enforces a 16 MiB memory ceiling, fuel budget, and input/output limits. Results require an explicit copy or save action.
+
+## Remaining compatibility work
+
+Do not delete the React app yet. Native Markdown rendering does not match the old rich editor in every feature; legacy drawing arrays and all annotation types are preserved in migration but are not fully editable natively. Math/Mermaid, attachments, task categories, GitHub continuity, full ASCII catalog search, cross-device conflict resolution, and realtime sharing still need work. Exported note bundles do not bundle external files. Exact UI parity and accessibility still require workflow and visual review across screen sizes. The native app is not claimed to be faster until benchmarked.

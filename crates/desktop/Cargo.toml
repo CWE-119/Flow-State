@@ -1,0 +1,33 @@
+[package]
+name = "focusflow-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "focusflow"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+focusflow-domain.workspace = true
+focusflow-storage.workspace = true
+focusflow-application.workspace = true
+focusflow-ai.workspace = true
+focusflow-plugins.workspace = true
+focusflow-integrations.workspace = true
+eframe = { version = "0.33", default-features = false, features = ["default_fonts", "glow", "wayland", "x11", "accesskit"] }
+rfd = "0.18"
+notify-rust = "4"
+cpal = "0.16"
+rustfft = "6"
+directories = "6"
+clap = { version = "4", features = ["derive"] }
+pulldown-cmark = "0.13"
+
+[dev-dependencies]
+tempfile.workspace = true

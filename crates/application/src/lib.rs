@@ -1,0 +1,292 @@
+//! Shared command boundary used by the desktop and CLI. Storage stays on its worker thread.
+use anyhow::{Context, Result, ensure};
+use focusflow_domain::*;
+use focusflow_storage::{Store, write_new_file};
+use std::{
+    path::PathBuf,
+    sync::mpsc::{self, Receiver, Sender},
+    thread,
+};
+
+#[derive(Debug, Clone)]
+pub enum Command {
+    Refresh,
+    SaveReminder(Reminder),
+    ImportDeadlines {
+        scope: String,
+        items: Vec<Deadline>,
+    },
+    SaveProject(study::Project),
+    SaveReading(study::Reading),
+    PlanStudy {
+        workspace: String,
+        deadline_id: Option<String>,
+        title: String,
+        end: String,
+        minutes: i64,
+        budget: i64,
+    },
+    CompleteStep {
+        id: String,
+        completed: bool,
+    },
+    LinkNote {
+        workspace: String,
+        note: i64,
+    },
+    ProjectNotes(String),
+    Search(String),
+    SaveNote(Note),
+    DeleteNote {
+        id: i64,
+        revision: i64,
+    },
+    SaveDraft(Note),
+    CreateFolder(String),
+    SaveTask(Task),
+    CreateCard {
+        question: String,
+        answer: String,
+        note_id: Option<i64>,
+    },
+    ReviewCard {
+        id: String,
+        revision: i64,
+        grade: Grade,
+    },
+    SaveDrawing(Drawing),
+    SaveSession {
+        seconds: i64,
+        workspace: Option<String>,
+    },
+    Backup(PathBuf),
+    ExportBundle {
+        ids: Vec<i64>,
+        path: PathBuf,
+    },
+    ImportBundle(PathBuf),
+    ExportMarkdown {
+        ids: Vec<i64>,
+        path: PathBuf,
+    },
+    Versions(i64),
+    SetSetting {
+        key: String,
+        value: String,
+    },
+    GetSetting(String),
+    Changes,
+}
+#[derive(Debug, Clone)]
+pub enum Event {
+    Workspace(Workspace),
+    Search(Vec<Note>),
+    NoteSaved(Note),
+    DrawingSaved(i64),
+    Drafts(Vec<Note>),
+    Versions(Vec<Note>),
+    Setting { key: String, value: Option<String> },
+    Changes(Vec<Change>),
+    Info(String),
+    Error(String),
+    Ready,
+    SessionSaved,
+    ProjectNotes(Vec<i64>),
+}
+pub struct Service {
+    store: Store,
+}
+impl Service {
+    pub fn open(path: &std::path::Path) -> Result<Self> {
+        Ok(Self {
+            store: Store::open(path)?,
+        })
+    }
+    pub fn execute(&mut self, command: Command) -> Result<Vec<Event>> {
+        let mut events = Vec::new();
+        let mut refresh = true;
+        match command {
+            Command::Refresh => {}
+            Command::SaveReminder(r) => self.store.save_reminder(&r)?,
+            Command::ImportDeadlines { scope, items } => {
+                self.store.import_deadlines(&scope, &items)?;
+                events.push(Event::Info(format!("Synced {} deadlines", items.len())));
+            }
+            Command::SaveProject(p) => self.store.save_project(&p)?,
+            Command::SaveReading(r) => self.store.save_reading(&r)?,
+            Command::PlanStudy {
+                workspace,
+                deadline_id,
+                title,
+                end,
+                minutes,
+                budget,
+            } => {
+                self.store.plan_study(
+                    &workspace,
+                    deadline_id.as_deref(),
+                    &title,
+                    &end,
+                    minutes,
+                    budget,
+                )?;
+                events.push(Event::Info(
+                    "Study plan created within your daily workload budget".into(),
+                ));
+            }
+            Command::CompleteStep { id, completed } => self.store.complete_step(&id, completed)?,
+            Command::LinkNote { workspace, note } => self.store.link_note(&workspace, note)?,
+            Command::ProjectNotes(workspace) => {
+                events.push(Event::ProjectNotes(self.store.project_notes(&workspace)?));
+                refresh = false;
+            }
+            Command::Search(q) => {
+                events.push(Event::Search(self.store.notes(&q)?));
+                refresh = false;
+            }
+            Command::SaveNote(n) => {
+                events.push(Event::NoteSaved(self.store.save_note(&n)?));
+                refresh = false;
+            }
+            Command::DeleteNote { id, revision } => {
+                self.store.delete_note(id, revision)?;
+                events.push(Event::Info(
+                    "Note moved to recovery storage; full backups preserve its related records"
+                        .into(),
+                ));
+            }
+            Command::SaveDraft(n) => {
+                self.store.save_draft(&n)?;
+                refresh = false;
+            }
+            Command::CreateFolder(n) => self.store.create_folder(&n)?,
+            Command::SaveTask(t) => self.store.save_task(&t)?,
+            Command::CreateCard {
+                question,
+                answer,
+                note_id,
+            } => self.store.create_card(&question, &answer, note_id)?,
+            Command::ReviewCard {
+                id,
+                revision,
+                grade,
+            } => self.store.review_card(&id, revision, grade)?,
+            Command::SaveDrawing(d) => {
+                events.push(Event::DrawingSaved(self.store.save_drawing(&d)?))
+            }
+            Command::SaveSession { seconds, workspace } => {
+                self.store
+                    .save_project_session(seconds, workspace.as_deref())?;
+                events.push(Event::SessionSaved);
+                events.push(Event::Info("Focus session saved".into()));
+            }
+            Command::Backup(path) => {
+                self.store.backup(&path)?;
+                events.push(Event::Info(format!("Verified backup: {}", path.display())));
+                refresh = false;
+            }
+            Command::ExportBundle { ids, path } => {
+                let bundle = self.store.bundle(&ids)?;
+                write_new_file(&path, &serde_json::to_vec_pretty(&bundle)?)?;
+                events.push(Event::Info(format!(
+                    "Shared {} notes to {}. External URLs are references, not bundled files.",
+                    ids.len(),
+                    path.display()
+                )));
+                refresh = false;
+            }
+            Command::ImportBundle(path) => {
+                ensure!(
+                    std::fs::metadata(&path)?.len() <= 32 * 1024 * 1024,
+                    "Share bundle exceeds 32 MiB"
+                );
+                let value: ShareBundle = serde_json::from_slice(&std::fs::read(path)?)?;
+                let ids = self.store.import_bundle(&value)?;
+                events.push(Event::Info(format!(
+                    "Imported {} notes; existing notes were not overwritten",
+                    ids.len()
+                )));
+            }
+            Command::ExportMarkdown { ids, path } => {
+                self.store.export_markdown(&ids, &path)?;
+                events.push(Event::Info(format!(
+                    "Markdown and annotation sidecars exported to {}",
+                    path.display()
+                )));
+                refresh = false;
+            }
+            Command::Versions(id) => {
+                events.push(Event::Versions(self.store.versions(id)?));
+                refresh = false;
+            }
+            Command::SetSetting { key, value } => {
+                self.store.set_setting(&key, &value)?;
+                events.push(Event::Info("Settings saved".into()));
+                refresh = false;
+            }
+            Command::GetSetting(key) => {
+                let value = self.store.setting(&key)?;
+                events.push(Event::Setting { key, value });
+                refresh = false;
+            }
+            Command::Changes => {
+                events.push(Event::Changes(self.store.changes()?));
+                refresh = false;
+            }
+        }
+        if refresh {
+            events.push(Event::Workspace(self.store.workspace()?));
+        }
+        Ok(events)
+    }
+}
+pub struct Worker {
+    pub commands: Sender<Command>,
+    pub events: Receiver<Event>,
+}
+impl Worker {
+    pub fn spawn(path: PathBuf, wake: impl Fn() + Send + 'static) -> Self {
+        let (commands, rx) = mpsc::channel();
+        let (tx, events) = mpsc::channel();
+        thread::spawn(move || {
+            let mut service = match Service::open(&path) {
+                Ok(s) => s,
+                Err(e) => {
+                    let _ = tx.send(Event::Error(format!("Could not open workspace: {e:#}")));
+                    wake();
+                    return;
+                }
+            };
+            let startup = (|| -> Result<()> {
+                tx.send(Event::Workspace(service.store.workspace()?))
+                    .context("UI closed")?;
+                tx.send(Event::Drafts(service.store.drafts()?))
+                    .context("UI closed")?;
+                tx.send(Event::Ready).context("UI closed")?;
+                Ok(())
+            })();
+            if let Err(e) = startup {
+                let _ = tx.send(Event::Error(e.to_string()));
+            }
+            wake();
+            while let Ok(command) = rx.recv() {
+                match service.execute(command) {
+                    Ok(events) => {
+                        for event in events {
+                            if tx.send(event).is_err() {
+                                return;
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        if tx.send(Event::Error(format!("{e:#}"))).is_err() {
+                            return;
+                        }
+                    }
+                }
+                wake();
+            }
+        });
+        Self { commands, events }
+    }
+}

@@ -1,0 +1,192 @@
+use super::*;
+use focusflow_domain::study::{Project, Reading, StudyStep};
+impl Store {
+    pub fn reminders(&self) -> Result<Vec<Reminder>> {
+        Ok(self.db.prepare("SELECT id,title,COALESCE(description,''),COALESCE(dueDate,''),completed FROM reminders ORDER BY completed,dueDate")?.query_map([],|r|Ok(Reminder{id:r.get(0)?,title:r.get(1)?,description:r.get(2)?,due_date:r.get(3)?,completed:r.get(4)?}))?.collect::<rusqlite::Result<_>>()?)
+    }
+    pub fn save_reminder(&mut self, value: &Reminder) -> Result<()> {
+        validate_title(&value.title)?;
+        ensure!(value.description.len() <= 4000, "Description too long");
+        ensure!(
+            Deadline {
+                end: value.due_date.clone(),
+                ..Default::default()
+            }
+            .due_at()
+            .is_some(),
+            "Use YYYY-MM-DD or an ISO timestamp for the reminder"
+        );
+        if value.id == 0 {
+            self.db.execute(
+                "INSERT INTO reminders(title,description,dueDate,completed) VALUES(?1,?2,?3,?4)",
+                params![
+                    value.title,
+                    value.description,
+                    value.due_date,
+                    value.completed
+                ],
+            )?;
+        } else {
+            ensure!(self.db.execute("UPDATE reminders SET title=?1,description=?2,dueDate=?3,completed=?4 WHERE id=?5",params![value.title,value.description,value.due_date,value.completed,value.id])?==1,"Reminder no longer exists");
+        }
+        Ok(())
+    }
+    pub fn deadlines(&self) -> Result<Vec<Deadline>> {
+        Ok(self.db.prepare("SELECT id,title,COALESCE(context,''),source,start,end,url FROM deadlines ORDER BY end")?.query_map([],|r|Ok(Deadline{id:r.get(0)?,title:r.get(1)?,context:r.get(2)?,source:r.get(3)?,start:r.get(4)?,end:r.get(5)?,url:r.get(6)?}))?.collect::<rusqlite::Result<_>>()?)
+    }
+    pub fn import_deadlines(&mut self, scope: &str, items: &[Deadline]) -> Result<()> {
+        ensure!(
+            !scope.is_empty() && scope.len() <= 1000 && items.len() <= 100_000,
+            "Invalid sync batch"
+        );
+        let mut ids = std::collections::HashSet::new();
+        for item in items {
+            validate_title(&item.title)?;
+            ensure!(item.due_at().is_some(), "Invalid deadline date");
+            ensure!(
+                ["canvas", "google"].contains(&item.source.as_str()),
+                "Invalid provider"
+            );
+            ensure!(ids.insert(&item.id), "Duplicate provider event");
+        }
+        let tx = self.db.transaction()?;
+        let previous = tx
+            .prepare("SELECT deadline_id FROM native_provider_items WHERE scope=?1")?
+            .query_map([scope], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for id in previous {
+            if !ids.contains(&id) {
+                tx.execute("DELETE FROM deadlines WHERE id=?1", [id])?;
+            }
+        }
+        for item in items {
+            tx.execute("INSERT INTO deadlines(id,title,context,source,start,end,url) VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(id) DO UPDATE SET title=excluded.title,context=excluded.context,start=excluded.start,end=excluded.end,url=excluded.url,updatedAt=CURRENT_TIMESTAMP",params![item.id,item.title,item.context,item.source,item.start,item.end,item.url])?;
+            tx.execute(
+                "INSERT OR IGNORE INTO native_provider_items VALUES(?1,?2)",
+                params![scope, item.id],
+            )?;
+        }
+        tx.execute(
+            "INSERT OR REPLACE INTO native_settings VALUES(?1,?2)",
+            params![format!("sync.last.{scope}"), Utc::now().to_rfc3339()],
+        )?;
+        record(&tx, "deadlines", scope, "sync")?;
+        tx.commit()?;
+        Ok(())
+    }
+    pub fn activity(&self) -> Result<Vec<FocusDay>> {
+        Ok(self.db.prepare("SELECT date,COALESCE(SUM(duration),0),COUNT(*) FROM history WHERE action='focus_session' GROUP BY date ORDER BY date")?.query_map([],|r|Ok(FocusDay{date:r.get(0)?,minutes:r.get(1)?,sessions:r.get(2)?}))?.collect::<rusqlite::Result<_>>()?)
+    }
+    pub fn learning(&self) -> Result<(Vec<Project>, Vec<StudyStep>, Vec<Reading>)> {
+        let projects = self
+            .db
+            .prepare("SELECT id,name,kind,description FROM workspaces ORDER BY name")?
+            .query_map([], |r| {
+                Ok(Project {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    kind: r.get(2)?,
+                    description: r.get(3)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        let steps=self.db.prepare("SELECT id,workspaceId,deadlineId,title,date,minutes,completed,targetEnd FROM study_steps ORDER BY date")?.query_map([],|r|Ok(StudyStep{id:r.get(0)?,workspace_id:r.get(1)?,deadline_id:r.get(2)?,title:r.get(3)?,date:r.get(4)?,minutes:r.get(5)?,completed:r.get(6)?,target_end:r.get(7)?}))?.collect::<rusqlite::Result<_>>()?;
+        let readings = self
+            .db
+            .prepare(
+                "SELECT id,workspaceId,title,url,completed FROM readings ORDER BY completed,title",
+            )?
+            .query_map([], |r| {
+                Ok(Reading {
+                    id: r.get(0)?,
+                    workspace_id: r.get(1)?,
+                    title: r.get(2)?,
+                    url: r.get(3)?,
+                    completed: r.get(4)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok((projects, steps, readings))
+    }
+    pub fn save_project(&mut self, value: &Project) -> Result<()> {
+        validate_title(&value.name)?;
+        ensure!(
+            ["course", "research", "engineering"].contains(&value.kind.as_str()),
+            "Choose course, research, or engineering"
+        );
+        ensure!(value.description.len() <= 4000, "Description too long");
+        let id = if value.id.is_empty() {
+            Uuid::new_v4().to_string()
+        } else {
+            value.id.clone()
+        };
+        self.db.execute("INSERT INTO workspaces(id,name,kind,description,createdAt) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(id) DO UPDATE SET name=excluded.name,kind=excluded.kind,description=excluded.description",params![id,value.name,value.kind,value.description,Utc::now().to_rfc3339()])?;
+        Ok(())
+    }
+    pub fn save_reading(&mut self, value: &Reading) -> Result<()> {
+        validate_title(&value.title)?;
+        ensure!(
+            value.url.starts_with("https://") || value.url.starts_with("http://"),
+            "Use an HTTP or HTTPS source URL"
+        );
+        ensure!(value.url.len() <= 4000, "URL too long");
+        let id = if value.id.is_empty() {
+            Uuid::new_v4().to_string()
+        } else {
+            value.id.clone()
+        };
+        self.db.execute("INSERT INTO readings(id,workspaceId,title,url,completed) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(id) DO UPDATE SET title=excluded.title,url=excluded.url,completed=excluded.completed",params![id,value.workspace_id,value.title,value.url,value.completed])?;
+        Ok(())
+    }
+    pub fn plan_study(
+        &mut self,
+        workspace: &str,
+        deadline_id: Option<&str>,
+        title: &str,
+        end: &str,
+        minutes: i64,
+        budget: i64,
+    ) -> Result<()> {
+        validate_title(title)?;
+        let end_date = NaiveDate::parse_from_str(end, "%Y-%m-%d")
+            .context("Use YYYY-MM-DD for the study deadline")?;
+        let today = chrono::Local::now().date_naive();
+        let tx = self.db.transaction()?;
+        let existing=tx.prepare("SELECT date,SUM(minutes) FROM study_steps WHERE completed=0 AND date>=?1 GROUP BY date")?.query_map([today.to_string()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let existing = existing
+            .into_iter()
+            .map(|(d, m)| Ok((NaiveDate::parse_from_str(&d, "%Y-%m-%d")?, m)))
+            .collect::<Result<Vec<_>>>()?;
+        let plan = study::plan(today, end_date, minutes, budget, &existing)?;
+        for (date, amount) in plan {
+            tx.execute("INSERT INTO study_steps(id,workspaceId,deadlineId,title,date,minutes,targetEnd) VALUES(?1,?2,?3,?4,?5,?6,?7)",params![Uuid::new_v4().to_string(),workspace,deadline_id,title,date.to_string(),amount,end])?;
+        }
+        record(&tx, "study_plan", workspace, "create")?;
+        tx.commit()?;
+        Ok(())
+    }
+    pub fn complete_step(&mut self, id: &str, completed: bool) -> Result<()> {
+        ensure!(
+            self.db.execute(
+                "UPDATE study_steps SET completed=?1 WHERE id=?2",
+                params![completed, id]
+            )? == 1,
+            "Study block no longer exists"
+        );
+        Ok(())
+    }
+    pub fn link_note(&mut self, workspace: &str, note: i64) -> Result<()> {
+        self.db.execute(
+            "INSERT OR IGNORE INTO workspace_notes(workspaceId,noteId) VALUES(?1,?2)",
+            params![workspace, note],
+        )?;
+        Ok(())
+    }
+    pub fn project_notes(&self, workspace: &str) -> Result<Vec<i64>> {
+        Ok(self
+            .db
+            .prepare("SELECT noteId FROM workspace_notes WHERE workspaceId=?1")?
+            .query_map([workspace], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+}

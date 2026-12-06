@@ -70,3 +70,13 @@ Thumbs.db
 # Build cache
 *.tsbuildinfo
 .cache
+
+# Rust desktop and local architecture caches
+/target/
+graphify-out/cache/
+graphify-out/manifest.json
+graphify-out/.*
+*.sqlite-wal
+*.sqlite-shm
+*.db-wal
+*.db-shm

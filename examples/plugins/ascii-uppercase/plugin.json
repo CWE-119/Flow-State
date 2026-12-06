@@ -1,0 +1,9 @@
+{
+  "id": "focusflow.ascii-uppercase",
+  "name": "Uppercase ASCII",
+  "version": "1.0.0",
+  "api_version": 1,
+  "description": "Uppercase ASCII letters while preserving whitespace and UTF-8 diagram characters. Runs without filesystem or network access.",
+  "module": "plugin.wat",
+  "permissions": ["selected-text"]
+}

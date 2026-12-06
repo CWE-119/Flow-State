@@ -22,6 +22,10 @@ imports and GitHub sync need your own provider credentials and internet access.
 [Calendar setup](#connect-your-calendars) · [Backups and sync](#backups-and-device-sync) ·
 [Run from source](#run-from-source)
 
+## Native Rust development
+
+An egui desktop implementation is now available in `crates/`. See [native build and safe migration instructions](docs/NATIVE.md) and the [prioritized learning-platform plan](docs/PLATFORM_PLAN.md). It uses a separate database or a verified migration copy. Native parity is still in progress; the installation guide below describes the existing Electron application.
+
 ## Get started
 
 ### Install the desktop app

@@ -1,0 +1,17 @@
+[package]
+name = "focusflow-application"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+focusflow-domain.workspace = true
+focusflow-storage.workspace = true
+focusflow-ai.workspace = true
+focusflow-plugins.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
