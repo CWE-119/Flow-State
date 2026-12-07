@@ -1,3 +1,4 @@
+use chrono::Timelike;
 use eframe::egui::{self, Color32, RichText};
 use focusflow_application::{Command, Event, Worker};
 use focusflow_domain::*;
@@ -7,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     Home,
     Notes,
@@ -22,7 +23,7 @@ pub enum Page {
     Graph,
 }
 pub struct App {
-    pub theme_index: usize,
+    pub appearance: crate::appearance::Appearance,
     pub settings_section: crate::views::SettingsSection,
     pub explorer: crate::explorer::Explorer,
     pub reader: crate::reader::Reader,
@@ -90,10 +91,8 @@ pub struct App {
     pub plugin_busy: bool,
     pub background_tx: mpsc::Sender<Background>,
     pub background_rx: mpsc::Receiver<Background>,
-    palette: bool,
-    palette_notes_only: bool,
-    palette_focus: bool,
-    pub(crate) palette_query: String,
+    pub command_palette: crate::shortcuts::CommandPalette,
+    pub dashboard: crate::dashboard::Dashboard,
     pub font_size: f32,
 }
 pub enum Background {
@@ -104,12 +103,11 @@ impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, path: PathBuf) -> Self {
         let ctx = cc.egui_ctx.clone();
         crate::theme::install_fonts(&ctx);
-        crate::theme::apply(&ctx, 0);
         let wake = ctx.clone();
         let worker = Worker::spawn(path.clone(), move || wake.request_repaint());
         let (background_tx, background_rx) = mpsc::channel();
         let app = Self {
-            theme_index: 0,
+            appearance: crate::appearance::Appearance::new(&ctx),
             settings_section: Default::default(),
             explorer: Default::default(),
             reader: Default::default(),
@@ -189,15 +187,14 @@ impl App {
             plugin_busy: false,
             background_tx,
             background_rx,
-            palette: false,
-            palette_notes_only: false,
-            palette_focus: false,
-            palette_query: String::new(),
+            command_palette: Default::default(),
+            dashboard: Default::default(),
             font_size: 16.,
         };
         app.send(Command::GetSetting("ai.providers".into()));
         app.send(Command::GetSetting("plugin.paths".into()));
         app.send(Command::GetSetting("ui.theme".into()));
+        app.send(Command::GetSetting("ui.theme.source".into()));
         app.send(Command::GetSetting("calendar.connections".into()));
         app
     }
@@ -423,13 +420,7 @@ impl App {
                 }
                 Event::Setting { key, value } => {
                     if let Some(value) = value {
-                        if key == "ui.theme"
-                            && let Some(index) =
-                                crate::theme::themes().iter().position(|t| t.name == value)
-                        {
-                            self.theme_index = index;
-                            crate::theme::apply(ctx, index);
-                        }
+                        self.appearance.restore(&key, &value);
                         if key == "calendar.connections"
                             && let Ok(connections) = serde_json::from_str(&value)
                         {
@@ -541,110 +532,12 @@ impl App {
         }
         self.quick_open(ctx);
     }
-    pub fn open_palette(&mut self, notes_only: bool) {
-        self.palette = true;
-        self.palette_notes_only = notes_only;
-        self.palette_focus = true;
-        self.palette_query.clear();
-    }
-    fn quick_open(&mut self, ctx: &egui::Context) {
-        if !self.palette {
-            return;
-        }
-        let mut open = true;
-        let mut command = None;
-        let mut note = None;
-        egui::Window::new(if self.palette_notes_only {
-            "Open note"
-        } else {
-            "Commands"
-        })
-        .id(egui::Id::new("workspace-quick-open"))
-        .anchor(egui::Align2::CENTER_TOP, egui::vec2(0., 88.))
-        .open(&mut open)
-        .collapsible(false)
-        .resizable(false)
-        .default_width(440.)
-        .show(ctx, |ui| {
-            let response = ui.add(
-                egui::TextEdit::singleline(&mut self.palette_query)
-                    .hint_text(if self.palette_notes_only {
-                        "Type a note title"
-                    } else {
-                        "Find a command or note"
-                    })
-                    .char_limit(240)
-                    .desired_width(f32::INFINITY),
-            );
-            if std::mem::take(&mut self.palette_focus) {
-                response.request_focus();
-            }
-            let enter = (response.has_focus() || response.lost_focus())
-                && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            let query = self.palette_query.trim().to_lowercase();
-            let matches = |title: &str| title.to_lowercase().contains(&query);
-            let mut first_command = None;
-            let mut first_note = None;
-            if !self.palette_notes_only {
-                for (name, page) in [
-                    ("New note", Page::Notes),
-                    ("Tasks", Page::Tasks),
-                    ("Study workspaces", Page::Learning),
-                    ("Canvas", Page::Canvas),
-                    ("ASCII diagrams", Page::Diagrams),
-                    ("Share and backups", Page::Sharing),
-                    ("AI connections", Page::Settings),
-                ] {
-                    if matches(name) {
-                        first_command.get_or_insert((name, page));
-                        if ui.add(egui::Button::new(name).frame(false)).clicked() {
-                            command = Some((name, page));
-                        }
-                    }
-                }
-            }
-            for n in self
-                .workspace
-                .notes
-                .iter()
-                .filter(|n| matches(&n.title))
-                .take(10)
-            {
-                first_note.get_or_insert(n.id);
-                if ui.add(egui::Button::new(&n.title).frame(false)).clicked() {
-                    note = Some(n.id);
-                }
-            }
-            if first_command.is_none() && first_note.is_none() {
-                ui.label(RichText::new("No matches").weak());
-            }
-            if enter && command.is_none() && note.is_none() {
-                if self.palette_notes_only || (!query.is_empty() && first_note.is_some()) {
-                    note = first_note;
-                } else {
-                    command = first_command;
-                }
-            }
-        });
-        self.palette = open && command.is_none() && note.is_none();
-        if let Some((label, page)) = command {
-            self.page = page;
-            if label == "New note" {
-                self.open_note(0);
-            }
-            if label == "AI connections" {
-                self.settings_section = crate::views::SettingsSection::Ai;
-            }
-        }
-        if let Some(id) = note {
-            self.open_note(id);
-        }
-    }
 }
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.events(ctx);
+        self.appearance.refresh(ctx);
         self.autosave_board(ctx);
         if ctx.input(|i| i.viewport().close_requested())
             && (!self.pending_forms.is_empty()
@@ -661,59 +554,7 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.want_close = true;
         }
-        // egui's logical matching can accept extra Shift on a plain shortcut.
-        // Consume navigation chords before their unshifted editing counterparts.
-        let navigation = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
-        if ctx.input_mut(|i| i.consume_key(navigation, egui::Key::D)) {
-            self.page = Page::Home;
-        }
-        if ctx.input_mut(|i| i.consume_key(navigation, egui::Key::N)) {
-            self.page = Page::Notes;
-        }
-        if ctx.input_mut(|i| i.consume_key(navigation, egui::Key::B)) {
-            self.page = Page::Canvas;
-        }
-        if ctx.input_mut(|i| i.consume_key(navigation, egui::Key::T)) {
-            self.cycle_theme(ctx);
-        }
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S)) {
-            if self.page == Page::Canvas {
-                self.save_board();
-            } else {
-                self.save();
-            }
-        }
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::N)) {
-            self.open_note(0);
-        }
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::K)) {
-            if self.palette && !self.palette_notes_only {
-                self.palette = false;
-            } else {
-                self.open_palette(false);
-            }
-        }
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::P)) {
-            if self.palette && self.palette_notes_only {
-                self.palette = false;
-            } else {
-                self.open_palette(true);
-            }
-        }
-        if matches!(self.page, Page::Notes | Page::Graph)
-            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::B))
-        {
-            self.explorer.toggle_panel(ctx.content_rect().width());
-        }
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::J)) {
-            self.assistant.open = !self.assistant.open;
-        }
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::E)) {
-            self.start_editing();
-        }
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            self.palette = false;
-        }
+        self.shortcuts(ctx);
         if self.dirty()
             && !self.saving
             && !self.deleting_note
@@ -750,14 +591,23 @@ impl eframe::App for App {
                             ui.visuals().weak_text_color()
                         },
                     );
-                    ui.add(egui::Label::new(RichText::new(&self.status).small()).truncate())
-                        .on_hover_text(&self.status);
+                    let timer = self.timer_started.is_some() || !self.timer_elapsed.is_zero();
+                    let status_width =
+                        (ui.available_width() - if timer { 205. } else { 125. }).max(20.);
+                    ui.add_sized(
+                        [status_width, 18.],
+                        egui::Label::new(RichText::new(&self.status).small())
+                            .halign(egui::Align::Min)
+                            .truncate(),
+                    )
+                    .on_hover_text(&self.status);
                     let pending = self.saving
                         || self.board_inflight.is_some()
                         || !self.pending_forms.is_empty();
                     let draft = self.dirty() || self.board_dirty;
-                    if pending || draft {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        self.timer_indicator(ui);
+                        if pending || draft {
                             ui.label(
                                 RichText::new(if pending {
                                     "Saving…"
@@ -767,16 +617,19 @@ impl eframe::App for App {
                                 .small()
                                 .weak(),
                             );
-                        });
-                    }
+                        }
+                    });
                 });
             });
-        self.workspace_header(ctx);
+        let reading_focus = self.page == Page::Notes && self.has_editor && self.reader.focus_mode;
+        if !reading_focus {
+            self.workspace_header(ctx);
+        }
         self.poll_connections(ctx);
-        if self.assistant.open {
+        if !reading_focus && self.assistant.open {
             self.assistant_panel(ctx);
         }
-        if matches!(self.page, Page::Notes | Page::Graph) {
+        if !reading_focus && matches!(self.page, Page::Notes | Page::Graph) {
             self.notes_sidebar(ctx);
         }
         egui::CentralPanel::default()
@@ -804,8 +657,18 @@ impl eframe::App for App {
         self.handwriting_window(ctx);
         self.dialogs(ctx);
         self.dashboard_dialogs(ctx);
-        if self.dirty() || self.timer_started.is_some() || self.page == Page::Home {
+        if self.dirty() {
             ctx.request_repaint_after(Duration::from_millis(250));
+        }
+        if let Some(start) = self.timer_started {
+            let millis = (self.timer_elapsed + start.elapsed()).subsec_millis();
+            ctx.request_repaint_after(Duration::from_millis(u64::from(1000 - millis)));
+        } else if self.page == Page::Home {
+            let now = chrono::Local::now();
+            let millis = now.second() * 1000 + now.nanosecond() / 1_000_000;
+            ctx.request_repaint_after(Duration::from_millis(u64::from(
+                60_000_u32.saturating_sub(millis).max(1),
+            )));
         }
     }
 }

@@ -1,14 +1,17 @@
 use crate::{
     app::{App, Page},
     document::{self, Document},
+    shortcuts::{self, Action},
     theme,
 };
 use eframe::egui::{self, RichText};
+use egui::text::{CCursor, CCursorRange};
 use std::{collections::HashSet, sync::Arc};
 
 #[derive(Default)]
 pub struct Reader {
     pub editing: bool,
+    pub focus_mode: bool,
     pub templates: bool,
     editing_focus: bool,
     cached: Option<Arc<Document>>,
@@ -72,7 +75,61 @@ const TEMPLATES: &[Template] = &[
     },
 ];
 
+const MARKDOWN_INSERTS: &[(&str, &str, &str, &str)] = &[
+    ("Bold", "**", "text", "**"),
+    ("Italic", "*", "text", "*"),
+    ("Heading", "\n\n## ", "Section title", "\n"),
+    ("Note link", "[[", "Note title", "]]"),
+    ("Web link", "[", "link text", "](https://example.com)"),
+    ("Task", "\n- [ ] ", "Task", "\n"),
+    ("Equation", "\n\n$$\n", "E = mc^2", "\n$$\n\n"),
+    ("Code block", "\n\n```\n", "code", "\n```\n\n"),
+    (
+        "Table",
+        "\n\n| ",
+        "Column",
+        " | Value |\n| --- | --- |\n|  |  |\n\n",
+    ),
+];
+
+fn insert_markdown(
+    text: &mut String,
+    cursor: CCursorRange,
+    prefix: &str,
+    example: &str,
+    suffix: &str,
+) -> CCursorRange {
+    let range = cursor.as_sorted_char_range();
+    let byte_at = |character| {
+        text.char_indices()
+            .nth(character)
+            .map_or(text.len(), |(i, _)| i)
+    };
+    let bytes = byte_at(range.start)..byte_at(range.end);
+    let selected = &text[bytes.clone()];
+    let body = if selected.is_empty() {
+        example
+    } else {
+        selected
+    };
+    let start = if bytes.start == text.len() {
+        text.chars().count()
+    } else {
+        range.start
+    } + prefix.chars().count();
+    let end = start + body.chars().count();
+    let replacement = format!("{prefix}{body}{suffix}");
+    text.replace_range(bytes, &replacement);
+    CCursorRange::two(CCursor::new(start), CCursor::new(end))
+}
+
 impl App {
+    pub fn toggle_reading_focus(&mut self) {
+        if self.page == Page::Notes && self.has_editor {
+            self.reader.focus_mode = !self.reader.focus_mode;
+        }
+    }
+
     pub fn read_note(&mut self, ui: &mut egui::Ui) {
         if self.deleting_note {
             ui.spinner();
@@ -90,19 +147,45 @@ impl App {
             } else {
                 format!("Notes / {parent}")
             };
-            let path_width = (ui.available_width() - 200.).max(60.);
+            let path_width = (ui.available_width() - 200.).max(40.);
             ui.add_sized(
                 [path_width, 28.],
-                egui::Label::new(RichText::new(path).small().weak()).truncate(),
+                egui::Label::new(RichText::new(path).small().weak())
+                    .halign(egui::Align::Min)
+                    .truncate(),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.menu_button("Note", |ui| {
+                    if !self.reader.focus_mode
+                        && ui
+                            .add(
+                                egui::Button::new("Reading focus")
+                                    .shortcut_text(shortcuts::hint(ui.ctx(), Action::Focus)),
+                            )
+                            .clicked()
+                    {
+                        self.toggle_reading_focus();
+                        ui.close();
+                    }
+                    if !self.reader.focus_mode {
+                        ui.separator();
+                    }
                     if self.note_actions(ui) {
                         self.changed();
                     }
                 });
-                if ui.button("Edit").on_hover_text("Ctrl/Cmd+E").clicked() {
+                if ui
+                    .button("Edit")
+                    .on_hover_text(shortcuts::hint(ui.ctx(), Action::Edit))
+                    .clicked()
+                {
                     self.start_editing();
+                }
+                if self.reader.focus_mode {
+                    if ui.button("Exit focus").on_hover_text("Esc").clicked() {
+                        self.toggle_reading_focus();
+                    }
+                    return;
                 }
                 if doc.headings().next().is_some() {
                     ui.menu_button("Outline", |ui| {
@@ -293,7 +376,7 @@ impl App {
                     state.store(ctx, title.id);
                     self.reader.editing_focus = false;
                 }
-                egui::ScrollArea::vertical()
+                let source_id = egui::ScrollArea::vertical()
                     .max_height(height)
                     .show(ui, |ui| {
                         let output = egui::TextEdit::multiline(&mut self.editor.content)
@@ -319,7 +402,9 @@ impl App {
                                 .take(range.len())
                                 .collect();
                         }
-                    });
+                        output.response.id
+                    })
+                    .inner;
                 ui.horizontal_wrapped(|ui| {
                     let label = if self.saving { "Saving…" } else { "Done" };
                     if ui
@@ -328,14 +413,40 @@ impl App {
                     {
                         finish = true;
                     }
-                    if ui.button("Capture handwriting").clicked() {
-                        self.handwriting.open = true;
-                    }
-                    ui.label(
-                        RichText::new("Markdown · [[Note links]] · $Equations$")
-                            .small()
-                            .weak(),
-                    );
+                    ui.menu_button("Insert", |ui| {
+                        for &(label, prefix, example, suffix) in MARKDOWN_INSERTS {
+                            if ui.button(label).clicked() {
+                                let mut state =
+                                    egui::TextEdit::load_state(ctx, source_id).unwrap_or_default();
+                                let cursor = state.cursor.char_range().unwrap_or_else(|| {
+                                    CCursorRange::one(CCursor::new(
+                                        self.editor.content.chars().count(),
+                                    ))
+                                });
+                                let mut undo = state.undoer();
+                                undo.add_undo(&(cursor, self.editor.content.clone()));
+                                let inserted = insert_markdown(
+                                    &mut self.editor.content,
+                                    cursor,
+                                    prefix,
+                                    example,
+                                    suffix,
+                                );
+                                state.cursor.set_char_range(Some(inserted));
+                                undo.add_undo(&(inserted, self.editor.content.clone()));
+                                state.set_undoer(undo);
+                                state.store(ctx, source_id);
+                                changed = true;
+                                self.reader.editing_focus = true;
+                                ui.close();
+                            }
+                        }
+                        ui.separator();
+                        if ui.button("Capture handwriting").clicked() {
+                            self.handwriting.open = true;
+                            ui.close();
+                        }
+                    });
                 });
             });
         if changed {
@@ -438,10 +549,7 @@ impl App {
         match matches.as_slice() {
             [id] => self.open_note(*id),
             [] => self.fail(format!("Note link not found: {title}")),
-            _ => {
-                self.open_palette(true);
-                self.palette_query = title.into();
-            }
+            _ => self.find_notes(title),
         }
     }
 }
@@ -466,6 +574,20 @@ fn reading_column(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn markdown_insert_wraps_a_unicode_selection_and_preserves_surroundings() {
+        let mut text = "before π微 after".to_owned();
+        let cursor = CCursorRange::two(CCursor::new(9), CCursor::new(7));
+        let selected = insert_markdown(&mut text, cursor, "**", "text", "**");
+        assert_eq!(text, "before **π微** after");
+        assert_eq!(selected.as_sorted_char_range(), 9..11);
+
+        let cursor = CCursorRange::one(CCursor::new(text.chars().count()));
+        let selected = insert_markdown(&mut text, cursor, " [[", "Proof", "]]");
+        assert_eq!(text, "before **π微** after [[Proof]]");
+        assert_eq!(selected.as_sorted_char_range(), 22..27);
+    }
     use focusflow_domain::{Note, Workspace};
     #[test]
     fn opening_notes_enters_reader_and_edit_keeps_the_rendered_page() {

@@ -51,7 +51,7 @@ Load `examples/plugins/ascii-uppercase/plugin.json` in Plugins. Its WAT module t
 
 Click a folder to expand or collapse its branch. Right-click a folder to create a note or subfolder inside it. Search retains the folder path for each matching note. Use the arrow keys to navigate a focused tree and Enter to open a note. Ctrl/Cmd+P opens a note by title, and Ctrl/Cmd+B hides or shows the Explorer.
 
-Notes always open as rendered pages. **Edit** or Ctrl/Cmd+E opens a separate source window and updates the reading view as you type. **Outline** jumps to sections. Use `[[Note title]]` for a link, `[[Folder/Note title|label]]` to disambiguate titles, and **Backlinks** to see notes that link to the page. **Note** holds properties, history, recall card creation, capture, copying, and Trash. **Theme → Graphite** selects a dark palette.
+Notes always open as rendered pages. **Edit** or Ctrl/Cmd+E opens a separate source window and updates the reading view as you type. In that window, **Insert** formats your selection or adds Markdown for a link, equation, table, or other block. **Outline** jumps to sections. Use `[[Note title]]` for a link, `[[Folder/Note title|label]]` to disambiguate titles, and **Backlinks** to see notes that link to the page. **Note** holds properties, history, recall card creation, capture, copying, and Trash. **Note → Reading focus** hides the workspace chrome. Press Escape or use **Exit focus** to return.
 
 Inline `$…$` and display `$$…$$` math render using RaTeX. Long or unsupported formulas retain copyable source. Tables, tasks, code blocks, quotes, and external HTTP(S) links render in the note. The reader caches parsed documents and renders bounded equation textures off the GUI thread. [RaTeX documentation](https://github.com/erweixin/RaTeX)
 
@@ -70,14 +70,31 @@ Open the templates from the Notes landing page or **Note → New from template**
 ### Handwriting capture
 
 1. Run [Ollama](https://docs.ollama.com/capabilities/vision) on your device with an installed vision model. The app accepts a local model name or an existing loopback Ollama profile.
-2. Choose **Note → Capture handwriting** to pick a PNG or JPEG. From Canvas, choose **Transcribe ink** to use the current board’s freehand strokes.
+2. Choose **Note → Capture handwriting** or press Ctrl/Cmd+Shift+H to pick a PNG or JPEG. From Canvas, choose **Transcribe ink** to use the current board’s freehand strokes.
 3. Select **Transcribe locally**, review the editable Markdown against the source, then copy it, create a note, or append it to the current note.
 
 The app sends just the prepared image and transcription prompt to the loopback endpoint. Use a locally downloaded model and de-identified educational material. Accuracy depends on the model, handwriting, and image quality. API fixtures verify the request and streaming response. Live recognition was not tested with an installed vision model.
 
+## Keyboard and appearance
+
+Open **More → Commands & shortcuts**, press F1, or press Ctrl/Cmd+K. Search by command, shortcut, or note title. Use ↑ and ↓ to select a result and Enter to run it. Ctrl/Cmd+P searches note titles alone.
+
+| Shortcut | Action |
+| --- | --- |
+| Ctrl/Cmd+Shift+D / N / B | Open Focus, Notes, or Canvas |
+| Ctrl/Cmd+B | Toggle the Explorer in Notes or the note graph |
+| Ctrl/Cmd+Shift+F | Toggle reading focus in an open note |
+| Ctrl/Cmd+Shift+J / R | Quick-add a task or create a reminder |
+| Ctrl/Cmd+Shift+Space | Start or pause the focus timer |
+| Ctrl/Cmd+Shift+S | Save the current focus session |
+
+Expand Tasks or Reminders in place using the card’s expand control. Press Escape to collapse it. The timer status appears at the bottom of the workspace while running or paused.
+
+Choose **More → Appearance** to use a bundled workspace palette, follow the system’s light or dark preference, or match Omarchy colors. On Linux, System reads the desktop Settings portal on Wayland and X11. Omarchy reads the active palette under `$XDG_STATE_HOME/omarchy/current/theme/colors.toml` (normally under `~/.local/state`) or the older XDG config location. The app refreshes the chosen desktop appearance automatically and uses your workspace palette when no desktop preference is available. [XDG Settings portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Settings.html) · [Omarchy theme format](https://learn.omacom.io/books/2/pages/92)
+
 ## Drawing canvas
 
-Open **Tools → Canvas** or press Ctrl/Cmd+Shift+B. The canvas opens the most recently saved board on its first visit. Use **Open board** to switch boards. **Draw**, **Erase**, **Text**, and **Select** use the same D, E, T, and V shortcuts as the React canvas. Scroll to zoom and middle-drag or use **Pan** to move the view. Select a text or image object to edit its position, size, or rotation. Use **Copy board** or **Copy object**, then paste onto a canvas. SVG is for sharing and printing, while Board JSON retains editable objects.
+Open **Canvas** or press Ctrl/Cmd+Shift+B. The canvas opens the most recently saved board on its first visit. Use **Open board** to switch boards. **Draw**, **Erase**, **Text**, and **Select** use the same D, E, T, and V shortcuts as the React canvas. Scroll to zoom and middle-drag or use **Pan** to move the view. Select a text or image object to edit its position, size, or rotation. Use **Copy board** or **Copy object**, then paste onto a canvas. SVG is for sharing and printing, while Board JSON retains editable objects.
 
 Legacy React drawings open as editable copies and keep the original record intact. The first edit autosaves as a new native board. Native copies subsequently save to their own record. PNG and JPEG images render when embedded in the drawing. External image references remain in Board JSON and need a local embedded replacement to export SVG. Legacy strokes use their original sampled points with round joins, so their curves can differ from the original smoothing.
 

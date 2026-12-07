@@ -406,16 +406,26 @@ impl Document {
                 }
                 Block::Math(value) => crate::math::show(ui, value, true),
                 Block::Table(rows) => {
+                    let columns = rows.first().map_or(1, |row| row.len().max(1));
+                    let gap = 18.;
+                    let cell_width = ((ui.available_width() + gap) / columns as f32 - gap).max(98.);
                     egui::ScrollArea::horizontal()
                         .id_salt(("reading-table", index))
                         .show(ui, |ui| {
                             egui::Grid::new(("table", index))
+                                .num_columns(columns)
+                                .min_col_width(cell_width)
+                                .max_col_width(cell_width)
                                 .striped(true)
-                                .spacing([18., 8.])
+                                .spacing([gap, 8.])
                                 .show(ui, |ui| {
                                     for row in rows {
                                         for cell in row {
-                                            ui.vertical(|ui| inline(ui, cell, &mut target));
+                                            ui.allocate_ui_with_layout(
+                                                egui::vec2(cell_width, 0.),
+                                                egui::Layout::top_down(egui::Align::Min),
+                                                |ui| inline(ui, cell, &mut target),
+                                            );
                                         }
                                         ui.end_row();
                                     }
@@ -527,6 +537,42 @@ fn inline(ui: &mut egui::Ui, line: &[Ink], target: &mut Option<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn table_keeps_measurement_labels_and_values_on_a_single_line() {
+        let context = egui::Context::default();
+        let doc = Document::parse(
+            "| Trial | Length (m) | Period (s) |\n| --- | --- | --- |\n| A | 0.25 | 1.00 |",
+        );
+        let render = || {
+            context.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(470., 400.),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        doc.show(ui, &mut Default::default(), None, true);
+                    });
+                },
+            )
+        };
+        let _ = render();
+        let output = render();
+        for label in ["Trial", "Length (m)", "Period (s)", "0.25", "1.00"] {
+            assert!(
+                output.shapes.iter().any(|shape| {
+                    matches!(&shape.shape, egui::Shape::Text(text)
+                    if text.galley.job.text == label && text.galley.rows.len() == 1)
+                }),
+                "table cell wraps or is missing: {label}"
+            );
+        }
+    }
+
     #[test]
     fn headings_record_nested_extent_and_wikilinks_keep_alias() {
         let doc = Document::parse(

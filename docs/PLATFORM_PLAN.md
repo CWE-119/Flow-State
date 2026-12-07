@@ -22,7 +22,7 @@ Do not build separate applications for each audience. Use workspace kinds, templ
 
 - Compare native screenshots and keyboard workflows with the React reference at several sizes. Preserve layout, themes, clipboard behavior, selection, navigation, and focus. Exact parity is an acceptance goal, not a claim about the current prototype.
 - Migrate by verified SQLite copy, including WAL data and unknown tables. Never upgrade the original Electron database in place. Test cancellation, disk-full failure, schema errors, and restore.
-- Finish native coverage of existing annotations, canvas PNG export, note attachments, math, Mermaid, categories, and GitHub continuity before making Rust the default distribution.
+- Finish native coverage of existing annotations, canvas PNG export, note attachments, Mermaid, categories, and GitHub continuity before making Rust the default distribution.
 - Save acknowledgements must control form resets. Maintain drafts, conflict messages, revisions, and recoverable deletes. Test close-during-save and concurrent edits.
 - Test access with keyboard only, screen readers, high contrast, scaling, and non-Latin input. Font appearance is not accessibility validation.
 
@@ -38,6 +38,7 @@ Do not build separate applications for each audience. Use workspace kinds, templ
 ### P2 — Depth for technical learning and research
 
 - The Notes reader uses a single rendered page with a separate editing window. The Explorer organizes pages, the Outline navigates headings, and backlinks show incoming references. Keep note-specific actions in the Note menu and work planning in Study.
+- The native command picker shares its bindings with keyboard dispatch. Reading focus, expandable planning cards, and the persistent timer indicator bring common web workflows into the desktop layout. Workspace palettes, the Linux desktop preference, and Omarchy colors use the same native style tokens.
 - Native templates cover clinical concepts, design decisions, lab work, proofs, and paper review. Each uses one Markdown document model with sections, equations, tables, and links. Keep source URLs and page references beside claims.
 - Capture selected photos or canvas ink for local handwriting transcription. Review the editable output before inserting it. Validation with real vision models and diverse handwriting remains a separate task.
 - Source library: DOI and BibTeX/RIS import/export, attachment ownership, citation keys, duplicate detection, PDF page anchors and annotations. Preserve offline access and export metadata.

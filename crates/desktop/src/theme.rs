@@ -7,6 +7,18 @@ pub struct Theme {
     pub name: String,
     pub colors: BTreeMap<String, String>,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Palette {
+    pub background: Color32,
+    pub foreground: Color32,
+    pub muted: Color32,
+    pub muted_text: Color32,
+    pub accent: Color32,
+    pub border: Color32,
+    pub selection: Color32,
+    pub activity: [Color32; 4],
+    pub dark: bool,
+}
 pub fn themes() -> &'static [Theme] {
     static THEMES: OnceLock<Vec<Theme>> = OnceLock::new();
     THEMES.get_or_init(|| {
@@ -14,7 +26,29 @@ pub fn themes() -> &'static [Theme] {
     })
 }
 impl Theme {
-    pub fn color(&self, key: &str) -> Color32 {
+    pub fn palette(&self) -> Palette {
+        let background = self.color("background");
+        let foreground = self.color("foreground");
+        let accent = self.color("primary");
+        Palette {
+            background,
+            foreground,
+            accent,
+            muted: self.color("muted"),
+            muted_text: self.color("muted-foreground"),
+            border: self.color("border"),
+            selection: surface(background, accent, 0.18),
+            activity: [
+                self.color("contribution-low"),
+                self.color("contribution-medium"),
+                self.color("contribution-high"),
+                self.color("contribution-max"),
+            ],
+            dark: background.intensity() < 0.45,
+        }
+    }
+
+    fn color(&self, key: &str) -> Color32 {
         let parts = self
             .colors
             .get(key)
@@ -64,27 +98,27 @@ pub fn install_fonts(ctx: &egui::Context) {
     }
     ctx.set_fonts(fonts);
 }
-pub fn apply(ctx: &egui::Context, index: usize) {
-    let theme = &themes()[index % themes().len()];
-    let bg = theme.color("background");
-    let fg = theme.color("foreground");
-    let border = theme.color("border");
+pub fn apply(ctx: &egui::Context, theme: Palette) {
+    let bg = theme.background;
+    let fg = theme.foreground;
+    let border = theme.border;
+    let mode = if theme.dark {
+        egui::Theme::Dark
+    } else {
+        egui::Theme::Light
+    };
     let mut style = egui::Style {
-        visuals: if bg.intensity() < 0.45 {
-            egui::Visuals::dark()
-        } else {
-            egui::Visuals::light()
-        },
+        visuals: mode.default_visuals(),
         ..Default::default()
     };
     style.visuals.panel_fill = bg;
     style.visuals.window_fill = bg;
     style.visuals.extreme_bg_color = bg;
-    style.visuals.faint_bg_color = theme.color("muted");
+    style.visuals.faint_bg_color = theme.muted;
     style.visuals.override_text_color = Some(fg);
-    style.visuals.weak_text_color = Some(theme.color("muted-foreground"));
-    style.visuals.hyperlink_color = theme.color("primary");
-    style.visuals.selection.bg_fill = theme.color("primary").gamma_multiply(0.15);
+    style.visuals.weak_text_color = Some(theme.muted_text);
+    style.visuals.hyperlink_color = theme.accent;
+    style.visuals.selection.bg_fill = theme.selection;
     style.visuals.selection.stroke = egui::Stroke::new(1.0f32, fg);
     style.visuals.window_corner_radius = egui::CornerRadius::same(9);
     style.visuals.menu_corner_radius = egui::CornerRadius::same(7);
@@ -103,9 +137,9 @@ pub fn apply(ctx: &egui::Context, index: usize) {
         widget.bg_stroke = egui::Stroke::new(1.0f32, border);
         widget.fg_stroke = egui::Stroke::new(1.4f32, fg);
     }
-    style.visuals.widgets.hovered.bg_fill = theme.color("muted");
-    style.visuals.widgets.hovered.weak_bg_fill = theme.color("muted");
-    style.visuals.widgets.active.bg_fill = theme.color("muted");
+    style.visuals.widgets.hovered.bg_fill = theme.muted;
+    style.visuals.widgets.hovered.weak_bg_fill = theme.muted;
+    style.visuals.widgets.active.bg_fill = theme.muted;
     style.spacing.item_spacing = egui::vec2(8., 8.);
     style.spacing.button_padding = egui::vec2(11., 6.);
     style.spacing.interact_size = egui::vec2(30., 30.);
@@ -122,7 +156,8 @@ pub fn apply(ctx: &egui::Context, index: usize) {
         egui::TextStyle::Heading,
         FontId::new(28., FontFamily::Name("Display".into())),
     );
-    ctx.set_style(style);
+    ctx.set_style_of(mode, style);
+    ctx.set_theme(mode);
 }
 pub fn display(text: impl Into<String>, size: f32) -> RichText {
     RichText::new(text).font(FontId::new(size, FontFamily::Name("Display".into())))

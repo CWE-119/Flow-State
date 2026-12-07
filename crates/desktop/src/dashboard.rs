@@ -1,5 +1,6 @@
 use crate::{
     app::{App, Page},
+    shortcuts::{self, Action},
     theme,
     widgets::{Icon, icon_button},
 };
@@ -7,15 +8,21 @@ use chrono::{Datelike, Duration as Days, Local, NaiveDate, Utc};
 use eframe::egui::{self, Color32, RichText};
 use focusflow_application::Command;
 use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PlanningCard {
+    Tasks,
+    Reminders,
+}
+
+#[derive(Default)]
+pub struct Dashboard {
+    pub expanded: Option<PlanningCard>,
+    focus_task: bool,
+    scroll_to_card: bool,
+}
+
 impl App {
-    pub fn cycle_theme(&mut self, ctx: &egui::Context) {
-        self.theme_index = (self.theme_index + 1) % theme::themes().len();
-        theme::apply(ctx, self.theme_index);
-        self.send(Command::SetSetting {
-            key: "ui.theme".into(),
-            value: theme::themes()[self.theme_index].name.clone(),
-        });
-    }
     pub fn workspace_header(&mut self, ctx: &egui::Context) {
         egui::TopBottomPanel::top("workspace_header")
             .frame(
@@ -26,7 +33,17 @@ impl App {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     let notes = matches!(self.page, Page::Notes | Page::Graph);
-                    if notes && icon_button(ui, Icon::Sidebar, "Toggle explorer").clicked() {
+                    if notes
+                        && icon_button(
+                            ui,
+                            Icon::Sidebar,
+                            &format!(
+                                "Toggle Explorer · {}",
+                                shortcuts::hint(ctx, Action::Explorer)
+                            ),
+                        )
+                        .clicked()
+                    {
                         self.explorer.toggle_panel(ctx.content_rect().width());
                     }
                     for (page, label, selected) in [
@@ -50,9 +67,9 @@ impl App {
                         let compact = ctx.content_rect().width() < 580.;
                         ui.menu_button("More", |ui| {
                             self.tools_menu(ui);
+                            self.theme_menu(ui);
                             if compact {
                                 ui.separator();
-                                self.theme_menu(ui);
                                 if ui.button("Assistant").clicked() {
                                     self.assistant.open = !self.assistant.open;
                                     ui.close();
@@ -66,7 +83,6 @@ impl App {
                         if compact {
                             return;
                         }
-                        self.theme_menu(ui);
                         if ui
                             .add(
                                 egui::Button::new("AI")
@@ -108,36 +124,6 @@ impl App {
                     .hline(ui.max_rect().x_range(), ui.min_rect().bottom() + 7., border);
             });
     }
-    pub fn theme_menu(&mut self, ui: &mut egui::Ui) {
-        ui.menu_button("Theme", |ui| {
-            for (index, theme) in theme::themes().iter().enumerate() {
-                let name = theme
-                    .name
-                    .split('-')
-                    .map(|part| {
-                        let mut chars = part.chars();
-                        chars
-                            .next()
-                            .map(|first| first.to_uppercase().chain(chars).collect::<String>())
-                            .unwrap_or_default()
-                    })
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                if ui
-                    .selectable_label(self.theme_index == index, name)
-                    .clicked()
-                {
-                    self.theme_index = index;
-                    crate::theme::apply(ui.ctx(), index);
-                    self.send(Command::SetSetting {
-                        key: "ui.theme".into(),
-                        value: theme.name.clone(),
-                    });
-                    ui.close();
-                }
-            }
-        });
-    }
     fn tools_menu(&mut self, ui: &mut egui::Ui) {
         for (label, page) in [
             ("Study & research", Page::Learning),
@@ -154,12 +140,14 @@ impl App {
                 ui.close();
             }
         }
-        if ui.button("Commands and shortcuts").clicked() {
+        if ui
+            .add(
+                egui::Button::new("Commands & shortcuts")
+                    .shortcut_text(shortcuts::hint(ui.ctx(), Action::Commands)),
+            )
+            .clicked()
+        {
             self.open_palette(false);
-            ui.close();
-        }
-        if ui.button("Capture handwriting").clicked() {
-            self.handwriting.open = true;
             ui.close();
         }
         if ui.button("Daily note").clicked() {
@@ -174,6 +162,23 @@ impl App {
             ui.close();
         }
     }
+    pub fn quick_add_task(&mut self) {
+        self.page = Page::Home;
+        if self.dashboard.expanded == Some(PlanningCard::Reminders) {
+            self.dashboard.expanded = Some(PlanningCard::Tasks);
+        }
+        self.dashboard.focus_task = true;
+    }
+
+    fn expand_planning_card(&mut self, card: PlanningCard) {
+        self.dashboard.expanded = if self.dashboard.expanded == Some(card) {
+            None
+        } else {
+            Some(card)
+        };
+        self.dashboard.scroll_to_card = true;
+    }
+
     pub fn home(&mut self, ui: &mut egui::Ui) {
         let width = ui.available_width();
         let compact = ui.clip_rect().height() < 700.;
@@ -235,11 +240,7 @@ impl App {
                                 top + egui::vec2(left + gap, 0.),
                                 available - left - gap,
                             );
-                            self.task_card(&mut right_ui, 350.);
-                            right_ui.add_space(12.);
-                            self.reminder_card(&mut right_ui, 340.);
-                            right_ui.add_space(12.);
-                            self.stats_cards(&mut right_ui);
+                            self.planning_cards(&mut right_ui, false);
                             ui.advance_cursor_after_rect(
                                 left_ui.min_rect().union(right_ui.min_rect()),
                             );
@@ -248,11 +249,7 @@ impl App {
                             ui.add_space(12.);
                             self.clock_card(ui);
                             ui.add_space(12.);
-                            self.task_card(ui, 280.);
-                            ui.add_space(12.);
-                            self.reminder_card(ui, 246.);
-                            ui.add_space(12.);
-                            self.stats_cards(ui);
+                            self.planning_cards(ui, true);
                             ui.add_space(12.);
                             self.audio_card(ui);
                         }
@@ -262,6 +259,20 @@ impl App {
                         self.study_schedule(ui);
                     });
             });
+    }
+    fn planning_cards(&mut self, ui: &mut egui::Ui, compact: bool) {
+        let height = (ui.clip_rect().height() - 110.).clamp(360., 780.);
+        match self.dashboard.expanded {
+            Some(PlanningCard::Tasks) => self.task_card(ui, height),
+            Some(PlanningCard::Reminders) => self.reminder_card(ui, height),
+            None => {
+                self.task_card(ui, if compact { 280. } else { 350. });
+                ui.add_space(12.);
+                self.reminder_card(ui, if compact { 246. } else { 340. });
+                ui.add_space(12.);
+                self.stats_cards(ui);
+            }
+        }
     }
     fn study_schedule(&mut self, ui: &mut egui::Ui) {
         let now = Utc::now();
@@ -313,6 +324,67 @@ impl App {
             });
         });
     }
+    pub fn timer_seconds(&self) -> u64 {
+        (self.timer_elapsed + self.timer_started.map(|t| t.elapsed()).unwrap_or_default()).as_secs()
+    }
+
+    pub fn toggle_timer(&mut self) {
+        if self.session_saving || !self.ready {
+            return;
+        }
+        if let Some(start) = self.timer_started.take() {
+            self.timer_elapsed += start.elapsed();
+        } else {
+            self.timer_started = Some(Instant::now());
+        }
+    }
+
+    pub fn save_timer(&mut self) {
+        let seconds = self.timer_seconds();
+        if seconds == 0 || self.session_saving || !self.ready {
+            return;
+        }
+        if let Some(start) = self.timer_started.take() {
+            self.timer_elapsed += start.elapsed();
+        }
+        self.session_saving = true;
+        self.send(Command::SaveSession {
+            seconds: seconds.min(86400) as i64,
+            workspace: self.timer_workspace.clone(),
+        });
+    }
+
+    pub fn timer_indicator(&mut self, ui: &mut egui::Ui) {
+        let seconds = self.timer_seconds();
+        if self.timer_started.is_some() || !self.timer_elapsed.is_zero() {
+            let state = if self.timer_started.is_some() {
+                "Running"
+            } else {
+                "Paused"
+            };
+            let time = if seconds >= 3600 {
+                format!(
+                    "{}:{:02}:{:02}",
+                    seconds / 3600,
+                    seconds / 60 % 60,
+                    seconds % 60
+                )
+            } else {
+                format!("{:02}:{:02}", seconds / 60, seconds % 60)
+            };
+            if ui
+                .add(
+                    egui::Button::new(RichText::new(format!("{state}  {time}")).small())
+                        .frame(false),
+                )
+                .on_hover_text("Open focus timer")
+                .clicked()
+            {
+                self.page = Page::Home;
+            }
+        }
+    }
+
     fn timer_card(&mut self, ui: &mut egui::Ui) {
         let compact = ui.clip_rect().height() < 700.;
         theme::card(ui, if compact { 24 } else { 32 }).show(ui, |ui| {
@@ -333,9 +405,7 @@ impl App {
                     );
                 });
             });
-            let elapsed =
-                self.timer_elapsed + self.timer_started.map(|t| t.elapsed()).unwrap_or_default();
-            let seconds = elapsed.as_secs();
+            let seconds = self.timer_seconds();
             if let Some(project) = self
                 .workspace
                 .projects
@@ -369,29 +439,26 @@ impl App {
                         egui::Button::new(RichText::new(label).size(14.))
                             .min_size(egui::vec2(w, 48.)),
                     )
+                    .on_hover_text(shortcuts::hint(ui.ctx(), Action::Timer))
                     .clicked()
                 {
-                    if let Some(start) = self.timer_started.take() {
-                        self.timer_elapsed += start.elapsed();
-                    } else {
-                        self.timer_started = Some(Instant::now());
-                    }
+                    self.toggle_timer();
                 }
                 if ui
                     .add_enabled_ui(seconds > 0 && !self.session_saving, |ui| {
-                        let r = icon_button(ui, Icon::Save, "Save focus session");
+                        let r = icon_button(
+                            ui,
+                            Icon::Save,
+                            &format!(
+                                "Save focus session · {}",
+                                shortcuts::hint(ui.ctx(), Action::SaveTimer)
+                            ),
+                        );
                         r.clicked()
                     })
                     .inner
                 {
-                    if let Some(start) = self.timer_started.take() {
-                        self.timer_elapsed += start.elapsed();
-                    }
-                    self.session_saving = true;
-                    self.send(Command::SaveSession {
-                        seconds: seconds.min(86400) as i64,
-                        workspace: self.timer_workspace.clone(),
-                    });
+                    self.save_timer();
                 }
                 if !self.session_saving && icon_button(ui, Icon::Reset, "Reset timer").clicked() {
                     self.timer_workspace = None;
@@ -506,9 +573,7 @@ impl App {
             ui.horizontal(|ui| {
                 theme::tracking(ui, "TODAY'S TASKS", 12., 1.2);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if icon_button(ui, Icon::Expand, "Manage tasks").clicked() {
-                        self.page = Page::Tasks;
-                    }
+                    self.planning_toggle(ui, PlanningCard::Tasks);
                     ui.label(
                         RichText::new(format!(
                             "{}/{}",
@@ -533,9 +598,13 @@ impl App {
                             );
                         });
                     }
-                    for mut task in self.workspace.tasks.clone().into_iter().take(100) {
-                        if ui.checkbox(&mut task.completed, &task.title).changed() {
-                            self.send(Command::SaveTask(task));
+                    for task in self.workspace.tasks.iter().take(100) {
+                        let mut completed = task.completed;
+                        if ui.checkbox(&mut completed, &task.title).changed() {
+                            self.send(Command::SaveTask(focusflow_domain::Task {
+                                completed,
+                                ..task.clone()
+                            }));
                         }
                     }
                 });
@@ -544,6 +613,10 @@ impl App {
                     [ui.available_width() - 80., 38.],
                     egui::TextEdit::singleline(&mut self.task.title).hint_text("Quick add task…"),
                 );
+                if std::mem::take(&mut self.dashboard.focus_task) {
+                    response.request_focus();
+                    response.scroll_to_me(Some(egui::Align::Center));
+                }
                 if icon_button(ui, Icon::Plus, "Add task").clicked()
                     || (response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
                 {
@@ -562,6 +635,7 @@ impl App {
             ui.horizontal(|ui| {
                 theme::tracking(ui, "REMINDERS", 12., 1.2);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    self.planning_toggle(ui, PlanningCard::Reminders);
                     ui.label(
                         RichText::new(format!(
                             "{}/{}",
@@ -591,10 +665,14 @@ impl App {
                             );
                         });
                     }
-                    for mut r in self.workspace.reminders.clone() {
+                    for r in &self.workspace.reminders {
                         ui.horizontal(|ui| {
-                            if ui.checkbox(&mut r.completed, &r.title).changed() {
-                                self.send(Command::SaveReminder(r.clone()));
+                            let mut completed = r.completed;
+                            if ui.checkbox(&mut completed, &r.title).changed() {
+                                self.send(Command::SaveReminder(focusflow_domain::Reminder {
+                                    completed,
+                                    ..r.clone()
+                                }));
                             }
                             ui.label(
                                 RichText::new(&r.due_date)
@@ -614,6 +692,22 @@ impl App {
                 self.reminder_open = true;
             }
         });
+    }
+    fn planning_toggle(&mut self, ui: &mut egui::Ui, card: PlanningCard) {
+        let expanded = self.dashboard.expanded == Some(card);
+        let (icon, label) = if expanded {
+            (Icon::Close, "Collapse · Esc")
+        } else {
+            (Icon::Expand, "Expand")
+        };
+        let response = icon_button(ui, icon, label);
+        if expanded && std::mem::take(&mut self.dashboard.scroll_to_card) {
+            response.scroll_to_me(Some(egui::Align::TOP));
+        }
+        if response.clicked() {
+            self.expand_planning_card(card);
+            ui.ctx().request_repaint();
+        }
     }
     fn stats_cards(&self, ui: &mut egui::Ui) {
         let today = Local::now().date_naive();
@@ -718,19 +812,19 @@ impl App {
                                     .find(|d| d.date == key)
                                     .map(|d| d.minutes)
                                     .unwrap_or(0);
-                                let theme = &theme::themes()[self.theme_index];
+                                let palette = self.appearance.palette();
                                 let color = if minutes == 0 {
-                                    theme.color("muted")
+                                    palette.muted
                                 } else {
-                                    theme.color(if minutes < 30 {
-                                        "contribution-low"
+                                    palette.activity[if minutes < 30 {
+                                        0
                                     } else if minutes < 90 {
-                                        "contribution-medium"
+                                        1
                                     } else if minutes < 180 {
-                                        "contribution-high"
+                                        2
                                     } else {
-                                        "contribution-max"
-                                    })
+                                        3
+                                    }]
                                 };
                                 let cell = egui::Rect::from_min_size(
                                     rect.min + egui::vec2(x as f32 * 16., y as f32 * 11.),

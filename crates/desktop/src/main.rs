@@ -1,4 +1,5 @@
 mod app;
+mod appearance;
 mod assistant;
 mod audio;
 mod canvas;
@@ -13,6 +14,7 @@ mod learning;
 mod math;
 mod notes;
 mod reader;
+mod shortcuts;
 mod theme;
 mod views;
 mod widgets;

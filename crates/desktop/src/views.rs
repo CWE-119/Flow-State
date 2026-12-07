@@ -448,7 +448,7 @@ impl App {
                 SettingsSection::Appearance => {
                     crate::theme::card(ui, 16).show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.horizontal(|ui| { ui.label("Theme"); self.theme_menu(ui); });
+                        self.theme_menu(ui);
                         ui.horizontal(|ui| {
                             ui.label("Editor font size");
                             ui.add(egui::Slider::new(&mut self.font_size, 12.0..=26.0));
@@ -458,13 +458,9 @@ impl App {
                         ui.label(RichText::new(self.path.display().to_string()).small().weak());
                     });
                     ui.add_space(10.);
-                    ui.collapsing("Keyboard shortcuts", |ui| {
-                        for (key, action) in [("Ctrl/Cmd+N", "New note"), ("Ctrl/Cmd+S", "Save"), ("Ctrl/Cmd+E", "Focus editor"), ("Ctrl/Cmd+K", "Commands"),
-                            ("Ctrl/Cmd+P", "Open note"),
-                            ("Ctrl/Cmd+B", "Toggle Explorer"), ("Ctrl/Cmd+J", "Assistant"), ("Ctrl/Cmd+Shift+B", "Canvas")] {
-                            ui.horizontal(|ui| { ui.monospace(key); ui.label(action); });
-                        }
-                    });
+                    if ui.button("Commands & shortcuts").clicked() {
+                        self.open_palette(false);
+                    }
                 }
                 SettingsSection::Ai => self.provider_settings(ui),
                 SettingsSection::Calendars => self.connection_settings(ui),
