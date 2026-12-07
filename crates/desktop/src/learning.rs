@@ -2,11 +2,15 @@ use crate::{
     app::{App, Page},
     theme,
 };
+use chrono::{Local, Utc};
 use eframe::egui::{self, RichText};
 use focusflow_application::{Command, Form, FormKind};
 use focusflow_domain::{
-    Card,
-    study::{PlanRequest, Project, Reading, StudyItem, StudyLink, StudyResources},
+    Card, Deadline, local_day,
+    study::{
+        MoveStudyBlock, NextAction, PlanRequest, Project, Reading, StudyItem, StudyLink,
+        StudyResources, StudyStep, next_action,
+    },
 };
 
 #[derive(Default)]
@@ -26,6 +30,8 @@ pub struct Learning {
     pub recall_workspace: Option<String>,
     pub card_workspace: Option<String>,
     pub card_edit: Option<Card>,
+    pub block_move: Option<MoveStudyBlock>,
+    pub week: crate::study_week::WeeklyReview,
     pub manage_cards: bool,
     resource_query: String,
     resources_open: bool,
@@ -53,6 +59,27 @@ pub fn pick_workspace(
         });
 }
 
+fn linked_deadline(step: &StudyStep, deadlines: &[Deadline]) -> Option<chrono::NaiveDate> {
+    let id = step.deadline_id.as_deref()?;
+    deadlines.iter().find(|item| item.id == id)?.due_day()
+}
+
+fn deadline_changed(step: &StudyStep, deadlines: &[Deadline]) -> bool {
+    step.deadline_id.is_some() && linked_deadline(step, deadlines) != local_day(&step.target_end)
+}
+
+fn move_request(step: &StudyStep, budget: i64) -> MoveStudyBlock {
+    let today = Local::now().date_naive();
+    MoveStudyBlock {
+        id: step.id.clone(),
+        original_date: step.date.clone(),
+        date: local_day(&step.date)
+            .map_or(today, |date| date.max(today))
+            .to_string(),
+        budget: budget.clamp(15, 480),
+    }
+}
+
 impl App {
     pub fn learning_view(&mut self, ui: &mut egui::Ui) {
         ui.heading("Study & research");
@@ -71,7 +98,7 @@ impl App {
             "study-project",
             &mut project,
             &self.workspace.projects,
-            "Select a workspace",
+            "All workspaces",
         );
         let selected = project.unwrap_or_default();
         if selected != self.learning.selected {
@@ -163,12 +190,13 @@ impl App {
     }
 
     fn study_plan(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Plan backwards from a deadline");
-        ui.label("Unfinished blocks across workspaces count against your daily budget.");
         if self.learning.plan_minutes == 0 {
             self.learning.plan_minutes = 120;
             self.learning.daily_budget = 60;
         }
+        self.next_study_action(ui);
+        ui.heading("Plan from a deadline");
+        ui.label("Unfinished blocks across workspaces count against your daily budget.");
         ui.horizontal_wrapped(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.learning.plan_title).hint_text("Study goal"),
@@ -243,6 +271,7 @@ impl App {
         }
         ui.separator();
         let mut focus = None;
+        let can_start = self.can_start_study_focus();
         for step in self.workspace.study_steps.iter().filter(|step| {
             self.learning.selected.is_empty() || step.workspace_id == self.learning.selected
         }) {
@@ -262,42 +291,125 @@ impl App {
                         });
                     }
                     if ui
-                        .add_enabled(
-                            !self.session_saving
-                                && self.timer_started.is_none()
-                                && self.timer_elapsed.is_zero(),
-                            egui::Button::new("Focus"),
-                        )
+                        .add_enabled(can_start, egui::Button::new("Focus"))
                         .clicked()
                     {
                         focus = Some(step.workspace_id.clone());
                     }
-                    if ui.small_button("Remove…").clicked() {
-                        self.learning.remove =
-                            Some((StudyItem::Step(step.id.clone()), step.title.clone()));
-                    }
+                    ui.menu_button("⋯", |ui| {
+                        if ui
+                            .add_enabled(
+                                !step.completed,
+                                egui::Button::new("Move to another date…"),
+                            )
+                            .clicked()
+                        {
+                            self.learning.block_move =
+                                Some(move_request(step, self.learning.daily_budget));
+                            ui.close();
+                        }
+                        if ui.button("Remove…").clicked() {
+                            self.learning.remove =
+                                Some((StudyItem::Step(step.id.clone()), step.title.clone()));
+                            ui.close();
+                        }
+                    });
                 });
-                if let Some(id) = &step.deadline_id {
-                    let actual = self
-                        .workspace
-                        .deadlines
-                        .iter()
-                        .find(|deadline| &deadline.id == id)
-                        .and_then(|deadline| deadline.due_day());
-                    if actual.map(|day| day.to_string()).as_deref() != Some(&step.target_end) {
-                        ui.label(
-                            RichText::new("Linked deadline changed. Review this block.").weak(),
-                        );
-                    }
+                if !step.completed && deadline_changed(step, &self.workspace.deadlines) {
+                    ui.label(RichText::new("Linked deadline changed. Review this block.").weak());
                 }
             });
         }
         if let Some(id) = focus {
+            self.start_study_focus(id);
+        }
+    }
+
+    fn next_study_action(&mut self, ui: &mut egui::Ui) {
+        let today = Local::now().date_naive();
+        let selected =
+            (!self.learning.selected.is_empty()).then_some(self.learning.selected.as_str());
+        let Some(action) = next_action(
+            &self.workspace.study_steps,
+            &self.workspace.cards,
+            selected,
+            today,
+            Utc::now(),
+        ) else {
+            return;
+        };
+        let mut start = None;
+        let mut recall = false;
+        let can_start = self.can_start_study_focus();
+        theme::card(ui, 12).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.strong("Next study action");
+            match action {
+                NextAction::Block(step, date) => {
+                    let when = if date < today {
+                        "Overdue"
+                    } else if date == today {
+                        "Today"
+                    } else {
+                        "Upcoming"
+                    };
+                    ui.label(format!("{} · {} min", step.title, step.minutes));
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            RichText::new(format!("{when} · {}", date.format("%a, %b %-d"))).weak(),
+                        );
+                        if deadline_changed(step, &self.workspace.deadlines) {
+                            if ui.button("Review changed deadline").clicked() {
+                                self.learning.block_move =
+                                    Some(move_request(step, self.learning.daily_budget));
+                            }
+                        } else if ui
+                            .add_enabled(can_start, egui::Button::new("Start focus"))
+                            .clicked()
+                        {
+                            start = Some(step.workspace_id.clone());
+                        }
+                    });
+                }
+                NextAction::Recall(count) => {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(if count == 1 {
+                            "1 recall card due".into()
+                        } else {
+                            format!("{count} recall cards due")
+                        });
+                        recall = ui.button("Review cards").clicked();
+                    });
+                }
+            }
+        });
+        if let Some(workspace) = start {
+            self.start_study_focus(workspace);
+        }
+        if recall {
+            self.open_scoped_recall();
+        }
+        ui.add_space(12.);
+    }
+
+    fn can_start_study_focus(&self) -> bool {
+        !self.session_saving && self.timer_started.is_none() && self.timer_elapsed.is_zero()
+    }
+
+    fn start_study_focus(&mut self, workspace: String) {
+        if self.can_start_study_focus() {
             self.timer_note = None;
-            self.timer_workspace = Some(id);
+            self.timer_workspace = Some(workspace);
             self.page = Page::Home;
             self.toggle_timer();
         }
+    }
+
+    fn open_scoped_recall(&mut self) {
+        self.learning.recall_workspace =
+            (!self.learning.selected.is_empty()).then(|| self.learning.selected.clone());
+        self.reveal_card = false;
+        self.page = Page::Study;
     }
 
     fn study_readings(&mut self, ui: &mut egui::Ui) {
@@ -378,6 +490,14 @@ impl App {
     }
 
     fn study_progress(&mut self, ui: &mut egui::Ui) {
+        self.study_week_view(ui);
+        if ui.button("Review recall cards").clicked() {
+            self.open_scoped_recall();
+        }
+        ui.collapsing("All-time totals", |ui| self.study_totals(ui));
+    }
+
+    fn study_totals(&self, ui: &mut egui::Ui) {
         let (planned, completed) = self
             .workspace
             .study_steps
@@ -391,7 +511,6 @@ impl App {
                     completed + if step.completed { step.minutes } else { 0 },
                 )
             });
-        ui.heading("Learning progress");
         let focused = if self.learning.selected.is_empty() {
             self.workspace.focus_minutes
         } else {
@@ -411,15 +530,10 @@ impl App {
         } else {
             0.
         }));
-        if ui.button("Review recall cards").clicked() {
-            self.learning.recall_workspace =
-                (!self.learning.selected.is_empty()).then(|| self.learning.selected.clone());
-            self.reveal_card = false;
-            self.page = Page::Study;
-        }
     }
 
     pub fn study_dialogs(&mut self, ctx: &egui::Context) {
+        self.move_study_dialog(ctx);
         if self.learning.resources_open && !self.learning.selected.is_empty() {
             self.study_resources_window(ctx);
         }
@@ -447,6 +561,54 @@ impl App {
                     }
                 });
             });
+        }
+    }
+
+    fn move_study_dialog(&mut self, ctx: &egui::Context) {
+        let Some(request) = self.learning.block_move.as_mut() else {
+            return;
+        };
+        let mut open = true;
+        let mut submitted = None;
+        let pending = self.pending_forms.contains(&FormKind::MoveStudyBlock);
+        egui::Window::new("Move study block")
+            .open(&mut open)
+            .collapsible(false)
+            .show(ctx, |ui| {
+                if let Some(step) = self
+                    .workspace
+                    .study_steps
+                    .iter()
+                    .find(|step| step.id == request.id)
+                {
+                    ui.strong(&step.title);
+                    ui.label(format!(
+                        "{} minutes · Planned for {}",
+                        step.minutes, step.date
+                    ));
+                    let deadline = linked_deadline(step, &self.workspace.deadlines)
+                        .or_else(|| local_day(&step.target_end));
+                    if let Some(deadline) = deadline {
+                        ui.label(format!("Schedule before {}", deadline.format("%b %-d, %Y")));
+                    }
+                }
+                ui.add_enabled_ui(!pending, |ui| {
+                    ui.label("New study date");
+                    ui.add(egui::TextEdit::singleline(&mut request.date).hint_text("YYYY-MM-DD"));
+                    ui.add(
+                        egui::DragValue::new(&mut request.budget)
+                            .range(15..=480)
+                            .suffix(" min/day"),
+                    );
+                    if ui.button("Save date").clicked() {
+                        submitted = Some(request.clone());
+                    }
+                });
+            });
+        if let Some(request) = submitted {
+            self.submit_form(Form::MoveStudyBlock(request));
+        } else if !open {
+            self.learning.block_move = None;
         }
     }
 

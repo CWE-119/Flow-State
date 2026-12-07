@@ -29,6 +29,12 @@ pub enum Command {
     SaveProject(study::Project),
     SaveReading(study::Reading),
     PlanStudyWindow(study::PlanRequest),
+    MoveStudyBlock(study::MoveStudyBlock),
+    StudyWeek {
+        request: u128,
+        workspace: Option<String>,
+        monday: chrono::NaiveDate,
+    },
     LinkStudyItem {
         workspace: String,
         target: study::StudyLink,
@@ -199,6 +205,10 @@ pub enum Event {
         day: String,
         sessions: Vec<study::FocusSession>,
     },
+    StudyWeek {
+        request: u128,
+        result: Result<study::StudyWeek, String>,
+    },
     FormSaved(Form),
     FormFailed {
         form: Form,
@@ -341,6 +351,21 @@ impl Service {
                 });
                 refresh = false;
             }
+            Command::StudyWeek {
+                request,
+                workspace,
+                monday,
+            } => {
+                events.push(Event::StudyWeek {
+                    request,
+                    result: self
+                        .store
+                        .study_week(workspace.as_deref(), monday)
+                        .map_err(|error| error.to_string()),
+                });
+                refresh = false;
+            }
+            Command::MoveStudyBlock(value) => self.store.move_study_block(&value)?,
             Command::SaveCard(card) => self.store.save_card(&card)?,
             Command::PlanStudy {
                 workspace,

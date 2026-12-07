@@ -1,6 +1,7 @@
 use super::*;
 use focusflow_domain::study::{
-    FocusSession, PlanRequest, Project, Reading, StudyItem, StudyLink, StudyResources, StudyStep,
+    FocusSession, MoveStudyBlock, PlanRequest, Project, Reading, StudyItem, StudyLink,
+    StudyResources, StudyStep,
 };
 impl Store {
     pub fn reminders(&self) -> Result<Vec<Reminder>> {
@@ -122,7 +123,7 @@ impl Store {
         Ok(())
     }
     pub fn activity(&self) -> Result<Vec<FocusDay>> {
-        Ok(self.db.prepare("SELECT date,COALESCE(SUM(duration),0),COUNT(*) FROM history WHERE action='focus_session' GROUP BY date ORDER BY date")?.query_map([],|r|Ok(FocusDay{date:r.get(0)?,minutes:r.get(1)?,sessions:r.get(2)?}))?.collect::<rusqlite::Result<_>>()?)
+        Ok(self.db.prepare("SELECT date,COALESCE(SUM(duration),0),COUNT(*) FROM history WHERE action IN ('focus_session','note_session') AND date IS NOT NULL GROUP BY date ORDER BY date")?.query_map([],|r|Ok(FocusDay{date:r.get(0)?,minutes:r.get(1)?,sessions:r.get(2)?}))?.collect::<rusqlite::Result<_>>()?)
     }
     pub fn learning(&self) -> Result<(Vec<Project>, Vec<StudyStep>, Vec<Reading>)> {
         let projects = self
@@ -263,6 +264,62 @@ impl Store {
         );
         Ok(())
     }
+
+    pub fn move_study_block(&mut self, request: &MoveStudyBlock) -> Result<()> {
+        let date = NaiveDate::parse_from_str(request.date.trim(), "%Y-%m-%d")
+            .context("Use YYYY-MM-DD for the new study date")?;
+        ensure!(
+            date >= chrono::Local::now().date_naive(),
+            "Choose today or a later date"
+        );
+        ensure!(
+            (15..=480).contains(&request.budget),
+            "Daily study budget must be 15–480 minutes"
+        );
+        let tx = self
+            .db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let (planned, minutes, completed, deadline): (String, i64, bool, String) = tx
+            .query_row(
+                "SELECT s.date, s.minutes, s.completed, COALESCE(d.end, s.targetEnd)
+             FROM study_steps s
+             LEFT JOIN native_study_sources n ON n.step_id=s.id
+             LEFT JOIN deadlines d ON d.id=COALESCE(s.deadlineId,n.deadline_id)
+             WHERE s.id=?1",
+                [&request.id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .optional()?
+            .context("Study block no longer exists")?;
+        ensure!(!completed, "This block has already been completed");
+        ensure!(
+            planned == request.original_date,
+            "This block was moved elsewhere. Reopen it to pick another date."
+        );
+        let deadline = local_day(&deadline).context("This block has no valid deadline")?;
+        ensure!(
+            date < deadline,
+            "Choose a date before the deadline on {deadline}"
+        );
+        let date = date.to_string();
+        let used: i64 = tx.query_row(
+            "SELECT COALESCE(SUM(minutes),0) FROM study_steps WHERE date=?1 AND completed=0 AND id<>?2",
+            params![date, request.id],
+            |row| row.get(0),
+        )?;
+        let available = (request.budget - used).max(0);
+        ensure!(
+            minutes <= available,
+            "This date has {available} minutes available and the block needs {minutes}"
+        );
+        tx.execute(
+            "UPDATE study_steps SET date=?1,targetEnd=?2 WHERE id=?3",
+            params![date, deadline.to_string(), request.id],
+        )?;
+        record(&tx, "study_step", &request.id, "update")?;
+        tx.commit()?;
+        Ok(())
+    }
     pub fn link_note(&mut self, workspace: &str, note: i64) -> Result<()> {
         self.set_study_link(workspace, &StudyLink::Note(note), true)
     }
@@ -364,7 +421,7 @@ impl Store {
     pub fn focus_sessions(&self, date: Option<&str>) -> Result<Vec<FocusSession>> {
         Ok(self.db.prepare(
             "SELECT id,COALESCE(date,''),COALESCE(duration,0),COALESCE(data,''),COALESCE(startTime,'')
-             FROM history WHERE action='focus_session' AND (?1 IS NULL OR date=?1) ORDER BY id DESC LIMIT 300"
+             FROM history WHERE action IN ('focus_session','note_session') AND (?1 IS NULL OR date=?1) ORDER BY id DESC LIMIT 300"
         )?.query_map([date], |row| {
             let raw: String = row.get(3)?;
             let title = serde_json::from_str::<Value>(&raw).ok()

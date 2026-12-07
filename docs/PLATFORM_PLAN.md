@@ -28,12 +28,12 @@ Do not build separate applications for each audience. Use workspace kinds, templ
 
 ### P1 — A coherent daily study workflow
 
-- Add a small “Next study action” inside the existing Study schedule area: overdue/current blocks, due recall, then upcoming work. Show why it was suggested; allow override.
+- Study Plan suggests overdue or current blocks, due recall, then upcoming study. Users can choose another block directly from the list.
 - Keep deadline import distinct from planning. Store the provider event ID on generated plans; reconcile changed dates without silently moving or duplicating the user's work.
-- Support per-day availability, buffers, estimate uncertainty, and rescheduling missed blocks. Current planning respects shared daily capacity but schedules backwards and does not yet optimize spacing or recovery days.
+- Move unfinished blocks to a chosen date within the shared workload budget and latest deadline. Per-day availability, buffers, estimate uncertainty, and spacing remain open.
 - Link sessions, notes, readings, and recall cards to workspaces. Measure focused time independently of planned minutes and completed blocks. Current native session attribution uses the existing workspace_sessions table.
 - Make notifications useful: deduplicate across restarts, quiet hours, snooze, completed-assignment filtering, source freshness, and clear disconnected-account states. Native alerts currently require the application to be running.
-- Add a weekly review: planned versus actual time, overdue work, retrieval accuracy, and estimates to adjust. Do not treat streaks or time spent as proof of mastery.
+- Progress includes weekly planned and recorded focus time, overdue blocks, and recall grades. Reviewing and adjusting estimate accuracy is a separate workflow.
 
 ### P2 — Depth for technical learning and research
 
@@ -78,6 +78,7 @@ Implemented so far:
 - Graph links are parsed once per displayed note. The view is bounded to 250 nodes and search covers the library.
 - Audio FFT plans are reused rather than rebuilt per frame. Audio is opt-in.
 - Storage runs on a worker, network requests run separately, and plugin execution has memory/fuel limits.
+- Weekly focus queries use the history action and date index. On a 100,000-row in-memory fixture, the median for the weekly focus SQL query fell from 8.04 ms to 0.10 ms. All seven daily totals matched.
 
 Next measurement-driven work:
 

@@ -46,6 +46,9 @@ impl App {
                     self.learning.reading = Reading::default();
                 }
             }
+            Form::MoveStudyBlock(value) if self.learning.block_move.as_ref() == Some(&value) => {
+                self.learning.block_move = None;
+            }
             Form::Card {
                 question, answer, ..
             } if self.question == question && self.answer == answer => {

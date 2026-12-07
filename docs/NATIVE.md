@@ -31,12 +31,20 @@ Migration uses SQLite backup, validates table counts and database integrity, and
 - Familiar FOCUS dashboard and theme palette, stopwatch, task/reminder entry, activity grid.
 - Task categories, due dates, yearly and weekly recurrence options, and editing or removing reminders from the dashboard. Quick Add follows the active category filter. Imported ISO timestamps retain their local calendar date.
 - Markdown notes with a nested Explorer, SQLite full-text search, autosave, recovered drafts, revisions, and native text clipboard.
-- Study workspaces, readings, workload-bounded plans, source notes, spaced recall, workspace-attributed focus time.
+- Study workspaces, readings, next-action suggestions, workload-bounded plans, weekly review, spaced recall, and workspace-attributed focus time.
 - Canvas LMS and Google Calendar import; optional alerts while running. A failed partial fetch does not replace existing deadlines.
 - Configurable OpenAI-compatible, Ollama and Anthropic streaming adapters. Context is explicitly chosen and output can be copied or saved for review.
 - Drawing boards with ink, erasing, text, images, multi-object transforms, undo and redo, and PNG/SVG/JSON export. ASCII diagrams have templates, lossless text/SVG export and in-app catalog search.
 - Selected-note bundles, Markdown export, verified SQLite backup and copy migration.
 - Explicit WebAssembly text-transform plugins with output preview and bounded execution.
+
+## Plan and review a study week
+
+Open **Study → Study plan** to see the next suggested action. It prioritizes unfinished blocks due today or earlier, then due recall cards, then upcoming study. Filter by workspace to follow one course or project.
+
+Open a block’s **⋯ → Move to another date** menu to reschedule it. A move checks the latest linked deadline and the unfinished workload across all workspaces. Review the date and budget before saving.
+
+In **Study → Progress**, compare planned and recorded focus minutes by day and see how much of the plan is marked complete. Move between weeks or filter by workspace. Review grades use the card’s current workspace and the review’s local date.
 
 ## Connections
 

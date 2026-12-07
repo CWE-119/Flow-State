@@ -35,7 +35,8 @@ The Rust app covers daily focus, tasks, reminders, notes, drawing, study and enc
 | React workflow | Rust coverage and remaining work |
 | --- | --- |
 | Course and research workspaces | Native workspace and reading creation, editing and removal are available. Workspace links connect existing notes, deadlines and focus sessions. Unlinking leaves the underlying records available. |
-| Study planning | Native backward scheduling uses a chosen earliest start and the daily budget shared across courses. Generated blocks can be completed or removed. Blocks keep their source deadline and flag changes to that date. |
+| Study planning | Native backward scheduling uses a chosen earliest start and a daily budget shared across courses. Move, complete or remove generated blocks. Moves check current deadlines and capacity. The plan suggests the next block or due recall. |
+| Weekly progress | Native Progress compares daily scheduled minutes with recorded focus, shows block completion and overdue work, and breaks down recall grades. It supports week and workspace filters. |
 | Recall | Native card creation, source-note links, workspace assignment and filtering, library editing, answer reveal and four grades are available. Editing a card keeps its review schedule. |
 | Glossary | The native glossary supports finding and editing terms, inline definition tooltips in notes, and glossary-linked recall cards. |
 | Data migration, local backup and note sharing | Native SQLite backup and copy migration validate results and protect existing destinations. Native note bundles support selected sharing. This covers a different scope from a whole-workspace continuity export. |

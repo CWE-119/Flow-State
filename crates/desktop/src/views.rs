@@ -82,32 +82,26 @@ impl App {
             });
         ui.add_space(20.);
         let now = chrono::Utc::now();
-        let due: Vec<_> = self
-            .workspace
-            .cards
-            .iter()
-            .filter(|card| {
-                self.learning
-                    .recall_workspace
-                    .as_ref()
-                    .is_none_or(|workspace| card.workspace_id.as_ref() == Some(workspace))
-            })
-            .filter(|c| {
-                chrono::DateTime::parse_from_rfc3339(&c.due_at)
-                    .map(|d| d <= now)
-                    .unwrap_or(false)
-            })
-            .cloned()
-            .collect();
+        let mut total = 0;
+        let mut due = 0;
+        let mut next = None;
+        for card in self.workspace.cards.iter().filter(|card| {
+            self.learning
+                .recall_workspace
+                .as_ref()
+                .is_none_or(|workspace| card.workspace_id.as_ref() == Some(workspace))
+        }) {
+            total += 1;
+            if card.is_due(now) {
+                due += 1;
+                next.get_or_insert(card);
+            }
+        }
         ui.label(
-            RichText::new(format!(
-                "{} due  ·  {} total cards",
-                due.len(),
-                self.workspace.cards.len()
-            ))
-            .color(ui.visuals().hyperlink_color),
+            RichText::new(format!("{due} due  ·  {total} total cards"))
+                .color(ui.visuals().hyperlink_color),
         );
-        if let Some(card) = due.first() {
+        if let Some(card) = next.cloned() {
             egui::Frame::group(ui.style())
                 .inner_margin(24.)
                 .show(ui, |ui| {

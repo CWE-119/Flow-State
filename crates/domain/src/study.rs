@@ -1,5 +1,5 @@
 use anyhow::{Result, ensure};
-use chrono::{Duration, NaiveDate};
+use chrono::{DateTime, Duration, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Project {
@@ -52,6 +52,63 @@ pub struct PlanRequest {
     pub end: String,
     pub minutes: i64,
     pub budget: i64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MoveStudyBlock {
+    pub id: String,
+    pub original_date: String,
+    pub date: String,
+    pub budget: i64,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct StudyDay {
+    pub planned: i64,
+    pub completed: i64,
+    pub focus: i64,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct StudyWeek {
+    pub days: [StudyDay; 7],
+    pub overdue: i64,
+    /// Grades are ordered Again, Hard, Good, Easy.
+    pub grades: [i64; 4],
+}
+
+pub enum NextAction<'a> {
+    Block(&'a StudyStep, NaiveDate),
+    Recall(usize),
+}
+
+pub fn next_action<'a>(
+    steps: &'a [StudyStep],
+    cards: &[crate::Card],
+    workspace: Option<&str>,
+    today: NaiveDate,
+    now: DateTime<Utc>,
+) -> Option<NextAction<'a>> {
+    let next = steps
+        .iter()
+        .filter(|step| !step.completed && workspace.is_none_or(|id| id == step.workspace_id))
+        .filter_map(|step| Some((crate::local_day(&step.date)?, step)))
+        .min_by_key(|(date, step)| (*date, &step.id));
+    if let Some((date, step)) = next
+        && date <= today
+    {
+        return Some(NextAction::Block(step, date));
+    }
+    let due = cards
+        .iter()
+        .filter(|card| workspace.is_none_or(|id| card.workspace_id.as_deref() == Some(id)))
+        .filter(|card| card.is_due(now))
+        .count();
+    if due > 0 {
+        Some(NextAction::Recall(due))
+    } else {
+        next.map(|(date, step)| NextAction::Block(step, date))
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -127,6 +184,43 @@ mod tests {
         assert_eq!(steps.iter().map(|(_, m)| m).sum::<i64>(), 90);
         assert_eq!(steps.last().unwrap().1, 15);
         assert!(plan(start, end, 200, 60, &[]).is_err());
+    }
+
+    #[test]
+    fn next_action_prioritizes_missed_work_and_respects_workspace() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 8).unwrap();
+        let now = today.and_hms_opt(12, 0, 0).unwrap().and_utc();
+        let step = |id: &str, workspace: &str, offset, completed| StudyStep {
+            id: id.into(),
+            workspace_id: workspace.into(),
+            date: (today + Duration::days(offset)).to_string(),
+            completed,
+            ..Default::default()
+        };
+        let cards = [crate::Card {
+            workspace_id: Some("math".into()),
+            due_at: now.to_rfc3339(),
+            ..Default::default()
+        }];
+        let blocks = [
+            step("physics", "physics", -4, false),
+            step("complete", "math", -2, true),
+            step("later", "math", 1, false),
+        ];
+        assert!(matches!(
+            next_action(&blocks, &cards, Some("math"), today, now),
+            Some(NextAction::Recall(1))
+        ));
+        assert!(
+            matches!(next_action(&blocks, &cards, None, today, now), Some(NextAction::Block(step, _)) if step.id == "physics")
+        );
+        assert!(
+            matches!(next_action(&blocks, &[], Some("math"), today, now), Some(NextAction::Block(step, _)) if step.id == "later")
+        );
+        let due_today = [step("today", "math", 0, false)];
+        assert!(
+            matches!(next_action(&due_today, &cards, Some("math"), today, now), Some(NextAction::Block(step, date)) if step.id == "today" && date == today)
+        );
     }
 }
 

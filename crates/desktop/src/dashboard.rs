@@ -311,9 +311,7 @@ impl App {
             .workspace
             .cards
             .iter()
-            .filter(|card| {
-                chrono::DateTime::parse_from_rfc3339(&card.due_at).is_ok_and(|due| due <= now)
-            })
+            .filter(|card| card.is_due(now))
             .count();
         let mut blocks = self
             .workspace

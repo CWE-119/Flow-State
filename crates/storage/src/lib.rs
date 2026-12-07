@@ -6,6 +6,7 @@ mod folders;
 mod glossary;
 mod learning;
 mod recovery;
+mod study_review;
 mod tasks;
 mod transfer;
 mod vault;
@@ -462,7 +463,7 @@ impl Store {
             })?
             .collect::<rusqlite::Result<_>>()?;
         let (focus_minutes, sessions) = self.db.query_row(
-            "SELECT COALESCE(SUM(duration),0),COUNT(*) FROM history WHERE action='focus_session'",
+            "SELECT COALESCE(SUM(duration),0),COUNT(*) FROM history WHERE action IN ('focus_session','note_session')",
             [],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
@@ -486,7 +487,7 @@ impl Store {
             projects,
             study_steps,
             readings,
-            project_minutes: self.db.prepare("SELECT ws.workspaceId, COALESCE(SUM(h.duration),0) FROM workspace_sessions ws JOIN history h ON h.id=ws.historyId WHERE h.action='focus_session' GROUP BY ws.workspaceId")?
+            project_minutes: self.db.prepare("SELECT ws.workspaceId, COALESCE(SUM(h.duration),0) FROM workspace_sessions ws JOIN history h ON h.id=ws.historyId WHERE h.action IN ('focus_session','note_session') GROUP BY ws.workspaceId")?
                 .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?
                 .collect::<rusqlite::Result<_>>()?,
         })

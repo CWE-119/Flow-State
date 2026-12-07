@@ -323,6 +323,7 @@ impl App {
                     self.fail(message);
                 }
                 Event::Workspace(w) => {
+                    self.learning.week.invalidate();
                     self.explorer.rebuild(&w);
                     self.graph.invalidate();
                     if self.workspace.glossary != w.glossary {
@@ -332,6 +333,7 @@ impl App {
                     self.workspace = w;
                     self.reconcile_task_selection();
                 }
+                Event::StudyWeek { request, result } => self.learning.week.receive(request, result),
                 Event::NoteSaved(note) => {
                     let refresh_tree = if let Some(existing) =
                         self.workspace.notes.iter_mut().find(|n| n.id == note.id)
@@ -812,6 +814,25 @@ mod tests {
                 })
                 .unwrap();
             store
+                .save_project(&focusflow_domain::study::Project {
+                    id: "physics".into(),
+                    name: "Physics".into(),
+                    kind: "course".into(),
+                    ..Default::default()
+                })
+                .unwrap();
+            let tomorrow = chrono::Local::now()
+                .date_naive()
+                .succ_opt()
+                .unwrap()
+                .to_string();
+            store
+                .plan_study("physics", None, "Review lab worksheet", &tomorrow, 40, 60)
+                .unwrap();
+            store
+                .save_project_session(25 * 60, Some("physics"))
+                .unwrap();
+            store
                 .save_note(&Note {
                     title: "Equivalent circuit".into(),
                     content: "## Measurements\n\n| Trial | Voltage |\n| --- | --- |\n| A | 2 V |"
@@ -866,6 +887,24 @@ mod tests {
                 assert!(output.shapes.iter().any(|shape|
                     matches!(&shape.shape, egui::Shape::Text(text) if text.galley.job.text == heading)
                 ), "{heading} missing on {page:?} at {width}px");
+            }
+            app.page = Page::Learning;
+            app.learning.selected = "physics".into();
+            app.learning.tab = 1;
+            let output = render(&mut app, width);
+            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.job.text == "Next study action")));
+            app.learning.tab = 3;
+            let started = Instant::now();
+            loop {
+                let output = render(&mut app, width);
+                if output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.job.text == "25 min focused")) {
+                    break;
+                }
+                assert!(
+                    started.elapsed() < Duration::from_secs(5),
+                    "Weekly review did not display recorded focus at {width}px"
+                );
+                std::thread::sleep(Duration::from_millis(5));
             }
         }
     }

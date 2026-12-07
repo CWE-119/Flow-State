@@ -131,6 +131,12 @@ pub struct Card {
     pub repetitions: i64,
     pub revision: i64,
 }
+
+impl Card {
+    pub fn is_due(&self, now: DateTime<Utc>) -> bool {
+        DateTime::parse_from_rfc3339(&self.due_at).is_ok_and(|due| due <= now)
+    }
+}
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub enum Grade {
     Again,
