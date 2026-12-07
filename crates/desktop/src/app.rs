@@ -25,7 +25,8 @@ pub struct App {
     pub theme_index: usize,
     pub settings_section: crate::views::SettingsSection,
     pub explorer: crate::explorer::Explorer,
-    pub focus_editor: bool,
+    pub reader: crate::reader::Reader,
+    pub handwriting: crate::handwriting::Handwriting,
     pub focus_title: bool,
     pub activity_year: i32,
     pub selected_date: Option<String>,
@@ -52,7 +53,6 @@ pub struct App {
     pub last_draft: Instant,
     pub search: String,
     pub results: Option<std::collections::HashSet<i64>>,
-    pub preview: bool,
     pub versions: Vec<Note>,
     pub versions_open: bool,
     pub drafts: Vec<Note>,
@@ -67,6 +67,7 @@ pub struct App {
     pub question: String,
     pub answer: String,
     pub reveal_card: bool,
+    pub open_recall_form: bool,
     pub timer_started: Option<Instant>,
     pub timer_elapsed: Duration,
     pub timer_workspace: Option<String>,
@@ -92,7 +93,7 @@ pub struct App {
     palette: bool,
     palette_notes_only: bool,
     palette_focus: bool,
-    palette_query: String,
+    pub(crate) palette_query: String,
     pub font_size: f32,
 }
 pub enum Background {
@@ -111,7 +112,8 @@ impl App {
             theme_index: 0,
             settings_section: Default::default(),
             explorer: Default::default(),
-            focus_editor: false,
+            reader: Default::default(),
+            handwriting: Default::default(),
             focus_title: false,
             activity_year: chrono::Datelike::year(&chrono::Local::now()),
             selected_date: None,
@@ -138,7 +140,6 @@ impl App {
             last_draft: Instant::now(),
             search: String::new(),
             results: None,
-            preview: false,
             versions: vec![],
             versions_open: false,
             drafts: vec![],
@@ -157,6 +158,7 @@ impl App {
             question: String::new(),
             answer: String::new(),
             reveal_card: false,
+            open_recall_form: false,
             timer_started: None,
             timer_elapsed: Duration::ZERO,
             timer_workspace: None,
@@ -209,6 +211,7 @@ impl App {
         !self.dirty() && !self.saving && !self.deleting_note
     }
     pub fn changed(&mut self) {
+        self.reader.invalidate();
         self.last_edit = Instant::now();
         self.autosave_blocked = false;
     }
@@ -249,7 +252,7 @@ impl App {
                 folder_id: folder,
                 ..Default::default()
             };
-            self.baseline = Note::default();
+            self.baseline = self.editor.clone();
         } else if let Some(n) = self.workspace.notes.iter().find(|n| n.id == id) {
             self.editor = n.clone();
             self.baseline = n.clone();
@@ -259,6 +262,8 @@ impl App {
         self.assistant.selection.clear();
         self.has_editor = true;
         self.focus_title = id == 0;
+        self.reader.reset(id == 0);
+        self.explorer.close_drawer();
         self.explorer.reveal(self.editor.folder_id);
         if id != 0 {
             self.explorer.reveal_note(id);
@@ -285,6 +290,7 @@ impl App {
         draft.updated_at = self.baseline.updated_at.clone();
         self.editor = draft;
         self.has_editor = true;
+        self.reader.reset(true);
         self.assistant.selection.clear();
         self.versions.clear();
         self.versions_open = false;
@@ -345,6 +351,12 @@ impl App {
                     self.timer_elapsed = Duration::ZERO;
                     self.timer_workspace = None;
                     self.session_saving = false;
+                }
+                Event::Backlinks { id, notes } => {
+                    if self.has_editor && self.editor.id == id {
+                        self.reader.backlinks_for = Some(id);
+                        self.reader.backlinks = notes;
+                    }
                 }
                 Event::Search { query, ids } => {
                     if query == self.search {
@@ -649,6 +661,21 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.want_close = true;
         }
+        // egui's logical matching can accept extra Shift on a plain shortcut.
+        // Consume navigation chords before their unshifted editing counterparts.
+        let navigation = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
+        if ctx.input_mut(|i| i.consume_key(navigation, egui::Key::D)) {
+            self.page = Page::Home;
+        }
+        if ctx.input_mut(|i| i.consume_key(navigation, egui::Key::N)) {
+            self.page = Page::Notes;
+        }
+        if ctx.input_mut(|i| i.consume_key(navigation, egui::Key::B)) {
+            self.page = Page::Canvas;
+        }
+        if ctx.input_mut(|i| i.consume_key(navigation, egui::Key::T)) {
+            self.cycle_theme(ctx);
+        }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S)) {
             if self.page == Page::Canvas {
                 self.save_board();
@@ -676,36 +703,13 @@ impl eframe::App for App {
         if matches!(self.page, Page::Notes | Page::Graph)
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::B))
         {
-            self.explorer.open = !self.explorer.open;
+            self.explorer.toggle_panel(ctx.content_rect().width());
         }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::J)) {
             self.assistant.open = !self.assistant.open;
         }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::E)) {
-            self.focus_editor = true;
-        }
-        if ctx.input_mut(|i| {
-            i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::D)
-        }) {
-            self.page = Page::Home;
-        }
-        if ctx.input_mut(|i| {
-            i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::N)
-        }) {
-            self.page = Page::Notes;
-        }
-        if ctx.input_mut(|i| {
-            i.consume_key(
-                egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
-                egui::Key::B,
-            )
-        }) {
-            self.page = Page::Canvas;
-        }
-        if ctx.input_mut(|i| {
-            i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::T)
-        }) {
-            self.cycle_theme(ctx);
+            self.start_editing();
         }
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.palette = false;
@@ -784,7 +788,7 @@ impl eframe::App for App {
             .show(ctx, |ui| {
                 ui.add_enabled_ui(self.ready, |ui| match self.page {
                     Page::Home => self.home(ui),
-                    Page::Notes => self.note_editor(ui),
+                    Page::Notes => self.read_note(ui),
                     Page::Diagrams => self.diagrams(ui),
                     Page::Tasks => self.tasks(ui),
                     Page::Study => self.study(ui),
@@ -796,6 +800,8 @@ impl eframe::App for App {
                     Page::Graph => self.graph_view(ui),
                 });
             });
+        self.note_windows(ctx);
+        self.handwriting_window(ctx);
         self.dialogs(ctx);
         self.dashboard_dialogs(ctx);
         if self.dirty() || self.timer_started.is_some() || self.page == Page::Home {

@@ -39,6 +39,11 @@ pub enum Command {
     },
     ProjectNotes(String),
     Search(String),
+    Backlinks {
+        id: i64,
+        title: String,
+        full: String,
+    },
     SaveNote(Note),
     DeleteNote {
         id: i64,
@@ -127,6 +132,10 @@ pub enum Event {
     Search {
         query: String,
         ids: Vec<i64>,
+    },
+    Backlinks {
+        id: i64,
+        notes: Vec<(i64, String)>,
     },
     NoteSaved(Note),
     NoteDeleted(i64),
@@ -219,6 +228,13 @@ impl Service {
             Command::ProjectNotes(workspace) => {
                 let ids = self.store.project_notes(&workspace)?;
                 events.push(Event::ProjectNotes { workspace, ids });
+                refresh = false;
+            }
+            Command::Backlinks { id, title, full } => {
+                events.push(Event::Backlinks {
+                    id,
+                    notes: self.store.backlinks(id, &title, &full)?,
+                });
                 refresh = false;
             }
             Command::Search(q) => {

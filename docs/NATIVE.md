@@ -51,7 +51,29 @@ Load `examples/plugins/ascii-uppercase/plugin.json` in Plugins. Its WAT module t
 
 Click a folder to expand or collapse its branch. Right-click a folder to create a note or subfolder inside it. Search retains the folder path for each matching note. Use the arrow keys to navigate a focused tree and Enter to open a note. Ctrl/Cmd+P opens a note by title, and Ctrl/Cmd+B hides or shows the Explorer.
 
-The note header shows its folder path. Open the **Note** menu to move or pin it, edit tags, copy Markdown, view revisions, or move it to Trash. Choose **Theme → Graphite** for the dark palette from the Explorer preview.
+Notes always open as rendered pages. **Edit** or Ctrl/Cmd+E opens a separate source window and updates the reading view as you type. **Outline** jumps to sections. Use `[[Note title]]` for a link, `[[Folder/Note title|label]]` to disambiguate titles, and **Backlinks** to see notes that link to the page. **Note** holds properties, history, recall card creation, capture, copying, and Trash. **Theme → Graphite** selects a dark palette.
+
+Inline `$…$` and display `$$…$$` math render using RaTeX. Long or unsupported formulas retain copyable source. Tables, tasks, code blocks, quotes, and external HTTP(S) links render in the note. The reader caches parsed documents and renders bounded equation textures off the GUI thread. [RaTeX documentation](https://github.com/erweixin/RaTeX)
+
+### Study templates
+
+| Template | Workflow |
+| --- | --- |
+| Clinical concept review | Organize mechanism, anatomy, concept comparisons, and recall prompts using de-identified study material. |
+| Design decision | Capture requirements, alternatives, trade-offs, and verification. |
+| Laboratory notebook | Record measurement units, uncertainties, equations, and reproducible results. |
+| Worked proof | Separate assumptions, definitions, proof steps, and checks. |
+| Paper review | Link sources and trace each claim to a page, figure, or other evidence. |
+
+Open the templates from the Notes landing page or **Note → New from template**. Use **Note → Create recall card** to keep a card linked to its saved source note.
+
+### Handwriting capture
+
+1. Run [Ollama](https://docs.ollama.com/capabilities/vision) on your device with an installed vision model. The app accepts a local model name or an existing loopback Ollama profile.
+2. Choose **Note → Capture handwriting** to pick a PNG or JPEG. From Canvas, choose **Transcribe ink** to use the current board’s freehand strokes.
+3. Select **Transcribe locally**, review the editable Markdown against the source, then copy it, create a note, or append it to the current note.
+
+The app sends just the prepared image and transcription prompt to the loopback endpoint. Use a locally downloaded model and de-identified educational material. Accuracy depends on the model, handwriting, and image quality. API fixtures verify the request and streaming response. Live recognition was not tested with an installed vision model.
 
 ## Drawing canvas
 
@@ -61,7 +83,7 @@ Legacy React drawings open as editable copies and keep the original record intac
 
 ## Remaining compatibility work
 
-Do not delete the React app yet. Native Markdown rendering does not match the old rich editor in every feature; annotation records are preserved in migration and still need native editing support. The native canvas exports SVG and JSON. PNG export and pixel-identical legacy rendering remain open. Math/Mermaid, attachments, task categories, GitHub continuity, full ASCII catalog search, cross-device conflict resolution, and realtime sharing still need work. Exported note bundles do not bundle external files. Exact UI parity and accessibility still require workflow and visual review across screen sizes. The native app is not claimed to be faster until benchmarked.
+Do not delete the React app yet. Native Markdown rendering does not match the old rich editor in every feature; annotation records are preserved in migration and still need native editing support. The native canvas exports SVG and JSON. PNG export and pixel-identical legacy rendering remain open. Mermaid, attachments, task categories, GitHub continuity, full ASCII catalog search, cross-device conflict resolution, and realtime sharing still need work. Exported note bundles do not bundle external files. Exact UI parity and accessibility still require workflow and visual review across screen sizes. The native app is not claimed to be faster until benchmarked.
 
 ## Reliability update
 

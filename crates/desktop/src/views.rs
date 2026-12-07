@@ -99,31 +99,41 @@ impl App {
             RichText::new("Practice remembering, not just rereading.")
                 .color(ui.visuals().weak_text_color()),
         );
-        ui.collapsing("Create a recall card", |ui| {
-            ui.add(
-                egui::TextEdit::multiline(&mut self.question)
-                    .desired_rows(2)
-                    .desired_width(f32::INFINITY)
-                    .hint_text("Question"),
-            );
-            ui.add(
-                egui::TextEdit::multiline(&mut self.answer)
-                    .desired_rows(3)
-                    .desired_width(f32::INFINITY)
-                    .hint_text("Answer"),
-            );
-            if ui.button("Create card").clicked() {
-                self.submit_form(focusflow_application::Form::Card {
-                    question: self.question.clone(),
-                    answer: self.answer.clone(),
-                    note_id: if self.has_editor && self.editor.id != 0 {
-                        Some(self.editor.id)
-                    } else {
-                        None
-                    },
-                });
-            }
-        });
+        let open = std::mem::take(&mut self.open_recall_form).then_some(true);
+        egui::CollapsingHeader::new("Create a recall card")
+            .open(open)
+            .show(ui, |ui| {
+                if self.has_editor && self.editor.id != 0 {
+                    ui.label(
+                        RichText::new(format!("Source: {}", self.editor.title))
+                            .small()
+                            .weak(),
+                    );
+                }
+                ui.add(
+                    egui::TextEdit::multiline(&mut self.question)
+                        .desired_rows(2)
+                        .desired_width(f32::INFINITY)
+                        .hint_text("Question"),
+                );
+                ui.add(
+                    egui::TextEdit::multiline(&mut self.answer)
+                        .desired_rows(3)
+                        .desired_width(f32::INFINITY)
+                        .hint_text("Answer"),
+                );
+                if ui.button("Create card").clicked() {
+                    self.submit_form(focusflow_application::Form::Card {
+                        question: self.question.clone(),
+                        answer: self.answer.clone(),
+                        note_id: if self.has_editor && self.editor.id != 0 {
+                            Some(self.editor.id)
+                        } else {
+                            None
+                        },
+                    });
+                }
+            });
         ui.add_space(20.);
         let now = chrono::Utc::now();
         let due: Vec<_> = self

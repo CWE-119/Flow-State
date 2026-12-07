@@ -153,3 +153,45 @@ fn truncated_stream_is_not_reported_as_success() {
     rx.recv().unwrap();
     h.join().unwrap();
 }
+
+#[test]
+fn handwriting_sends_one_explicit_png_to_loopback() {
+    let (url, rx, server) =
+        server("{\"message\":{\"content\":\"F = ma\"},\"done\":false}\n{\"done\":true}\n");
+    let mut provider = Provider {
+        base_url: url,
+        model: "vision-fixture".into(),
+        ..Default::default()
+    };
+    let mut output = String::new();
+    // A 1×1 PNG fixture, not a user document.
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/a9sAAAAASUVORK5CYII=";
+    handwriting::transcribe(&provider, png, &Cancellation::default(), |event| {
+        if let Event::Text(text) = event {
+            output.push_str(&text)
+        }
+    })
+    .unwrap();
+    assert_eq!(output, "F = ma");
+    let request = rx.recv().unwrap();
+    let (headers, body) = request.split_once("\r\n\r\n").unwrap();
+    assert!(headers.starts_with("POST /api/chat "));
+    assert!(!headers.to_ascii_lowercase().contains("authorization:"));
+    let json: serde_json::Value = serde_json::from_str(body).unwrap();
+    assert_eq!(json["messages"][0]["images"], serde_json::json!([png]));
+    assert_eq!(json["messages"].as_array().unwrap().len(), 1);
+    assert!(
+        json["messages"][0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("[unclear]")
+    );
+    server.join().unwrap();
+    provider.base_url = "https://example.com".into();
+    assert!(handwriting::local_endpoint(&provider).is_err());
+    provider = Provider {
+        model: "vision:cloud".into(),
+        ..Default::default()
+    };
+    assert!(handwriting::local_endpoint(&provider).is_err());
+}

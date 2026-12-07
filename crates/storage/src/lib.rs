@@ -168,6 +168,20 @@ impl Store {
             })?
             .collect::<rusqlite::Result<_>>()?)
     }
+    pub fn backlinks(&self, id: i64, title: &str, path: &str) -> Result<Vec<(i64, String)>> {
+        let mut stmt = self.db.prepare("SELECT id,title,content FROM notes WHERE id<>?1 AND id NOT IN (SELECT note_id FROM native_trash) AND instr(content,'[[')>0 ORDER BY title")?;
+        let mut rows = stmt.query([id])?;
+        let mut links = Vec::new();
+        while let Some(row) = rows.next()? {
+            let content: String = row.get(2)?;
+            if study::wiki_targets(&content).iter().any(|target| {
+                target.eq_ignore_ascii_case(title) || target.eq_ignore_ascii_case(path)
+            }) {
+                links.push((row.get(0)?, row.get(1)?));
+            }
+        }
+        Ok(links)
+    }
     pub fn save_note(&mut self, value: &Note) -> Result<Note> {
         value.validate()?;
         let tx = self.db.transaction()?;

@@ -445,6 +445,15 @@ impl App {
             {
                 self.choose_canvas_image(ui.ctx(), None);
             }
+            if ui
+                .add_enabled(
+                    self.board.strokes.iter().any(|stroke| !stroke.erase),
+                    egui::Button::new("Transcribe ink"),
+                )
+                .clicked()
+            {
+                self.capture_canvas_ink(ui.ctx());
+            }
             if ui.button("Copy board").clicked() {
                 ui.ctx()
                     .copy_text(serde_json::to_string(&self.board).unwrap_or_default());

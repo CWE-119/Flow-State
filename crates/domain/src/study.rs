@@ -90,18 +90,23 @@ mod tests {
 
 /// Extract wiki-link targets once per note, including display aliases and anchors.
 /// Unclosed links are ignored and duplicate targets are collapsed.
-pub fn wiki_targets(content: &str) -> Vec<&str> {
-    let mut targets = Vec::new();
+pub fn wiki_targets(content: &str) -> Vec<String> {
+    use pulldown_cmark::{Event, LinkType, Options, Parser, Tag};
     let mut seen = std::collections::HashSet::new();
-    for part in content.split("[[").skip(1) {
-        if let Some((link, _)) = part.split_once("]]") {
-            let target = link.split(['|', '#']).next().unwrap_or("").trim();
-            if !target.is_empty() && seen.insert(target) {
-                targets.push(target);
-            }
-        }
-    }
-    targets
+    Parser::new_ext(content, Options::ENABLE_WIKILINKS)
+        .filter_map(|event| {
+            let Event::Start(Tag::Link {
+                link_type: LinkType::WikiLink { .. },
+                dest_url,
+                ..
+            }) = event
+            else {
+                return None;
+            };
+            let target = dest_url.split('#').next().unwrap_or_default().trim();
+            (!target.is_empty() && seen.insert(target.to_lowercase())).then(|| target.to_owned())
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -109,7 +114,7 @@ mod link_tests {
     #[test]
     fn aliases_anchors_unicode_and_unclosed_links() {
         assert_eq!(
-            super::wiki_targets("[[α|Alpha]] [[Note#Section]] [[α]] [[ missing"),
+            super::wiki_targets("[[α|Alpha]] [[Note#Section]] [[α]] `[[Not a link]]` [[ missing"),
             vec!["α", "Note"]
         );
     }

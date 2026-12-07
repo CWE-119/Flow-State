@@ -37,7 +37,9 @@ Do not build separate applications for each audience. Use workspace kinds, templ
 
 ### P2 — Depth for technical learning and research
 
-- Templates: lecture notes, worked problems, experiment logs, literature synthesis, design decisions. Keep source URLs/page references adjacent to claims.
+- The Notes reader uses a single rendered page with a separate editing window. The Explorer organizes pages, the Outline navigates headings, and backlinks show incoming references. Keep note-specific actions in the Note menu and work planning in Study.
+- Native templates cover clinical concepts, design decisions, lab work, proofs, and paper review. Each uses one Markdown document model with sections, equations, tables, and links. Keep source URLs and page references beside claims.
+- Capture selected photos or canvas ink for local handwriting transcription. Review the editable output before inserting it. Validation with real vision models and diverse handwriting remains a separate task.
 - Source library: DOI and BibTeX/RIS import/export, attachment ownership, citation keys, duplicate detection, PDF page anchors and annotations. Preserve offline access and export metadata.
 - Recall: generate draft questions from selected material, retain source links, require review before adding cards, provide error explanations and topic-level progress.
 - Canvas supports undo and redo, text and images, pan and zoom, clipboard, SVG export, and editable copies of legacy drawings. Add connectors, grouping, an accessible object list, and PNG export.

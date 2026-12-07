@@ -196,3 +196,42 @@ fn nested_folder_form_preserves_parent_and_rejects_missing_destination() {
         .unwrap();
     assert!(matches!(events.as_slice(), [Event::FormFailed {form,..}] if form==&missing));
 }
+
+#[test]
+fn backlinks_follow_real_wiki_links_and_exclude_trash_and_code() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut service = Service::open(&dir.path().join("workspace.db")).unwrap();
+    let mut save = |title: &str, content: &str| {
+        let events = service
+            .execute(Command::SaveNote(Note {
+                title: title.into(),
+                content: content.into(),
+                ..Default::default()
+            }))
+            .unwrap();
+        let [Event::NoteSaved(note)] = events.as_slice() else {
+            panic!("Expected note save")
+        };
+        note.clone()
+    };
+    let source = save("Lab", "## Results");
+    let linked = save("Review", "See [[Physics/Lab#Results|last week]].");
+    save("Syntax example", "`[[Lab]]`");
+    let removed = save("Deleted", "[[Lab]]");
+    service
+        .execute(Command::DeleteNote {
+            id: removed.id,
+            revision: removed.revision,
+        })
+        .unwrap();
+    let events = service
+        .execute(Command::Backlinks {
+            id: source.id,
+            title: source.title,
+            full: "Physics/Lab".into(),
+        })
+        .unwrap();
+    assert!(
+        matches!(events.as_slice(),[Event::Backlinks{id,notes}] if *id==source.id && notes==&[(linked.id,linked.title)])
+    );
+}

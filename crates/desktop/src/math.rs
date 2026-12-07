@@ -1,0 +1,181 @@
+//! Bounded equation rendering off the GUI thread. Text source remains available for copy and errors.
+use eframe::egui::{self, Color32, ColorImage};
+use ratex_types::{color::Color, math_style::MathStyle};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::Instant,
+};
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct Formula {
+    source: String,
+    display: bool,
+    color: Color32,
+}
+struct Entry {
+    image: Result<egui::TextureHandle, String>,
+    accessed: Instant,
+}
+#[derive(Default)]
+struct Cache {
+    entries: HashMap<Formula, Entry>,
+    in_flight: usize,
+    active: std::collections::HashSet<Formula>,
+}
+
+fn render(formula: &Formula) -> anyhow::Result<ColorImage> {
+    anyhow::ensure!(
+        !formula.source.trim().is_empty() && formula.source.len() <= 2048,
+        "Equation is empty or exceeds 2 KiB"
+    );
+    let parsed = ratex_parser::parse(&formula.source).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let style = if formula.display {
+        MathStyle::Display
+    } else {
+        MathStyle::Text
+    };
+    let [r, g, b, _] = formula.color.to_array();
+    let layout = ratex_layout::layout(
+        &parsed,
+        &ratex_layout::LayoutOptions {
+            style,
+            color: Color::rgb(r as f32 / 255., g as f32 / 255., b as f32 / 255.),
+            ..Default::default()
+        },
+    );
+    ratex_layout::validate_layout(&layout).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let list = ratex_layout::to_display_list(&layout);
+    let size = if formula.display { 21. } else { 16. };
+    anyhow::ensure!(
+        list.width * size <= 1800. && (list.height + list.depth) * size <= 240.,
+        "Equation is too large to preview"
+    );
+    let bytes = ratex_render::render_to_png(
+        &list,
+        &ratex_render::RenderOptions {
+            font_size: size as f32,
+            padding: 2.,
+            device_pixel_ratio: 2.,
+            background_color: Color::new(0., 0., 0., 0.),
+            ..Default::default()
+        },
+    )
+    .map_err(|error| anyhow::anyhow!(error))?;
+    let image = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)?.into_rgba8();
+    Ok(ColorImage::from_rgba_unmultiplied(
+        [image.width() as usize, image.height() as usize],
+        image.as_raw(),
+    ))
+}
+
+pub fn show(ui: &mut egui::Ui, source: &str, display: bool) {
+    let formula = Formula {
+        source: source.into(),
+        display,
+        color: ui.visuals().text_color(),
+    };
+    let ctx = ui.ctx().clone();
+    let cache: Arc<Mutex<Cache>> = ctx.data_mut(|data| {
+        data.get_temp_mut_or_default::<Arc<Mutex<Cache>>>(egui::Id::new("document-equation-cache"))
+            .clone()
+    });
+    let mut cached = None;
+    let mut request = false;
+    if let Ok(mut state) = cache.lock() {
+        if let Some(entry) = state.entries.get_mut(&formula) {
+            entry.accessed = Instant::now();
+            cached = Some(entry.image.clone());
+        } else if state.in_flight < 2
+            && !state.active.contains(&formula)
+            && ui
+                .clip_rect()
+                .expand(80.)
+                .y_range()
+                .contains(ui.cursor().top())
+        {
+            state.active.insert(formula.clone());
+            state.in_flight += 1;
+            request = true;
+        }
+    }
+    if request {
+        std::thread::spawn(move || {
+            let result = render(&formula)
+                .map(|pixels| ctx.load_texture("equation", pixels, egui::TextureOptions::LINEAR))
+                .map_err(|e| e.to_string());
+            if let Ok(mut state) = cache.lock() {
+                state.in_flight -= 1;
+                state.active.remove(&formula);
+                let mut bytes = result.as_ref().ok().map_or(0, |tex| tex.byte_size());
+                bytes += state
+                    .entries
+                    .values()
+                    .filter_map(|entry| entry.image.as_ref().ok())
+                    .map(|tex| tex.byte_size())
+                    .sum::<usize>();
+                while state.entries.len() >= 128 || bytes > 24 * 1024 * 1024 {
+                    let Some(oldest) = state
+                        .entries
+                        .iter()
+                        .min_by_key(|(_, entry)| entry.accessed)
+                        .map(|(key, _)| key.clone())
+                    else {
+                        break;
+                    };
+                    if let Some(Entry { image: Ok(tex), .. }) = state.entries.remove(&oldest) {
+                        bytes = bytes.saturating_sub(tex.byte_size());
+                    }
+                }
+                state.entries.insert(
+                    formula,
+                    Entry {
+                        image: result,
+                        accessed: Instant::now(),
+                    },
+                );
+            }
+            ctx.request_repaint();
+        });
+    }
+    match cached {
+        Some(Ok(texture)) => {
+            let size = texture.size_vec2() / 2.;
+            let fit = (ui.available_width().max(40.) / size.x).min(1.);
+            let response = ui.add(
+                egui::Image::new(&texture)
+                    .fit_to_exact_size(size * fit)
+                    .alt_text(source)
+                    .sense(egui::Sense::click()),
+            );
+            response.context_menu(|ui| {
+                if ui.button("Copy LaTeX").clicked() {
+                    ui.ctx().copy_text(source.into());
+                    ui.close();
+                }
+            });
+        }
+        Some(Err(error)) => {
+            ui.monospace(source).on_hover_text(error);
+        }
+        None => {
+            ui.monospace(source);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn fraction_and_integral_render_as_transparent_pixels() {
+        let image = super::render(&super::Formula {
+            source: r"\int_0^1 \frac{x^2}{1+x}\, dx".into(),
+            display: true,
+            color: super::Color32::WHITE,
+        })
+        .unwrap();
+        assert!(image.size[0] > 50 && image.size[1] > 30);
+        assert!(image.pixels.iter().any(|p| p.a() > 0));
+        assert_eq!(image.pixels[0].a(), 0);
+    }
+}

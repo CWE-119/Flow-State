@@ -27,7 +27,7 @@ impl App {
                 ui.horizontal(|ui| {
                     let notes = matches!(self.page, Page::Notes | Page::Graph);
                     if notes && icon_button(ui, Icon::Sidebar, "Toggle explorer").clicked() {
-                        self.explorer.open = !self.explorer.open;
+                        self.explorer.toggle_panel(ctx.content_rect().width());
                     }
                     for (page, label, selected) in [
                         (Page::Home, "Focus", self.page == Page::Home),
@@ -47,7 +47,25 @@ impl App {
                         }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.menu_button("More", |ui| self.tools_menu(ui));
+                        let compact = ctx.content_rect().width() < 580.;
+                        ui.menu_button("More", |ui| {
+                            self.tools_menu(ui);
+                            if compact {
+                                ui.separator();
+                                self.theme_menu(ui);
+                                if ui.button("Assistant").clicked() {
+                                    self.assistant.open = !self.assistant.open;
+                                    ui.close();
+                                }
+                                if notes && ui.button("Note graph").clicked() {
+                                    self.page = Page::Graph;
+                                    ui.close();
+                                }
+                            }
+                        });
+                        if compact {
+                            return;
+                        }
                         self.theme_menu(ui);
                         if ui
                             .add(
@@ -71,7 +89,7 @@ impl App {
                         .clicked()
                         {
                             if notes {
-                                self.explorer.focus_search();
+                                self.explorer.focus_search(ctx.content_rect().width());
                             } else {
                                 self.open_palette(false);
                             }
@@ -138,6 +156,10 @@ impl App {
         }
         if ui.button("Commands and shortcuts").clicked() {
             self.open_palette(false);
+            ui.close();
+        }
+        if ui.button("Capture handwriting").clicked() {
+            self.handwriting.open = true;
             ui.close();
         }
         if ui.button("Daily note").clicked() {

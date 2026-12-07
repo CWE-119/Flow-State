@@ -1,0 +1,536 @@
+use crate::{
+    app::{App, Page},
+    document::{self, Document},
+    theme,
+};
+use eframe::egui::{self, RichText};
+use std::{collections::HashSet, sync::Arc};
+
+#[derive(Default)]
+pub struct Reader {
+    pub editing: bool,
+    pub templates: bool,
+    editing_focus: bool,
+    cached: Option<Arc<Document>>,
+    pub collapsed: HashSet<usize>,
+    jump: Option<usize>,
+    links_open: bool,
+    pub backlinks: Vec<(i64, String)>,
+    pub backlinks_for: Option<i64>,
+}
+impl Reader {
+    pub fn invalidate(&mut self) {
+        self.cached = None;
+    }
+    pub fn reset(&mut self, editing: bool) {
+        self.invalidate();
+        self.collapsed.clear();
+        self.jump = None;
+        self.links_open = false;
+        self.backlinks.clear();
+        self.backlinks_for = None;
+        self.editing = editing;
+        self.editing_focus = editing;
+    }
+    fn document(&mut self, text: &str) -> Arc<Document> {
+        self.cached
+            .get_or_insert_with(|| Arc::new(Document::parse(text)))
+            .clone()
+    }
+}
+
+pub struct Template {
+    pub kind: &'static str,
+    pub name: &'static str,
+    pub text: &'static str,
+}
+const TEMPLATES: &[Template] = &[
+    Template {
+        kind: "Medicine",
+        name: "Clinical concept review",
+        text: "## Learning question\n\nWhat concept am I trying to understand?\n\n## Mechanism and anatomy\n\n\n## Compare and distinguish\n\n| Concept | Key distinction | Source |\n| --- | --- | --- |\n|  |  |  |\n\n## Recall prompts\n\n- What finding would help distinguish these concepts?\n- Which detail do I still need to verify?\n\n## Sources\n\nTextbook chapter, lecture, or published case. Use de-identified educational examples.\n",
+    },
+    Template {
+        kind: "Engineering",
+        name: "Design decision",
+        text: "## Problem and constraints\n\nWhat are the requirements, units, and limits?\n\n## Options\n\n| Approach | Benefits | Trade-offs |\n| --- | --- | --- |\n|  |  |  |\n\n## Decision and rationale\n\n\n## Verification\n\n- [ ] Record a measurement or test.\n- [ ] Check failure modes and assumptions.\n\n## References\n\n",
+    },
+    Template {
+        kind: "Physics",
+        name: "Laboratory notebook",
+        text: "## Question and prediction\n\n\n## Setup and measurement\n\n| Quantity | Value | Unit | Uncertainty |\n| --- | --- | --- | --- |\n|  |  |  |  |\n\n## Model and derivation\n\nFor example, write an equation as $$F = ma$$\n\n## Results and limitations\n\n\n## Next experiment\n\n",
+    },
+    Template {
+        kind: "Mathematics",
+        name: "Worked proof",
+        text: "## Statement\n\n\n## Definitions and assumptions\n\n\n## Proof\n\n1. State the first step and why it holds.\n2. Derive the result.\n\n## Check an example\n\n\n## Recall\n\n- Which assumption is essential?\n- Where does the argument fail without it?\n",
+    },
+    Template {
+        kind: "Research",
+        name: "Paper review",
+        text: "## Citation\n\nAuthors, title, year, and DOI or URL.\n\n## Research question\n\n\n## Method and evidence\n\n| Claim | Page or figure | Evidence |\n| --- | --- | --- |\n|  |  |  |\n\n## Limits and open questions\n\n\n## Connections\n\nLink related notes with `[[Note title]]`.\n",
+    },
+];
+
+impl App {
+    pub fn read_note(&mut self, ui: &mut egui::Ui) {
+        if self.deleting_note {
+            ui.spinner();
+            return;
+        }
+        if !self.has_editor {
+            self.library(ui);
+            return;
+        }
+        let doc = self.reader.document(&self.editor.content);
+        let parent = self.explorer.folder_path(self.editor.folder_id);
+        ui.horizontal_wrapped(|ui| {
+            let path = if parent.is_empty() {
+                "Notes".into()
+            } else {
+                format!("Notes / {parent}")
+            };
+            let path_width = (ui.available_width() - 200.).max(60.);
+            ui.add_sized(
+                [path_width, 28.],
+                egui::Label::new(RichText::new(path).small().weak()).truncate(),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.menu_button("Note", |ui| {
+                    if self.note_actions(ui) {
+                        self.changed();
+                    }
+                });
+                if ui.button("Edit").on_hover_text("Ctrl/Cmd+E").clicked() {
+                    self.start_editing();
+                }
+                if doc.headings().next().is_some() {
+                    ui.menu_button("Outline", |ui| {
+                        egui::ScrollArea::vertical()
+                            .max_height(300.)
+                            .show(ui, |ui| {
+                                for (index, level, title) in doc.headings() {
+                                    ui.horizontal(|ui| {
+                                        ui.add_space(level.saturating_sub(2) as f32 * 10.);
+                                        if ui
+                                            .add(egui::Button::new(title).frame(false).wrap())
+                                            .clicked()
+                                        {
+                                            self.reader.jump = Some(index);
+                                            ui.close();
+                                        }
+                                    });
+                                }
+                            });
+                    });
+                }
+            });
+        });
+        ui.separator();
+        let jump = self.reader.jump.take();
+        let mut link = None;
+        egui::ScrollArea::vertical()
+            .id_salt(("reading-page", self.editor.id))
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                reading_column(ui, |ui| {
+                    ui.add_space(22.);
+                    let size = (ui.available_width() / 11.).clamp(36., 62.);
+                    ui.add(
+                        egui::Label::new(theme::display(&self.editor.title, size))
+                            .wrap()
+                            .selectable(true),
+                    );
+                    if !self.editor.tags.is_empty() || self.editor.pinned {
+                        ui.horizontal_wrapped(|ui| {
+                            if self.editor.pinned {
+                                ui.label(RichText::new("Pinned").small().weak());
+                            }
+                            for tag in self
+                                .editor
+                                .tags
+                                .split(',')
+                                .map(str::trim)
+                                .filter(|tag| !tag.is_empty())
+                                .take(12)
+                            {
+                                ui.label(
+                                    RichText::new(format!("#{tag}"))
+                                        .small()
+                                        .color(ui.visuals().hyperlink_color),
+                                );
+                            }
+                        });
+                    }
+                    if self.editor.content.trim().is_empty() {
+                        ui.add_space(12.);
+                        if ui.link("Start writing").clicked() {
+                            self.start_editing();
+                        }
+                    } else {
+                        ui.add_space(14.);
+                        link = doc.show(ui, &mut self.reader.collapsed, jump, true);
+                    }
+                    ui.add_space(24.);
+                    if self.editor.id != 0 && ui.link("Backlinks").clicked() {
+                        self.show_backlinks();
+                    }
+                    ui.add_space(24.);
+                });
+            });
+        if let Some(destination) = link {
+            self.follow_note_link(&destination);
+            ui.ctx().request_repaint();
+        }
+    }
+
+    fn library(&mut self, ui: &mut egui::Ui) {
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            reading_column(ui, |ui| {
+                let compact = ui.clip_rect().height() < 480.;
+                ui.add_space(if compact { 16. } else { 32. });
+                ui.label(theme::display("Notes", if compact { 52. } else { 64. }));
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("New note").clicked() {
+                        self.open_note(0);
+                    }
+                    if ui.button("Open note").on_hover_text("Ctrl/Cmd+P").clicked() {
+                        self.open_palette(true);
+                    }
+                    if ui.button("Capture handwriting").clicked() {
+                        self.handwriting.open = true;
+                    }
+                });
+                ui.add_space(if compact { 12. } else { 24. });
+                theme::tracking(ui, "TEMPLATES", 11., 1.15);
+                self.template_choices(ui);
+            });
+        });
+    }
+    fn template_choices(&mut self, ui: &mut egui::Ui) {
+        for (index, template) in TEMPLATES.iter().enumerate() {
+            ui.add_space(3.);
+            if document::band(
+                ui,
+                &format!("{}  ·  {}", template.kind, template.name),
+                Some(index),
+                20.,
+                None,
+            )
+            .clicked()
+            {
+                if self.can_replace_editor() {
+                    let folder = (self.page == Page::Notes && self.has_editor)
+                        .then_some(self.editor.folder_id)
+                        .flatten();
+                    self.open_note_in_folder(0, folder);
+                    self.editor.title = template.name.into();
+                    self.editor.content = template.text.into();
+                    self.reader.templates = false;
+                    self.changed();
+                } else {
+                    self.fail("Save the current note before starting a template");
+                }
+            }
+        }
+    }
+
+    pub fn start_editing(&mut self) {
+        if self.page == Page::Notes && self.has_editor && !self.reader.editing {
+            self.reader.editing = true;
+            self.reader.editing_focus = true;
+        }
+    }
+    pub fn note_windows(&mut self, ctx: &egui::Context) {
+        if self.page == Page::Notes && self.has_editor && self.reader.editing && !self.deleting_note
+        {
+            self.edit_note_window(ctx);
+        }
+        if self.reader.templates {
+            let mut open = true;
+            egui::Window::new("Start from a template")
+                .open(&mut open)
+                .resizable(false)
+                .default_width(540.)
+                .show(ctx, |ui| self.template_choices(ui));
+            self.reader.templates &= open;
+        }
+        if self.page == Page::Notes {
+            self.note_history(ctx);
+            self.backlinks_window(ctx);
+        }
+    }
+    fn edit_note_window(&mut self, ctx: &egui::Context) {
+        let mut open = true;
+        let mut changed = false;
+        let mut finish = false;
+        let width = (ctx.content_rect().width() - 75.).clamp(340., 730.);
+        let height = (ctx.content_rect().height() - 230.).clamp(140., 560.);
+        egui::Window::new("Edit note")
+            .id(egui::Id::new("edit-note-source"))
+            .open(&mut open)
+            .default_width(width)
+            .max_width(width + 10.)
+            .collapsible(false)
+            .default_pos(egui::pos2((ctx.content_rect().width() - width) / 2., 104.))
+            .show(ctx, |ui| {
+                let title = ui.add(
+                    egui::TextEdit::singleline(&mut self.editor.title)
+                        .hint_text("Title")
+                        .font(egui::TextStyle::Heading)
+                        .desired_width(f32::INFINITY),
+                );
+                changed |= title.changed();
+                if std::mem::take(&mut self.focus_title) {
+                    title.request_focus();
+                    let mut state = egui::TextEdit::load_state(ctx, title.id).unwrap_or_default();
+                    state
+                        .cursor
+                        .set_char_range(Some(egui::text::CCursorRange::two(
+                            egui::text::CCursor::new(0),
+                            egui::text::CCursor::new(self.editor.title.chars().count()),
+                        )));
+                    state.store(ctx, title.id);
+                    self.reader.editing_focus = false;
+                }
+                egui::ScrollArea::vertical()
+                    .max_height(height)
+                    .show(ui, |ui| {
+                        let output = egui::TextEdit::multiline(&mut self.editor.content)
+                            .id_salt(("note-source", self.editor.id))
+                            .font(egui::FontId::monospace(self.font_size))
+                            .desired_width(f32::INFINITY)
+                            .desired_rows(11)
+                            .hint_text("Write Markdown…")
+                            .show(ui);
+                        changed |= output.response.changed();
+                        if std::mem::take(&mut self.reader.editing_focus) {
+                            output.response.request_focus();
+                        }
+                        if output.response.has_focus()
+                            && let Some(range) = output.cursor_range
+                        {
+                            let range = range.as_sorted_char_range();
+                            self.assistant.selection = self
+                                .editor
+                                .content
+                                .chars()
+                                .skip(range.start)
+                                .take(range.len())
+                                .collect();
+                        }
+                    });
+                ui.horizontal_wrapped(|ui| {
+                    let label = if self.saving { "Saving…" } else { "Done" };
+                    if ui
+                        .add_enabled(!self.saving, egui::Button::new(label))
+                        .clicked()
+                    {
+                        finish = true;
+                    }
+                    if ui.button("Capture handwriting").clicked() {
+                        self.handwriting.open = true;
+                    }
+                    ui.label(
+                        RichText::new("Markdown · [[Note links]] · $Equations$")
+                            .small()
+                            .weak(),
+                    );
+                });
+            });
+        if changed {
+            self.changed();
+        }
+        if finish {
+            if let Err(error) = self.editor.validate() {
+                self.fail(error.to_string());
+            } else {
+                if self.dirty() || self.editor.id == 0 {
+                    self.save();
+                }
+                open = false;
+            }
+        }
+        self.reader.editing = open;
+    }
+    pub fn show_backlinks(&mut self) {
+        self.reader.links_open = true;
+        self.reader.backlinks_for = None;
+        let path = self
+            .explorer
+            .folder_path(self.editor.folder_id)
+            .replace(" / ", "/");
+        let full = if path.is_empty() {
+            self.editor.title.clone()
+        } else {
+            format!("{path}/{}", self.editor.title)
+        };
+        self.send(focusflow_application::Command::Backlinks {
+            id: self.editor.id,
+            title: self.editor.title.clone(),
+            full,
+        });
+    }
+    fn backlinks_window(&mut self, ctx: &egui::Context) {
+        if !self.reader.links_open {
+            return;
+        }
+        let mut open = true;
+        let mut select = None;
+        egui::Window::new("Backlinks")
+            .open(&mut open)
+            .default_width(360.)
+            .show(ctx, |ui| {
+                if self.reader.backlinks_for != Some(self.editor.id) {
+                    ui.spinner();
+                    return;
+                }
+                if self.reader.backlinks.is_empty() {
+                    ui.label("No notes link to this page yet.");
+                }
+                egui::ScrollArea::vertical()
+                    .max_height(420.)
+                    .show(ui, |ui| {
+                        for (id, title) in &self.reader.backlinks {
+                            if ui.link(title).clicked() {
+                                select = Some(*id);
+                            }
+                        }
+                    });
+            });
+        self.reader.links_open = open;
+        if let Some(id) = select {
+            self.open_note(id);
+        }
+    }
+    fn follow_note_link(&mut self, target: &str) {
+        let title = target.split('#').next().unwrap_or_default().trim();
+        if title.is_empty() {
+            let heading = target.trim_start_matches('#');
+            self.reader.jump = self
+                .reader
+                .document(&self.editor.content)
+                .headings()
+                .find(|(_, _, name)| name.eq_ignore_ascii_case(heading))
+                .map(|(i, _, _)| i);
+            return;
+        }
+        let matches: Vec<_> = self
+            .workspace
+            .notes
+            .iter()
+            .filter(|note| {
+                if title.contains('/') {
+                    let path = self
+                        .explorer
+                        .folder_path(note.folder_id)
+                        .replace(" / ", "/");
+                    format!("{path}/{}", note.title)
+                        .trim_start_matches('/')
+                        .eq_ignore_ascii_case(title.trim_start_matches('/'))
+                } else {
+                    note.title.eq_ignore_ascii_case(title)
+                }
+            })
+            .take(2)
+            .map(|n| n.id)
+            .collect();
+        match matches.as_slice() {
+            [id] => self.open_note(*id),
+            [] => self.fail(format!("Note link not found: {title}")),
+            _ => {
+                self.open_palette(true);
+                self.palette_query = title.into();
+            }
+        }
+    }
+}
+fn reading_column(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    let available = ui.available_width();
+    let width = available.min(820.);
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.;
+        ui.add_space((available - width) * 0.5);
+        ui.allocate_ui_with_layout(
+            egui::vec2(width, 0.),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                ui.set_width(width);
+                ui.spacing_mut().item_spacing.x = 8.;
+                add(ui);
+            },
+        );
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use focusflow_domain::{Note, Workspace};
+    #[test]
+    fn opening_notes_enters_reader_and_edit_keeps_the_rendered_page() {
+        use eframe::App as _;
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut app = App::new(
+            &eframe::CreationContext::_new_kittest(ctx.clone()),
+            dir.path().join("reader.db"),
+        );
+        let mut frame = eframe::Frame::_new_kittest();
+        let input = || egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1100., 720.),
+            )),
+            ..Default::default()
+        };
+        let start = std::time::Instant::now();
+        while !app.ready {
+            assert!(start.elapsed() < std::time::Duration::from_secs(5));
+            let _ = ctx.run(input(), |ctx| app.update(ctx, &mut frame));
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let mut navigate = input();
+        navigate.events.push(egui::Event::Key {
+            key: egui::Key::N,
+            physical_key: Some(egui::Key::N),
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+        });
+        let _ = ctx.run(navigate, |ctx| app.update(ctx, &mut frame));
+        assert!(app.page == Page::Notes && !app.has_editor);
+        app.workspace = Workspace {
+            notes: vec![
+                Note {
+                    id: 1,
+                    title: "Physics lab".into(),
+                    content: "## Derivation\n\nA theorem statement.".into(),
+                    ..Default::default()
+                },
+                Note {
+                    id: 2,
+                    title: "Practice".into(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        app.open_note(1);
+        assert!(!app.reader.editing);
+        app.start_editing();
+        assert!(app.reader.editing);
+        let output = ctx.run(input(), |ctx| app.update(ctx, &mut frame));
+        assert!(output.shapes.iter().any(|shape|matches!(&shape.shape,egui::Shape::Text(text) if text.galley.job.text.contains("Derivation") && !text.galley.job.text.contains("##"))));
+        let mut narrow = input();
+        narrow.screen_rect = Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(470., 520.),
+        ));
+        let output = ctx.run(narrow, |ctx| app.update(ctx, &mut frame));
+        assert!(!output.shapes.iter().any(|shape|matches!(&shape.shape,egui::Shape::Text(text) if text.galley.job.text=="EXPLORER")));
+        app.open_note(2);
+        assert!(!app.reader.editing);
+        assert_eq!(app.editor.title, "Practice");
+    }
+}

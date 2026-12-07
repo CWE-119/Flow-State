@@ -1,5 +1,7 @@
 //! Text-provider adapters. Credentials are session-only or read from a named environment variable.
 //! No implicit context collection and no automatic execution of model output.
+pub mod handwriting;
+
 use anyhow::{Context, Result, bail, ensure};
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
@@ -116,7 +118,7 @@ pub fn generate(
     request: &Request,
     session_key: &str,
     cancel: &Cancellation,
-    mut emit: impl FnMut(Event),
+    emit: impl FnMut(Event),
 ) -> Result<()> {
     request.validate()?;
     cancel.check()?;
@@ -141,11 +143,7 @@ pub fn generate(
             "This provider needs a session key or credential environment variable"
         );
     }
-    let client = Client::builder()
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(90))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()?;
+    let client = client().build()?;
     let content = if request.context.is_empty() {
         request.prompt.clone()
     } else {
@@ -179,6 +177,20 @@ pub fn generate(
         "Provider returned HTTP {}; check the model, credentials, or quota",
         response.status().as_u16()
     );
+    read_stream(response, provider.protocol, cancel, emit)
+}
+fn client() -> reqwest::blocking::ClientBuilder {
+    Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(90))
+        .redirect(reqwest::redirect::Policy::none())
+}
+fn read_stream(
+    response: reqwest::blocking::Response,
+    protocol: Protocol,
+    cancel: &Cancellation,
+    mut emit: impl FnMut(Event),
+) -> Result<()> {
     let mut reader = BufReader::new(response.take(8 * 1024 * 1024 + 1));
     let mut total = 0usize;
     let mut done = false;
@@ -201,7 +213,7 @@ pub fn generate(
         let line = std::str::from_utf8(&line)
             .context("Provider returned invalid UTF-8")?
             .trim();
-        let data = if provider.protocol == Protocol::Ollama {
+        let data = if protocol == Protocol::Ollama {
             line
         } else if let Some(data) = line.strip_prefix("data:") {
             data.trim()
@@ -220,7 +232,7 @@ pub fn generate(
         if value.get("error").is_some() || value["type"] == "error" {
             bail!("Provider reported a generation error");
         }
-        let text = match provider.protocol {
+        let text = match protocol {
             Protocol::OpenAiCompatible => value["choices"][0]["delta"]["content"].as_str(),
             Protocol::Ollama => value["message"]["content"].as_str(),
             Protocol::Anthropic => value["delta"]["text"].as_str(),

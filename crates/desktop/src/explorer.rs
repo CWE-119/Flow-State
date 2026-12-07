@@ -8,6 +8,7 @@ use focusflow_application::{Command, Form, FormKind};
 use focusflow_domain::{Folder, Workspace};
 use std::collections::{HashMap, HashSet};
 
+const COMPACT_WIDTH: f32 = 680.;
 const ROW_HEIGHT: f32 = 28.;
 const INDENT: f32 = 16.;
 const MAX_VISIBLE_INDENT: usize = 9;
@@ -153,7 +154,8 @@ impl Tree {
 }
 
 pub struct Explorer {
-    pub open: bool,
+    open: bool,
+    compact_open: bool,
     tree: Tree,
     rows: Option<Vec<Row>>,
     closed: HashSet<i64>,
@@ -168,6 +170,7 @@ impl Default for Explorer {
     fn default() -> Self {
         Self {
             open: true,
+            compact_open: false,
             tree: Tree::default(),
             rows: None,
             closed: HashSet::new(),
@@ -211,9 +214,23 @@ impl Explorer {
         parts.reverse();
         parts.join(" / ")
     }
-    pub fn focus_search(&mut self) {
-        self.open = true;
+    pub fn focus_search(&mut self, width: f32) {
+        if width < COMPACT_WIDTH {
+            self.compact_open = true;
+        } else {
+            self.open = true;
+        }
         self.focus_search = true;
+    }
+    pub fn toggle_panel(&mut self, width: f32) {
+        if width < COMPACT_WIDTH {
+            self.compact_open = !self.compact_open;
+        } else {
+            self.open = !self.open;
+        }
+    }
+    pub fn close_drawer(&mut self) {
+        self.compact_open = false;
     }
     fn start_folder(&mut self, parent: Option<i64>) {
         self.reveal(parent);
@@ -248,6 +265,21 @@ enum Action {
 
 impl App {
     pub fn notes_sidebar(&mut self, ctx: &egui::Context) {
+        let width = ctx.content_rect().width();
+        if width < COMPACT_WIDTH {
+            if self.explorer.compact_open {
+                let mut open = true;
+                egui::Window::new("Explorer")
+                    .open(&mut open)
+                    .collapsible(false)
+                    .default_pos(egui::pos2(8., 52.))
+                    .default_width((width - 32.).clamp(210., 320.))
+                    .default_height((ctx.content_rect().height() - 110.).max(190.))
+                    .show(ctx, |ui| self.explorer_contents(ui));
+                self.explorer.compact_open &= open;
+            }
+            return;
+        }
         if !self.explorer.open {
             return;
         }
@@ -258,86 +290,84 @@ impl App {
         );
         egui::SidePanel::left("workspace-explorer")
             .default_width(280.)
-            .width_range(214.0..=390.)
+            .width_range(214.0..=(width * 0.4).clamp(250., 390.))
             .frame(egui::Frame::new().inner_margin(12).fill(fill))
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    theme::tracking(ui, "EXPLORER", 11., 1.1);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if icon_button(ui, Icon::FolderPlus, "New folder").clicked() {
-                            self.explorer.start_folder(None);
-                        }
-                        if icon_button(ui, Icon::FilePlus, "New note").clicked() {
-                            self.open_note(0);
-                        }
-                    });
-                });
-                let mut changed = false;
-                ui.horizontal(|ui| {
-                    widgets::inline_icon(ui, Icon::Search, ui.visuals().weak_text_color());
-                    let search = ui.add(
-                        egui::TextEdit::singleline(&mut self.search)
-                            .hint_text("Search notes")
-                            .char_limit(240)
-                            .desired_width(ui.available_width() - 31.),
-                    );
-                    changed |= search.changed();
-                    if std::mem::take(&mut self.explorer.focus_search) {
-                        search.request_focus();
-                    }
-                    if !self.search.is_empty()
-                        && icon_button(ui, Icon::Close, "Clear search").clicked()
-                    {
-                        self.search.clear();
-                        changed = true;
-                        search.request_focus();
-                    }
-                });
-                if changed {
-                    self.results = None;
-                    self.explorer.invalidate_rows();
-                    if !self.search.trim().is_empty() {
-                        self.send(Command::Search(self.search.clone()));
-                    }
+            .show(ctx, |ui| self.explorer_contents(ui));
+    }
+    fn explorer_contents(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            theme::tracking(ui, "EXPLORER", 11., 1.1);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if icon_button(ui, Icon::FolderPlus, "New folder").clicked() {
+                    self.explorer.start_folder(None);
                 }
-                ui.add_space(10.);
-                self.explorer_folder_form(ui);
-                ui.horizontal(|ui| {
-                    theme::tracking(ui, "WORKSPACE", 10., 1.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add(egui::Button::new(RichText::new("Collapse").small()).frame(false))
-                            .on_hover_text("Collapse all folders")
-                            .clicked()
-                        {
-                            self.explorer.closed =
-                                self.explorer.tree.folders.keys().copied().collect();
-                            self.explorer.invalidate_rows();
-                        }
-                    });
-                });
-                self.explorer_tree(ui);
-                ui.add_space(6.);
-                ui.separator();
-                if !self.drafts.is_empty() {
-                    let mut recover = None;
-                    ui.menu_button(format!("Recover drafts ({})", self.drafts.len()), |ui| {
-                        for draft in &self.drafts {
-                            if ui.button(&draft.title).clicked() {
-                                recover = Some(draft.clone());
-                                ui.close();
-                            }
-                        }
-                    });
-                    if let Some(draft) = recover {
-                        self.recover_draft(draft);
-                    }
-                }
-                if ui.add(egui::Button::new("Trash").frame(false)).clicked() {
-                    self.trash_open = true;
-                    self.send(Command::Trash);
+                if icon_button(ui, Icon::FilePlus, "New note").clicked() {
+                    self.open_note(0);
                 }
             });
+        });
+        let mut changed = false;
+        ui.horizontal(|ui| {
+            widgets::inline_icon(ui, Icon::Search, ui.visuals().weak_text_color());
+            let search = ui.add(
+                egui::TextEdit::singleline(&mut self.search)
+                    .hint_text("Search notes")
+                    .char_limit(240)
+                    .desired_width(ui.available_width() - 31.),
+            );
+            changed |= search.changed();
+            if std::mem::take(&mut self.explorer.focus_search) {
+                search.request_focus();
+            }
+            if !self.search.is_empty() && icon_button(ui, Icon::Close, "Clear search").clicked() {
+                self.search.clear();
+                changed = true;
+                search.request_focus();
+            }
+        });
+        if changed {
+            self.results = None;
+            self.explorer.invalidate_rows();
+            if !self.search.trim().is_empty() {
+                self.send(Command::Search(self.search.clone()));
+            }
+        }
+        ui.add_space(10.);
+        self.explorer_folder_form(ui);
+        ui.horizontal(|ui| {
+            theme::tracking(ui, "WORKSPACE", 10., 1.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .add(egui::Button::new(RichText::new("Collapse").small()).frame(false))
+                    .on_hover_text("Collapse all folders")
+                    .clicked()
+                {
+                    self.explorer.closed = self.explorer.tree.folders.keys().copied().collect();
+                    self.explorer.invalidate_rows();
+                }
+            });
+        });
+        self.explorer_tree(ui);
+        ui.add_space(6.);
+        ui.separator();
+        if !self.drafts.is_empty() {
+            let mut recover = None;
+            ui.menu_button(format!("Recover drafts ({})", self.drafts.len()), |ui| {
+                for draft in &self.drafts {
+                    if ui.button(&draft.title).clicked() {
+                        recover = Some(draft.clone());
+                        ui.close();
+                    }
+                }
+            });
+            if let Some(draft) = recover {
+                self.recover_draft(draft);
+            }
+        }
+        if ui.add(egui::Button::new("Trash").frame(false)).clicked() {
+            self.trash_open = true;
+            self.send(Command::Trash);
+        }
     }
 
     fn explorer_folder_form(&mut self, ui: &mut egui::Ui) {
@@ -528,7 +558,10 @@ impl App {
         explorer.scroll_offset = scroll.state.offset.y;
         ui.spacing_mut().item_spacing.y = vertical_spacing;
         match action {
-            Some(Action::Open(id)) => self.open_note(id),
+            Some(Action::Open(id)) => {
+                self.explorer.close_drawer();
+                self.open_note(id);
+            }
             Some(Action::Toggle(id)) => self.explorer.toggle(id),
             Some(Action::NewNote(folder)) => self.open_note_in_folder(0, folder),
             Some(Action::NewFolder(id)) => self.explorer.start_folder(Some(id)),
