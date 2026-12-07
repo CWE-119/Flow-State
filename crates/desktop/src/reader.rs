@@ -35,9 +35,13 @@ impl Reader {
         self.editing = editing;
         self.editing_focus = editing;
     }
-    fn document(&mut self, text: &str) -> Arc<Document> {
+    fn document(&mut self, text: &str, glossary: &crate::glossary::GlossaryIndex) -> Arc<Document> {
         self.cached
-            .get_or_insert_with(|| Arc::new(Document::parse(text)))
+            .get_or_insert_with(|| {
+                let mut document = Document::parse(text);
+                document.apply_glossary(glossary);
+                Arc::new(document)
+            })
             .clone()
     }
 }
@@ -139,7 +143,9 @@ impl App {
             self.library(ui);
             return;
         }
-        let doc = self.reader.document(&self.editor.content);
+        let doc = self
+            .reader
+            .document(&self.editor.content, &self.glossary.index);
         let parent = self.explorer.folder_path(self.editor.folder_id);
         ui.horizontal_wrapped(|ui| {
             let path = if parent.is_empty() {
@@ -224,10 +230,13 @@ impl App {
                             .wrap()
                             .selectable(true),
                     );
-                    if !self.editor.tags.is_empty() || self.editor.pinned {
+                    if !self.editor.tags.is_empty() || self.editor.pinned || self.editor.important {
                         ui.horizontal_wrapped(|ui| {
                             if self.editor.pinned {
                                 ui.label(RichText::new("Pinned").small().weak());
+                            }
+                            if self.editor.important {
+                                ui.label(RichText::new("Important").small().weak());
                             }
                             for tag in self
                                 .editor
@@ -287,6 +296,26 @@ impl App {
                 ui.add_space(if compact { 12. } else { 24. });
                 theme::tracking(ui, "TEMPLATES", 11., 1.15);
                 self.template_choices(ui);
+                let mut recent: Vec<_> = self
+                    .workspace
+                    .notes
+                    .iter()
+                    .filter(|note| !note.last_viewed_at.is_empty())
+                    .collect();
+                recent.sort_unstable_by(|a, b| b.last_viewed_at.cmp(&a.last_viewed_at));
+                let mut open = None;
+                if !recent.is_empty() {
+                    ui.add_space(18.);
+                    ui.strong("Recently opened");
+                    for note in recent.into_iter().take(6) {
+                        if ui.link(&note.title).clicked() {
+                            open = Some(note.id);
+                        }
+                    }
+                }
+                if let Some(id) = open {
+                    self.open_note(id);
+                }
             });
         });
     }
@@ -520,7 +549,7 @@ impl App {
             let heading = target.trim_start_matches('#');
             self.reader.jump = self
                 .reader
-                .document(&self.editor.content)
+                .document(&self.editor.content, &self.glossary.index)
                 .headings()
                 .find(|(_, _, name)| name.eq_ignore_ascii_case(heading))
                 .map(|(i, _, _)| i);

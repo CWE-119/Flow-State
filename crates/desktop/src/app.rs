@@ -26,6 +26,7 @@ pub struct App {
     pub appearance: crate::appearance::Appearance,
     pub settings_section: crate::views::SettingsSection,
     pub explorer: crate::explorer::Explorer,
+    pub glossary: crate::glossary::GlossaryUi,
     pub reader: crate::reader::Reader,
     pub handwriting: crate::handwriting::Handwriting,
     pub focus_title: bool,
@@ -111,6 +112,7 @@ impl App {
             appearance: crate::appearance::Appearance::new(&ctx),
             settings_section: Default::default(),
             explorer: Default::default(),
+            glossary: Default::default(),
             reader: Default::default(),
             handwriting: Default::default(),
             focus_title: false,
@@ -262,6 +264,7 @@ impl App {
         self.explorer.reveal(self.editor.folder_id);
         if id != 0 {
             self.explorer.reveal_note(id);
+            self.send(Command::MarkNoteViewed(id));
         }
         self.page = Page::Notes;
         self.versions.clear();
@@ -302,6 +305,10 @@ impl App {
                 }
                 Event::Workspace(w) => {
                     self.explorer.rebuild(&w);
+                    if self.workspace.glossary != w.glossary {
+                        self.glossary.reindex(&w.glossary);
+                        self.reader.invalidate();
+                    }
                     self.workspace = w;
                     self.reconcile_task_selection();
                 }
@@ -331,16 +338,48 @@ impl App {
                         && self.editor.content == note.content
                         && self.editor.tags == note.tags
                         && self.editor.folder_id == note.folder_id
-                        && self.editor.pinned == note.pinned;
+                        && self.editor.pinned == note.pinned
+                        && self.editor.important == note.important;
                     self.editor.id = note.id;
                     self.editor.revision = note.revision;
                     self.editor.updated_at = note.updated_at.clone();
+                    self.editor.last_viewed_at = note.last_viewed_at.clone();
                     self.baseline = note;
                     self.saving = false;
                     self.info("Saved locally");
                     if unchanged && self.close_after_save && !self.board_dirty {
                         self.allow_close = true;
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                }
+                Event::NoteViewed { id, at } => {
+                    if let Some(note) = self.workspace.notes.iter_mut().find(|note| note.id == id) {
+                        note.last_viewed_at.clone_from(&at);
+                    }
+                    if self.has_editor && self.editor.id == id {
+                        self.editor.last_viewed_at.clone_from(&at);
+                        self.baseline.last_viewed_at = at;
+                    }
+                }
+                Event::NoteMoved(note) => {
+                    if self.has_editor && self.editor.id == note.id && !self.dirty() {
+                        self.editor = note.clone();
+                        self.baseline = note;
+                    }
+                }
+                Event::FolderRemoved(notes) => {
+                    self.deleting_note = false;
+                    if self.has_editor && notes.contains(&self.editor.id) {
+                        self.editor = Note::default();
+                        self.baseline = Note::default();
+                        self.has_editor = false;
+                        self.reader.reset(false);
+                    }
+                    for id in notes {
+                        self.selected_shares.remove(&id);
+                        if let Some(results) = &mut self.results {
+                            results.remove(&id);
+                        }
                     }
                 }
                 Event::SessionSaved => {
@@ -657,6 +696,8 @@ impl eframe::App for App {
         self.dialogs(ctx);
         self.dashboard_dialogs(ctx);
         self.task_dialogs(ctx);
+        self.folder_dialogs(ctx);
+        self.glossary_window(ctx);
         if self.dirty() {
             ctx.request_repaint_after(Duration::from_millis(250));
         }

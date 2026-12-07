@@ -202,42 +202,4 @@ impl Store {
         tx.commit()?;
         Ok(ids)
     }
-    pub fn export_markdown(&self, ids: &[i64], destination: &Path) -> Result<()> {
-        ensure!(!destination.exists(), "Choose a new directory for export");
-        let bundle = self.bundle(ids)?;
-        let parent = destination
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(Path::new("."));
-        fs::create_dir_all(parent)?;
-        let staging = tempfile::tempdir_in(parent)?;
-        let mut manifest = Vec::new();
-        for n in bundle.notes {
-            // Stable numeric filenames avoid path traversal and Unicode/case collisions.
-            let file = format!("note-{}.md", n.original_id);
-            fs::write(staging.path().join(&file), &n.content)?;
-            if let Some(annotation) = n.annotations {
-                fs::write(
-                    staging
-                        .path()
-                        .join(format!("note-{}.annotations.json", n.original_id)),
-                    serde_json::to_vec_pretty(&annotation)?,
-                )?;
-            }
-            manifest.push(
-                serde_json::json!({"file":file,"title":n.title,"id":n.original_id,"tags":n.tags}),
-            );
-        }
-        fs::write(
-            staging.path().join("manifest.json"),
-            serde_json::to_vec_pretty(&manifest)?,
-        )?;
-        // create_dir is exclusive; copy only into the directory this operation created.
-        fs::create_dir(destination)?;
-        for file in fs::read_dir(staging.path())? {
-            let file = file?;
-            fs::copy(file.path(), destination.join(file.file_name()))?;
-        }
-        Ok(())
-    }
 }

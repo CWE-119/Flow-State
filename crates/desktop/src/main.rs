@@ -9,6 +9,7 @@ mod dashboard;
 mod document;
 mod explorer;
 mod forms;
+mod glossary;
 mod handwriting;
 mod learning;
 mod math;

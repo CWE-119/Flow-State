@@ -1,6 +1,7 @@
 //! Parse Markdown once per document revision and render it without a webview.
 use eframe::egui::{self, Color32, RichText};
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
+use std::sync::Arc;
 
 #[derive(Clone, Debug)]
 enum Ink {
@@ -18,6 +19,7 @@ enum Ink {
 enum Link {
     Wiki(String),
     Web(String),
+    Definition(Arc<str>),
 }
 #[derive(Debug)]
 enum Block {
@@ -316,6 +318,56 @@ impl Document {
         }
         builder.document
     }
+
+    pub fn apply_glossary(&mut self, glossary: &crate::glossary::GlossaryIndex) {
+        fn annotate(line: &mut Vec<Ink>, glossary: &crate::glossary::GlossaryIndex) {
+            for ink in std::mem::take(line) {
+                if let Ink::Text {
+                    value,
+                    strong,
+                    emphasis,
+                    strike,
+                    code: false,
+                    link: None,
+                } = &ink
+                {
+                    let mut start = 0;
+                    let mut push = |value: &str, link| {
+                        if !value.is_empty() {
+                            line.push(Ink::Text {
+                                value: value.into(),
+                                strong: *strong,
+                                emphasis: *emphasis,
+                                strike: *strike,
+                                code: false,
+                                link,
+                            });
+                        }
+                    };
+                    for (range, definition) in glossary.matches(value) {
+                        push(&value[start..range.start], None);
+                        start = range.end;
+                        push(&value[range], Some(Link::Definition(definition)));
+                    }
+                    if start > 0 {
+                        push(&value[start..], None);
+                        continue;
+                    }
+                }
+                line.push(ink);
+            }
+        }
+        for block in &mut self.blocks {
+            match block {
+                Block::Paragraph(line) | Block::Quote(line) => annotate(line, glossary),
+                Block::Table(rows) => rows
+                    .iter_mut()
+                    .flatten()
+                    .for_each(|cell| annotate(cell, glossary)),
+                _ => {}
+            }
+        }
+    }
     pub fn headings(&self) -> impl Iterator<Item = (usize, u8, &str)> {
         self.blocks
             .iter()
@@ -523,6 +575,16 @@ fn inline(ui: &mut egui::Ui, line: &[Ink], target: &mut Option<String>) {
                         }
                         Some(Link::Web(url)) => {
                             ui.hyperlink_to(text, url);
+                        }
+                        Some(Link::Definition(definition)) => {
+                            ui.add(
+                                egui::Label::new(
+                                    text.underline().color(ui.visuals().hyperlink_color),
+                                )
+                                .wrap()
+                                .selectable(true),
+                            )
+                            .on_hover_text(definition.as_ref());
                         }
                         None => {
                             ui.add(egui::Label::new(text).wrap().selectable(true));

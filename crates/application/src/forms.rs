@@ -1,6 +1,6 @@
 use crate::Command;
 use focusflow_domain::{
-    Reminder, Task, TaskCategory,
+    Folder, GlossaryTerm, Reminder, Task, TaskCategory,
     study::{Project, Reading},
 };
 
@@ -14,6 +14,8 @@ pub enum FormKind {
     Reading,
     Card,
     Folder,
+    EditFolder,
+    Glossary,
 }
 
 /// Submission snapshots let the UI preserve typing performed while a save is pending.
@@ -37,6 +39,8 @@ pub enum Form {
         name: String,
         parent: Option<i64>,
     },
+    EditFolder(Folder),
+    Glossary(GlossaryTerm),
 }
 impl Form {
     pub fn kind(&self) -> FormKind {
@@ -49,6 +53,8 @@ impl Form {
             Self::Reading(_) => FormKind::Reading,
             Self::Card { .. } => FormKind::Card,
             Self::Folder { .. } => FormKind::Folder,
+            Self::EditFolder(_) => FormKind::EditFolder,
+            Self::Glossary(_) => FormKind::Glossary,
         }
     }
     pub(crate) fn command(&self) -> Command {
@@ -73,6 +79,8 @@ impl Form {
                 note_id,
             },
             Self::Folder { name, parent } => Command::CreateFolder { name, parent },
+            Self::EditFolder(folder) => Command::UpdateFolder(folder),
+            Self::Glossary(term) => Command::SaveGlossaryTerm(term),
         }
     }
 }

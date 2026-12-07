@@ -66,7 +66,14 @@ impl Tree {
             seen.extend(path);
         }
         let mut folders: Vec<_> = tree.folders.values().collect();
-        folders.sort_by_cached_key(|folder| (folder.name.to_lowercase(), folder.id));
+        folders.sort_by_cached_key(|folder| {
+            (
+                folder.position.is_none(),
+                folder.position,
+                folder.name.to_lowercase(),
+                folder.id,
+            )
+        });
         for folder in folders {
             tree.children
                 .entry(folder.parent_id)
@@ -165,6 +172,8 @@ pub struct Explorer {
     cursor: Option<Entry>,
     reveal_note: Option<i64>,
     scroll_offset: f32,
+    edit_folder: Option<Folder>,
+    remove_folder: Option<i64>,
 }
 impl Default for Explorer {
     fn default() -> Self {
@@ -180,6 +189,8 @@ impl Default for Explorer {
             cursor: None,
             reveal_note: None,
             scroll_offset: 0.,
+            edit_folder: None,
+            remove_folder: None,
         }
     }
 }
@@ -246,6 +257,11 @@ impl Explorer {
             self.new_folder = None;
         }
     }
+    pub fn edit_saved(&mut self, folder: &Folder) {
+        if self.edit_folder.as_ref() == Some(folder) {
+            self.edit_folder = None;
+        }
+    }
     fn toggle(&mut self, id: i64) {
         if !self.closed.remove(&id) {
             self.closed.insert(id);
@@ -261,9 +277,119 @@ enum Action {
     NewNote(Option<i64>),
     NewFolder(i64),
     CopyLink(i64),
+    EditFolder(i64),
+    ShiftFolder(i64, bool),
+    RemoveFolder(i64),
+    MoveNote(i64, Option<i64>),
 }
 
+#[derive(Clone, Copy)]
+struct DraggedNote(i64);
+
 impl App {
+    pub fn folder_dialogs(&mut self, ctx: &egui::Context) {
+        if let Some(mut folder) = self.explorer.edit_folder.take() {
+            let mut open = true;
+            let mut submit = false;
+            egui::Window::new("Folder properties")
+                .open(&mut open)
+                .resizable(false)
+                .show(ctx, |ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut folder.name)
+                            .hint_text("Folder name")
+                            .desired_width(250.),
+                    );
+                    ui.horizontal(|ui| {
+                        let mut color = folder
+                            .color
+                            .as_deref()
+                            .and_then(|value| Color32::from_hex(value).ok())
+                            .unwrap_or(ui.visuals().hyperlink_color);
+                        if egui::color_picker::color_edit_button_srgba(
+                            ui,
+                            &mut color,
+                            egui::color_picker::Alpha::Opaque,
+                        )
+                        .changed()
+                        {
+                            folder.color = Some(format!(
+                                "#{:02x}{:02x}{:02x}",
+                                color.r(),
+                                color.g(),
+                                color.b()
+                            ));
+                        }
+                        if folder.color.is_some() && ui.button("Default color").clicked() {
+                            folder.color = None;
+                        }
+                    });
+                    let path = self.explorer.folder_path(folder.parent_id);
+                    egui::ComboBox::from_id_salt("folder-parent")
+                        .selected_text(if path.is_empty() {
+                            "Workspace root".into()
+                        } else {
+                            path
+                        })
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut folder.parent_id, None, "Workspace root");
+                            for candidate in &self.workspace.folders {
+                                if !self
+                                    .explorer
+                                    .tree
+                                    .ancestors(Some(candidate.id))
+                                    .any(|a| a.id == folder.id)
+                                {
+                                    ui.selectable_value(
+                                        &mut folder.parent_id,
+                                        Some(candidate.id),
+                                        self.explorer.folder_path(Some(candidate.id)),
+                                    );
+                                }
+                            }
+                        });
+                    submit = ui
+                        .add_enabled(
+                            !self.pending_forms.contains(&FormKind::EditFolder),
+                            egui::Button::new("Save folder"),
+                        )
+                        .clicked();
+                });
+            if submit {
+                self.submit_form(Form::EditFolder(folder.clone()));
+            }
+            if open {
+                self.explorer.edit_folder = Some(folder);
+            }
+        }
+        if let Some(id) = self.explorer.remove_folder {
+            let Some(title) = self
+                .explorer
+                .tree
+                .folders
+                .get(&id)
+                .map(|folder| folder.name.clone())
+            else {
+                self.explorer.remove_folder = None;
+                return;
+            };
+            egui::Window::new("Remove folder?").resizable(false).show(ctx, |ui| {
+                ui.strong(title);
+                ui.label("Notes in this folder and its subfolders will move to Trash. Restored notes return to the workspace root.");
+                ui.horizontal(|ui| {
+                    if ui.button("Cancel").clicked() {
+                        self.explorer.remove_folder = None;
+                    }
+                    if ui.add_enabled(self.can_replace_editor(), egui::Button::new("Remove folder")).clicked() {
+                        self.explorer.remove_folder = None;
+                        self.deleting_note = true;
+                        self.send(Command::RemoveFolder(id));
+                    }
+                });
+            });
+        }
+    }
+
     pub fn notes_sidebar(&mut self, ctx: &egui::Context) {
         let width = ctx.content_rect().width();
         if width < COMPACT_WIDTH {
@@ -518,7 +644,31 @@ impl App {
                     || matches!(row.entry, Entry::Folder(id) if !explorer.closed.contains(&id));
                 let selected = self.has_editor && row.entry == Entry::Note(self.editor.id);
                 let title = tree.title(row.entry);
-                let response = paint_row(ui, row, title, expanded, selected);
+                let color = if let Entry::Folder(id) = row.entry {
+                    tree.folders[&id]
+                        .color
+                        .as_deref()
+                        .and_then(|value| Color32::from_hex(value).ok())
+                } else {
+                    None
+                };
+                let response = paint_row(ui, row, title, expanded, selected, color);
+                match row.entry {
+                    Entry::Note(id) => response.dnd_set_drag_payload(DraggedNote(id)),
+                    Entry::Folder(id) => {
+                        if response.dnd_hover_payload::<DraggedNote>().is_some() {
+                            ui.painter().rect_stroke(
+                                response.rect,
+                                4.,
+                                ui.visuals().selection.stroke,
+                                egui::StrokeKind::Inside,
+                            );
+                        }
+                        if let Some(note) = response.dnd_release_payload::<DraggedNote>() {
+                            action = Some(Action::MoveNote(note.0, Some(id)));
+                        }
+                    }
+                }
                 if response.has_focus() {
                     explorer.cursor = Some(row.entry);
                 }
@@ -541,6 +691,18 @@ impl App {
                             action = Some(Action::NewFolder(id));
                             ui.close();
                         }
+                        ui.separator();
+                        for (label, command) in [
+                            ("Name, color and location…", Action::EditFolder(id)),
+                            ("Move up", Action::ShiftFolder(id, false)),
+                            ("Move down", Action::ShiftFolder(id, true)),
+                            ("Remove folder…", Action::RemoveFolder(id)),
+                        ] {
+                            if ui.button(label).clicked() {
+                                action = Some(command);
+                                ui.close();
+                            }
+                        }
                     }
                     Entry::Note(id) => {
                         if ui.button("Open note").clicked() {
@@ -549,6 +711,10 @@ impl App {
                         }
                         if ui.button("Copy note link").clicked() {
                             action = Some(Action::CopyLink(id));
+                            ui.close();
+                        }
+                        if tree.notes[&id].1.is_some() && ui.button("Move to root").clicked() {
+                            action = Some(Action::MoveNote(id, None));
                             ui.close();
                         }
                     }
@@ -568,6 +734,25 @@ impl App {
             Some(Action::CopyLink(id)) => ui
                 .ctx()
                 .copy_text(format!("[[{}]]", self.explorer.tree.title(Entry::Note(id)))),
+            Some(Action::EditFolder(id)) => {
+                self.explorer.edit_folder = self.explorer.tree.folders.get(&id).cloned()
+            }
+            Some(Action::ShiftFolder(id, later)) => self.send(Command::ShiftFolder { id, later }),
+            Some(Action::RemoveFolder(id)) => self.explorer.remove_folder = Some(id),
+            Some(Action::MoveNote(id, folder)) => {
+                if self.has_editor && self.editor.id == id && !self.deleting_note {
+                    self.editor.folder_id = folder;
+                    self.changed();
+                    self.save();
+                } else if let Some(note) = self.workspace.notes.iter().find(|note| note.id == id) {
+                    self.send(Command::MoveNote {
+                        id,
+                        revision: note.revision,
+                        folder,
+                    });
+                }
+                self.explorer.reveal(folder);
+            }
             None => {}
         }
     }
@@ -588,9 +773,15 @@ fn paint_row(
     title: &str,
     expanded: bool,
     selected: bool,
+    folder_color: Option<Color32>,
 ) -> egui::Response {
     let (_, rect) = ui.allocate_space(Vec2::new(ui.available_width(), ROW_HEIGHT));
-    let response = ui.interact(rect, row_id(row.entry), egui::Sense::click());
+    let sense = if matches!(row.entry, Entry::Note(_)) {
+        egui::Sense::click_and_drag()
+    } else {
+        egui::Sense::click()
+    };
+    let response = ui.interact(rect, row_id(row.entry), sense);
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, title)
     });
@@ -681,7 +872,7 @@ fn paint_row(
         ui,
         Rect::from_center_size(Pos2::new(x + 17., mid), Vec2::splat(16.)),
         glyph,
-        if selected { fg } else { muted },
+        folder_color.unwrap_or(if selected { fg } else { muted }),
     );
     let text_pos = Pos2::new(x + 30., mid);
     let mut job =
@@ -714,16 +905,19 @@ mod tests {
                     id: 1,
                     name: "Research".into(),
                     parent_id: None,
+                    ..Default::default()
                 },
                 Folder {
                     id: 2,
                     name: "Sources".into(),
                     parent_id: Some(1),
+                    ..Default::default()
                 },
                 Folder {
                     id: 3,
                     name: "Experiments".into(),
                     parent_id: Some(1),
+                    ..Default::default()
                 },
             ],
             notes: vec![
@@ -774,16 +968,19 @@ mod tests {
                     id: 1,
                     name: "A".into(),
                     parent_id: Some(2),
+                    ..Default::default()
                 },
                 Folder {
                     id: 2,
                     name: "B".into(),
                     parent_id: Some(1),
+                    ..Default::default()
                 },
                 Folder {
                     id: 3,
                     name: "Orphan".into(),
                     parent_id: Some(42),
+                    ..Default::default()
                 },
             ],
             notes: vec![Note {

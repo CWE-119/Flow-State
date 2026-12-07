@@ -22,6 +22,10 @@ pub struct Note {
     pub folder_id: Option<i64>,
     pub revision: i64,
     pub pinned: bool,
+    #[serde(default)]
+    pub important: bool,
+    #[serde(default)]
+    pub last_viewed_at: String,
     pub tags: String,
     pub updated_at: String,
 }
@@ -36,11 +40,22 @@ impl Note {
         Ok(())
     }
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Folder {
     pub id: i64,
     pub name: String,
     pub parent_id: Option<i64>,
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub position: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GlossaryTerm {
+    pub id: String,
+    pub term: String,
+    pub description: String,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -193,6 +208,8 @@ pub struct Board {
 pub struct Workspace {
     pub notes: Vec<Note>,
     pub folders: Vec<Folder>,
+    #[serde(default)]
+    pub glossary: Vec<GlossaryTerm>,
     pub tasks: Vec<Task>,
     #[serde(default)]
     pub task_categories: Vec<TaskCategory>,

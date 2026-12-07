@@ -1,8 +1,11 @@
 //! SQLite boundary. All mutations are transactional and independent of the UI.
+mod folders;
+mod glossary;
 mod learning;
 mod recovery;
 mod tasks;
 mod transfer;
+mod vault;
 use anyhow::{Context, Result, bail, ensure};
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use focusflow_domain::*;
@@ -29,9 +32,11 @@ fn note(row: &rusqlite::Row<'_>) -> rusqlite::Result<Note> {
         pinned: row.get(5)?,
         tags: row.get(6)?,
         updated_at: row.get(7)?,
+        important: row.get(8)?,
+        last_viewed_at: row.get(9)?,
     })
 }
-const NOTE_COLUMNS: &str = "id, title, COALESCE(content,''), folderId, COALESCE(revision,1), COALESCE(pinned,0), COALESCE(tags,''), COALESCE(updatedAt,'')";
+const NOTE_COLUMNS: &str = "id, title, COALESCE(content,''), folderId, COALESCE(revision,1), COALESCE(pinned,0), COALESCE(tags,''), COALESCE(updatedAt,''), COALESCE(important,0), COALESCE(lastViewedAt,'')";
 fn record(tx: &Transaction<'_>, entity: &str, id: impl ToString, action: &str) -> Result<()> {
     tx.execute(
         "INSERT INTO native_changes(entity, entity_id, action, at) VALUES(?1,?2,?3,?4)",
@@ -88,6 +93,7 @@ impl Store {
         tx.execute_batch(include_str!("legacy.sql"))?;
         for (table, definition) in [
             ("folders", "position INTEGER"),
+            ("folders", "color TEXT"),
             ("folders", "parentId INTEGER"),
             ("notes", "revision INTEGER DEFAULT 1"),
             ("notes", "pinned INTEGER DEFAULT 0"),
@@ -201,7 +207,7 @@ impl Store {
         }
         let now = Utc::now().to_rfc3339();
         let id = if value.id == 0 {
-            tx.execute("INSERT INTO notes(title,content,folderId,pinned,tags,revision,updatedAt) VALUES(?1,?2,?3,?4,?5,1,?6)",params![value.title,value.content,value.folder_id,value.pinned,value.tags,now])?;
+            tx.execute("INSERT INTO notes(title,content,folderId,pinned,tags,revision,updatedAt,important) VALUES(?1,?2,?3,?4,?5,1,?6,?7)",params![value.title,value.content,value.folder_id,value.pinned,value.tags,now,value.important])?;
             tx.last_insert_rowid()
         } else {
             let current: i64 =
@@ -213,7 +219,7 @@ impl Store {
                 "This note changed elsewhere. Reload or save your draft as a new note."
             );
             tx.execute("INSERT INTO note_versions(noteId,title,content,folderId,revision) SELECT id,title,content,folderId,revision FROM notes WHERE id=?1", [value.id])?;
-            tx.execute("UPDATE notes SET title=?1,content=?2,folderId=?3,pinned=?4,tags=?5,revision=revision+1,updatedAt=?6 WHERE id=?7",params![value.title,value.content,value.folder_id,value.pinned,value.tags,now,value.id])?;
+            tx.execute("UPDATE notes SET title=?1,content=?2,folderId=?3,pinned=?4,tags=?5,revision=revision+1,updatedAt=?6,important=?7 WHERE id=?8",params![value.title,value.content,value.folder_id,value.pinned,value.tags,now,value.important,value.id])?;
             value.id
         };
         tx.execute("DELETE FROM native_drafts WHERE note_id=?1", [value.id])?;
@@ -222,7 +228,7 @@ impl Store {
         self.note(id)
     }
     pub fn versions(&self, id: i64) -> Result<Vec<Note>> {
-        let mut stmt = self.db.prepare("SELECT noteId,title,COALESCE(content,''),folderId,COALESCE(revision,1),0,'',savedAt FROM note_versions WHERE noteId=?1 ORDER BY id DESC LIMIT 100")?;
+        let mut stmt = self.db.prepare("SELECT noteId,title,COALESCE(content,''),folderId,COALESCE(revision,1),0,'',COALESCE(savedAt,''),0,'' FROM note_versions WHERE noteId=?1 ORDER BY id DESC LIMIT 100")?;
         Ok(stmt
             .query_map([id], note)?
             .collect::<rusqlite::Result<_>>()?)
@@ -260,28 +266,6 @@ impl Store {
             "INSERT OR REPLACE INTO native_settings VALUES(?1,?2)",
             params![key, value],
         )?;
-        Ok(())
-    }
-    pub fn create_folder(&mut self, name: &str, parent: Option<i64>) -> Result<()> {
-        let name = name.trim();
-        validate_title(name)?;
-        let tx = self.db.transaction()?;
-        if let Some(parent) = parent {
-            ensure!(
-                tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM folders WHERE id=?1)",
-                    [parent],
-                    |row| row.get::<_, bool>(0)
-                )?,
-                "Parent folder no longer exists"
-            );
-        }
-        tx.execute(
-            "INSERT INTO folders(name,parentId) VALUES(?1,?2)",
-            params![name, parent],
-        )?;
-        record(&tx, "folder", tx.last_insert_rowid(), "create")?;
-        tx.commit()?;
         Ok(())
     }
     pub fn create_card(
@@ -403,17 +387,6 @@ impl Store {
     }
     pub fn workspace(&self) -> Result<Workspace> {
         let notes = self.notes("")?;
-        let folders = self
-            .db
-            .prepare("SELECT id,name,parentId FROM folders ORDER BY name")?
-            .query_map([], |r| {
-                Ok(Folder {
-                    id: r.get(0)?,
-                    name: r.get(1)?,
-                    parent_id: r.get(2)?,
-                })
-            })?
-            .collect::<rusqlite::Result<_>>()?;
         let cards = self.db.prepare("SELECT id,question,answer,noteId,dueAt,interval,ease,repetitions,revision FROM flashcards ORDER BY dueAt")?.query_map([], |r|Ok(Card{id:r.get(0)?,question:r.get(1)?,answer:r.get(2)?,note_id:r.get(3)?,due_at:r.get(4)?,interval:r.get(5)?,ease:r.get(6)?,repetitions:r.get(7)?,revision:r.get(8)?}))?.collect::<rusqlite::Result<_>>()?;
         let drawings = self
             .db
@@ -436,7 +409,8 @@ impl Store {
         let (projects, study_steps, readings) = self.learning()?;
         Ok(Workspace {
             notes,
-            folders,
+            folders: self.folders()?,
+            glossary: self.glossary()?,
             tasks: self.task_list()?,
             task_categories: self.task_categories()?,
             cards,

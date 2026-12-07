@@ -65,6 +65,21 @@ pub enum Command {
         name: String,
         parent: Option<i64>,
     },
+    UpdateFolder(Folder),
+    ShiftFolder {
+        id: i64,
+        later: bool,
+    },
+    RemoveFolder(i64),
+    MoveNote {
+        id: i64,
+        revision: i64,
+        folder: Option<i64>,
+    },
+    MarkNoteViewed(i64),
+    SaveGlossaryTerm(GlossaryTerm),
+    RemoveGlossaryTerm(String),
+    CreateGlossaryCard(String),
     SaveTask(Task),
     EditTask(Task),
     SetTaskCompleted {
@@ -100,6 +115,7 @@ pub enum Command {
         path: PathBuf,
     },
     ImportBundle(PathBuf),
+    ImportMarkdown(Vec<PathBuf>),
     ExportMarkdown {
         ids: Vec<i64>,
         path: PathBuf,
@@ -130,7 +146,7 @@ impl Command {
             Self::SaveSession { .. } => Operation::Session,
             Self::SaveDrawing { .. } => Operation::Drawing,
             Self::OpenDrawing(_) => Operation::OpenDrawing,
-            Self::DeleteNote { .. } => Operation::DeleteNote,
+            Self::DeleteNote { .. } | Self::RemoveFolder(_) => Operation::DeleteNote,
             _ => Operation::Other,
         }
     }
@@ -152,6 +168,12 @@ pub enum Event {
         notes: Vec<(i64, String)>,
     },
     NoteSaved(Note),
+    NoteMoved(Note),
+    NoteViewed {
+        id: i64,
+        at: String,
+    },
+    FolderRemoved(Vec<i64>),
     NoteDeleted(i64),
     Trash(Vec<Note>),
     DrawingOpened {
@@ -289,6 +311,33 @@ impl Service {
                 refresh = false;
             }
             Command::CreateFolder { name, parent } => self.store.create_folder(&name, parent)?,
+            Command::UpdateFolder(folder) => self.store.update_folder(&folder)?,
+            Command::ShiftFolder { id, later } => self.store.shift_folder(id, later)?,
+            Command::RemoveFolder(id) => {
+                events.push(Event::FolderRemoved(self.store.remove_folder(id)?));
+                events.push(Event::Trash(self.store.trashed_notes()?));
+                events.push(Event::Drafts(self.store.drafts()?));
+            }
+            Command::MoveNote {
+                id,
+                revision,
+                folder,
+            } => events.push(Event::NoteMoved(
+                self.store.move_note(id, revision, folder)?,
+            )),
+            Command::MarkNoteViewed(id) => {
+                events.push(Event::NoteViewed {
+                    id,
+                    at: self.store.mark_note_viewed(id)?,
+                });
+                refresh = false;
+            }
+            Command::SaveGlossaryTerm(term) => self.store.save_glossary_term(&term)?,
+            Command::RemoveGlossaryTerm(id) => self.store.remove_glossary_term(&id)?,
+            Command::CreateGlossaryCard(id) => {
+                self.store.create_glossary_card(&id)?;
+                events.push(Event::Info("Glossary recall card added".into()));
+            }
             Command::SaveTask(t) => self.store.save_task(&t)?,
             Command::EditTask(t) => self.store.edit_task(&t)?,
             Command::SetTaskCompleted { id, completed } => {
@@ -365,6 +414,13 @@ impl Service {
                 let ids = self.store.import_bundle(&value)?;
                 events.push(Event::Info(format!(
                     "Imported {} notes; existing notes were not overwritten",
+                    ids.len()
+                )));
+            }
+            Command::ImportMarkdown(paths) => {
+                let ids = self.store.import_markdown(&paths)?;
+                events.push(Event::Info(format!(
+                    "Imported {} Markdown notes",
                     ids.len()
                 )));
             }

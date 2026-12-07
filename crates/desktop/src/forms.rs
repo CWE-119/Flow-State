@@ -53,6 +53,10 @@ impl App {
                 self.answer.clear();
             }
             Form::Folder { name, parent } => self.explorer.folder_saved(&name, parent),
+            Form::EditFolder(folder) => self.explorer.edit_saved(&folder),
+            Form::Glossary(term) if self.glossary.draft == term => {
+                self.glossary.draft = Default::default()
+            }
             _ => {}
         }
         self.info("Saved locally");

@@ -158,6 +158,10 @@ impl App {
             self.open_palette(false);
             ui.close();
         }
+        if ui.button("Glossary").clicked() {
+            self.glossary.open = true;
+            ui.close();
+        }
         if ui.button("Daily note").clicked() {
             let title = format!("Daily {}", Local::now().format("%Y-%m-%d"));
             if let Some(n) = self.workspace.notes.iter().find(|n| n.title == title) {

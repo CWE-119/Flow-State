@@ -6,6 +6,9 @@ impl App {
     pub fn note_actions(&mut self, ui: &mut egui::Ui) -> bool {
         let mut changed = ui.checkbox(&mut self.editor.pinned, "Pin note").changed();
         changed |= ui
+            .checkbox(&mut self.editor.important, "Mark important")
+            .changed();
+        changed |= ui
             .add(
                 egui::TextEdit::singleline(&mut self.editor.tags)
                     .hint_text("Tags, separated by commas")

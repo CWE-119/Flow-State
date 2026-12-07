@@ -1,6 +1,6 @@
 # React to Rust parity audit
 
-The Rust app covers daily focus, tasks, reminders, notes, basic drawing and study. Several React workflows still need a native equivalent. Keep the React app available when you rely on annotations, rich embeds, Markdown vault import or encrypted continuity.
+The Rust app covers daily focus, tasks, reminders, notes, drawing and study. Some React workflows still need native equivalents, including preview annotations, rich embeds and encrypted continuity.
 
 ## Planning and dashboard
 
@@ -19,14 +19,14 @@ The Rust app covers daily focus, tasks, reminders, notes, basic drawing and stud
 
 | React workflow | Rust coverage and remaining work |
 | --- | --- |
-| Folder management | Native nested Explorer supports creation, expansion and note move by menu. Folder colors, rename, deletion, manual ordering and drag-and-drop movement still need coverage. |
-| Note metadata and navigation | Native creation, pinning, tags, daily notes, templates and search work. Important marks, viewed timestamps and the React recent-note list lack native controls. |
+| Folder management | Native nested Explorer supports creation, expansion, rename, colors, parent changes, sibling ordering and dragging notes into folders. Removing a folder moves its notes to Trash. Restored notes return to the workspace root. |
+| Note metadata and navigation | Native creation, pinning, important marks, tags, daily notes, templates, recent notes and search are available. |
 | Markdown authoring and preview | The native reader renders headings, lists, tables, code, links, quotes and equations. Source editing, insertion shortcuts and a separate reading focus mode are available. Syntax highlighting, callouts, inline images, video embeds, paper backgrounds and broad diagram fence rendering still need work. Mermaid and DBML render as source code. |
 | Autosave, recovery and revisions | Native SQLite autosave, revision conflict checks, draft recovery, versions and recoverable Trash are covered by tests. |
 | Wiki links and references | Native note links, aliases, folder-qualified paths and backlinks work. Folder destinations, heading jumps from wiki targets, create-missing-note links, the outgoing and broken link panels and unlinked mentions remain open. |
 | Graph | Native click-to-open graph shows up to 200 notes. It lacks React's pan, zoom, filtering, local graph, ghost nodes and pinning. The current graph only matches titles, so folder-qualified links and duplicate titles can produce incomplete or incorrect edges. The reader resolves qualified links separately. |
 | Preview annotations | SQLite migration and note bundles preserve the stored annotation payloads. The native reader has no editor or rendering layer for those annotations. Standalone canvas objects and handwriting transcription are separate workflows. |
-| Markdown vault import and export | Native export writes individual Markdown files. React directory import, subfolder grouping and annotation sidecar round-tripping lack a native equivalent. Native note bundles can carry annotations. |
+| Markdown vault import and export | Native import accepts selected files or a vault folder with nested folders and annotation sidecars. Export uses Markdown, sidecars and a manifest that preserves note names, tags, importance, pinning and folder paths on reimport. |
 | Standalone canvas | Native ink, eraser, selection, objects, image import, pan/zoom, undo/redo, autosave, clipboard and editing copies of React boards are available. PNG export, multi-object transformation and matching legacy stroke smoothing remain open. Native exports SVG and editable JSON. |
 | ASCII diagrams | Native templates, import, editable monospace source, clipboard and lossless text/SVG export are available. The external catalog opens in the browser. In-app catalog search and import remain open. |
 
@@ -37,7 +37,7 @@ The Rust app covers daily focus, tasks, reminders, notes, basic drawing and stud
 | Course and research workspaces | Native workspace creation/editing, source notes, readings, bounded study plans and workspace-attributed timers work. Existing deadline or session link management, unlinking and deleting workspaces or readings still need coverage. |
 | Study planning | Native backward scheduling respects the daily budget shared across courses. React's earliest-start control, explicit stale-deadline warnings and fuller management of generated blocks remain open. |
 | Recall | Native card creation with source notes, answer reveal, four grades and due review work. Workspace filtering and assignment, existing-card editing and management remain open. |
-| Glossary | React's Noted words panel, inline definitions and glossary-linked card creation have no native interface. The glossary rows and existing relationships survive copy migration. |
+| Glossary | The native glossary supports finding and editing terms, inline definition tooltips in notes, and glossary-linked recall cards. |
 | Data migration, local backup and note sharing | Native SQLite backup and copy migration validate results and protect existing destinations. Native note bundles support selected sharing. This covers a different scope from a whole-workspace continuity export. |
 | Encrypted continuity | React has scheduled encrypted snapshots, passphrase export/import, restore preview and private GitHub sync with explicit conflict resolution. Those workflows still need a native implementation. |
 | Distribution | The native binary builds and runs from source. The original Windows installer and portable release workflow and Electron auto-update still need native counterparts. |

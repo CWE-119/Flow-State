@@ -164,6 +164,23 @@ impl App {
             {
                 self.send(Command::ImportBundle(path));
             }
+            ui.menu_button("Import Markdown", |ui| {
+                if ui.button("Choose files…").clicked() {
+                    ui.close();
+                    if let Some(paths) = rfd::FileDialog::new()
+                        .add_filter("Markdown", &["md", "markdown", "json"])
+                        .pick_files()
+                    {
+                        self.send(Command::ImportMarkdown(paths));
+                    }
+                }
+                if ui.button("Choose vault folder…").clicked() {
+                    ui.close();
+                    if let Some(path) = rfd::FileDialog::new().pick_folder() {
+                        self.send(Command::ImportMarkdown(vec![path]));
+                    }
+                }
+            });
         });
         ui.label(RichText::new("Bundles contain selected note text, tags, and annotations. External images remain URLs. Credentials are excluded. Duplicate titles stop the import without partial writes.").small().color(ui.visuals().weak_text_color()));
         egui::ScrollArea::vertical()
