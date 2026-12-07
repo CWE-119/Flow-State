@@ -1,5 +1,6 @@
 //! SQLite boundary. All mutations are transactional and independent of the UI.
 mod annotations;
+mod citations;
 mod continuity;
 mod device_settings;
 mod folders;
@@ -135,6 +136,8 @@ impl Store {
             CREATE TABLE IF NOT EXISTS native_trash(note_id INTEGER PRIMARY KEY REFERENCES notes(id) ON DELETE CASCADE, deleted_at TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS native_drafts(note_id INTEGER PRIMARY KEY, data TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS native_study_sources(step_id TEXT PRIMARY KEY REFERENCES study_steps(id) ON DELETE CASCADE, deadline_id TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS native_reading_citations(reading_id TEXT PRIMARY KEY REFERENCES readings(id) ON DELETE CASCADE, data TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS idx_readings_workspace ON readings(workspaceId);
             CREATE VIRTUAL TABLE IF NOT EXISTS native_notes_fts USING fts5(title, content, tags, content='notes', content_rowid='id');
             CREATE TRIGGER IF NOT EXISTS native_notes_ai AFTER INSERT ON notes BEGIN INSERT INTO native_notes_fts(rowid,title,content,tags) VALUES(new.id,new.title,new.content,new.tags); END;
             CREATE TRIGGER IF NOT EXISTS native_notes_ad AFTER DELETE ON notes BEGIN INSERT INTO native_notes_fts(native_notes_fts,rowid,title,content,tags) VALUES('delete',old.id,old.title,old.content,old.tags); END;

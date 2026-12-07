@@ -841,6 +841,14 @@ mod tests {
                 .save_study_availability(&Default::default(), &availability)
                 .unwrap();
             store
+                .save_reading(&focusflow_domain::study::Reading {
+                    workspace_id: "physics".into(),
+                    title: "Experimental methods".into(),
+                    url: "doi:10.5555/example.methods".into(),
+                    ..Default::default()
+                })
+                .unwrap();
+            store
                 .save_project_session(25 * 60, Some("physics"))
                 .unwrap();
             store
@@ -906,6 +914,11 @@ mod tests {
             assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.job.text == "Next study action")));
             assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.job.text == "Availability · weekly limits")));
             assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.job.text == "Over capacity · 40 of 30 min booked")));
+            app.learning.tab = 2;
+            let output = render(&mut app, width);
+            for label in ["Experimental methods", "Bibliography", "Open source"] {
+                assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.job.text == label)), "{label} missing at {width}px");
+            }
             app.learning.tab = 3;
             let started = Instant::now();
             loop {

@@ -1,5 +1,6 @@
 //! UI-independent workspace models and invariants.
 pub mod canvas;
+pub mod citations;
 pub mod diagrams;
 pub mod study;
 use anyhow::{Result, ensure};

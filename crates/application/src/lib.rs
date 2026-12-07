@@ -28,6 +28,20 @@ pub enum Command {
     },
     SaveProject(study::Project),
     SaveReading(study::Reading),
+    SetReadingCompleted {
+        id: String,
+        completed: bool,
+    },
+    ImportBibliography {
+        workspace: String,
+        path: PathBuf,
+        format: citations::BibliographyFormat,
+    },
+    ExportBibliography {
+        workspace: String,
+        path: PathBuf,
+        format: citations::BibliographyFormat,
+    },
     PlanStudyWindow(study::PlanRequest),
     SaveStudyAvailability {
         expected: study::StudyAvailability,
@@ -324,6 +338,39 @@ impl Service {
             }
             Command::SaveProject(p) => self.store.save_project(&p)?,
             Command::SaveReading(r) => self.store.save_reading(&r)?,
+            Command::SetReadingCompleted { id, completed } => {
+                self.store.set_reading_completed(&id, completed)?
+            }
+            Command::ImportBibliography {
+                workspace,
+                path,
+                format,
+            } => {
+                use std::io::Read;
+                let mut text = String::new();
+                std::fs::File::open(&path)?
+                    .take(citations::MAX_BIBLIOGRAPHY_BYTES as u64 + 1)
+                    .read_to_string(&mut text)
+                    .context("Could not read a UTF-8 bibliography")?;
+                let bibliography = citations::parse_bibliography(&text, format)?;
+                let report = self.store.import_citations(&workspace, bibliography)?;
+                events.push(Event::Info(format!(
+                    "Imported {} sources · {} duplicates · {} without titles",
+                    report.imported, report.duplicates, report.untitled
+                )));
+            }
+            Command::ExportBibliography {
+                workspace,
+                path,
+                format,
+            } => {
+                let count = self.store.export_citations(&workspace, format, &path)?;
+                events.push(Event::Info(format!(
+                    "Exported {count} sources to {}",
+                    path.display()
+                )));
+                refresh = false;
+            }
             Command::PlanStudyWindow(plan) => self.store.plan_study_window(&plan)?,
             Command::SaveStudyAvailability { expected, value } => {
                 self.store.save_study_availability(&expected, &value)?

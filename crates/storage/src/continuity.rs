@@ -49,6 +49,7 @@ const NATIVE: &[&str] = &[
     "native_provider_items",
     "native_settings",
 ];
+const CITATIONS: &str = "native_reading_citations";
 
 type Row = BTreeMap<String, Value>;
 
@@ -89,6 +90,12 @@ impl Snapshot {
         let expected = match self.format.as_str() {
             "focusflow-snapshot-v1" => REACT.to_vec(),
             "focusflow-snapshot-v2" => REACT.iter().chain(NATIVE).copied().collect(),
+            "focusflow-snapshot-v3" => REACT
+                .iter()
+                .chain(NATIVE)
+                .copied()
+                .chain([CITATIONS])
+                .collect(),
             _ => bail!("Unsupported FocusFlow snapshot"),
         };
         ensure!(
@@ -263,7 +270,7 @@ fn columns(db: &Connection, table: &str) -> Result<Vec<(String, i64)>> {
 fn read_tables(db: &Connection) -> Result<Snapshot> {
     let mut tables = BTreeMap::new();
     let mut total = 0;
-    for table in REACT.iter().chain(NATIVE).copied() {
+    for table in REACT.iter().chain(NATIVE).copied().chain([CITATIONS]) {
         let columns = columns(db, table)?;
         let mut primary: Vec<_> = columns.iter().filter(|(_, primary)| *primary > 0).collect();
         primary.sort_by_key(|(_, order)| order);
@@ -314,8 +321,14 @@ fn read_tables(db: &Connection) -> Result<Snapshot> {
         }
         tables.insert(table.to_owned(), content);
     }
+    let format = if tables[CITATIONS].is_empty() {
+        tables.remove(CITATIONS);
+        "focusflow-snapshot-v2"
+    } else {
+        "focusflow-snapshot-v3"
+    };
     Ok(Snapshot {
-        format: "focusflow-snapshot-v2".into(),
+        format: format.into(),
         created_at: Utc::now().to_rfc3339(),
         tables,
     })
@@ -324,7 +337,10 @@ fn read_tables(db: &Connection) -> Result<Snapshot> {
 fn replace_tables(tx: &Transaction<'_>, snapshot: &Snapshot) -> Result<()> {
     snapshot.compatible_tables()?;
     tx.execute_batch("PRAGMA defer_foreign_keys=ON")?;
-    for table in NATIVE.iter().rev().chain(REACT.iter().rev()).copied() {
+    for table in [CITATIONS]
+        .into_iter()
+        .chain(NATIVE.iter().rev().chain(REACT.iter().rev()).copied())
+    {
         let filter = if table == "native_settings" {
             " WHERE key GLOB 'task.occurrence.*'"
         } else {
@@ -332,7 +348,7 @@ fn replace_tables(tx: &Transaction<'_>, snapshot: &Snapshot) -> Result<()> {
         };
         tx.execute(&format!("DELETE FROM {}{filter}", quoted(table)), [])?;
     }
-    for table in REACT.iter().chain(NATIVE).copied() {
+    for table in REACT.iter().chain(NATIVE).copied().chain([CITATIONS]) {
         let Some(rows) = snapshot.tables.get(table) else {
             continue;
         };
@@ -352,6 +368,15 @@ fn replace_tables(tx: &Transaction<'_>, snapshot: &Snapshot) -> Result<()> {
                         .is_some_and(|key| key.starts_with("task.occurrence.")),
                     "Unsupported snapshot setting"
                 );
+            }
+            if table == CITATIONS {
+                let raw = row
+                    .get("data")
+                    .and_then(Value::as_str)
+                    .context("Missing citation metadata")?;
+                let citation: focusflow_domain::citations::Citation =
+                    serde_json::from_str(raw).context("Invalid citation metadata in backup")?;
+                citation.validate()?;
             }
             let names = row
                 .keys()

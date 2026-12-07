@@ -41,7 +41,7 @@ Do not build separate applications for each audience. Use workspace kinds, templ
 - The native command picker shares its bindings with keyboard dispatch. Reading focus, expandable planning cards, and the persistent timer indicator bring common web workflows into the desktop layout. Workspace palettes, the Linux desktop preference, and Omarchy colors use the same native style tokens.
 - Native templates cover clinical concepts, design decisions, lab work, proofs, and paper review. Each uses one Markdown document model with sections, equations, tables, and links. Keep source URLs and page references beside claims.
 - Capture selected photos or canvas ink for local handwriting transcription. Review the editable output before inserting it. Validation with real vision models and diverse handwriting remains a separate task.
-- Source library: DOI and BibTeX/RIS import/export, attachment ownership, citation keys, duplicate detection, PDF page anchors and annotations. Preserve offline access and export metadata.
+- Reading & sources supports DOI lookup, BibTeX/RIS import and export, stable citation keys, duplicate detection, and note drafts prefilled with references. Local PDF ownership, page anchors, and PDF annotation remain open.
 - Recall: generate draft questions from selected material, retain source links, require review before adding cards, provide error explanations and topic-level progress.
 - Canvas supports multi-object transforms, clipboard, PNG and SVG export, and editable copies of legacy boards. Connectors and an accessible object list remain opportunities.
 - ASCII diagrams support lossless editing and text/SVG export. The in-app catalog fetches data on demand and preserves source attribution in imported notes.

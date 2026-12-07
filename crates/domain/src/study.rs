@@ -16,6 +16,8 @@ pub struct Reading {
     pub title: String,
     pub url: String,
     pub completed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub citation: Option<Box<crate::citations::Citation>>,
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct StudyStep {

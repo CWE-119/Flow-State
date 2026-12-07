@@ -23,6 +23,7 @@ mod notes;
 mod reader;
 mod shortcuts;
 mod study_availability;
+mod study_sources;
 mod study_week;
 mod syntax;
 mod tasks;

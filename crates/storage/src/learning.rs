@@ -181,22 +181,7 @@ impl Store {
             })?
             .collect::<rusqlite::Result<_>>()?;
         let steps=self.db.prepare("SELECT id,workspaceId,COALESCE(deadlineId,(SELECT deadline_id FROM native_study_sources WHERE step_id=study_steps.id)),title,date,minutes,completed,targetEnd FROM study_steps ORDER BY date")?.query_map([],|r|Ok(StudyStep{id:r.get(0)?,workspace_id:r.get(1)?,deadline_id:r.get(2)?,title:r.get(3)?,date:r.get(4)?,minutes:r.get(5)?,completed:r.get(6)?,target_end:r.get(7)?}))?.collect::<rusqlite::Result<_>>()?;
-        let readings = self
-            .db
-            .prepare(
-                "SELECT id,workspaceId,title,url,completed FROM readings ORDER BY completed,title",
-            )?
-            .query_map([], |r| {
-                Ok(Reading {
-                    id: r.get(0)?,
-                    workspace_id: r.get(1)?,
-                    title: r.get(2)?,
-                    url: r.get(3)?,
-                    completed: r.get(4)?,
-                })
-            })?
-            .collect::<rusqlite::Result<_>>()?;
-        Ok((projects, steps, readings))
+        Ok((projects, steps, super::citations::readings(&self.db, None)?))
     }
     pub fn save_project(&mut self, value: &Project) -> Result<()> {
         validate_title(&value.name)?;
@@ -211,21 +196,6 @@ impl Store {
             value.id.clone()
         };
         self.db.execute("INSERT INTO workspaces(id,name,kind,description,createdAt) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(id) DO UPDATE SET name=excluded.name,kind=excluded.kind,description=excluded.description",params![id,value.name,value.kind,value.description,Utc::now().to_rfc3339()])?;
-        Ok(())
-    }
-    pub fn save_reading(&mut self, value: &Reading) -> Result<()> {
-        validate_title(&value.title)?;
-        ensure!(
-            value.url.starts_with("https://") || value.url.starts_with("http://"),
-            "Use an HTTP or HTTPS source URL"
-        );
-        ensure!(value.url.len() <= 4000, "URL too long");
-        let id = if value.id.is_empty() {
-            Uuid::new_v4().to_string()
-        } else {
-            value.id.clone()
-        };
-        self.db.execute("INSERT INTO readings(id,workspaceId,title,url,completed) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(id) DO UPDATE SET title=excluded.title,url=excluded.url,completed=excluded.completed",params![id,value.workspace_id,value.title,value.url,value.completed])?;
         Ok(())
     }
     pub fn plan_study(

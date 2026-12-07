@@ -35,6 +35,7 @@ The Rust app covers daily focus, tasks, reminders, notes, drawing, study and enc
 | React workflow | Rust coverage and remaining work |
 | --- | --- |
 | Course and research workspaces | Native workspace and reading creation, editing and removal are available. Workspace links connect existing notes, deadlines and focus sessions. Unlinking leaves the underlying records available. |
+| Research citations | Native readings can carry DOI metadata and stable citation keys. Each workspace can import and export BibTeX or RIS, look up Crossref metadata, and copy references into notes. PDF source links open in the browser. |
 | Study planning | Native backward scheduling uses a chosen earliest start and shared capacity across courses, with optional weekday limits and date overrides. Move, complete or remove generated blocks. Moves check current deadlines and saved availability. The plan flags overbooked days and suggests the next block or due recall. |
 | Weekly progress | Native Progress compares daily scheduled minutes with recorded focus, shows block completion and overdue work, and breaks down recall grades. It supports week and workspace filters. |
 | Recall | Native card creation, source-note links, workspace assignment and filtering, library editing, answer reveal and four grades are available. Editing a card keeps its review schedule. |

@@ -11,6 +11,9 @@ serde_json.workspace = true
 chrono.workspace = true
 uuid.workspace = true
 pulldown-cmark = "0.13"
+biblatex = "0.12"
+percent-encoding = "2"
+url = "2"
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -40,6 +40,7 @@ impl App {
                 self.learning.project = Project::default();
             }
             Form::Reading(value) => {
+                self.learning.citation_lookup.saved(&value);
                 let mut current = self.learning.reading.clone();
                 current.workspace_id = self.learning.selected.clone();
                 if current == value {

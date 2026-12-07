@@ -1,5 +1,6 @@
 //! Read-only Canvas LMS / Google Calendar imports. A batch is applied only after every page succeeds.
 pub mod catalog;
+pub mod crossref;
 pub mod github;
 pub mod releases;
 use anyhow::{Context, Result, bail, ensure};

@@ -18,6 +18,8 @@ pub struct Learning {
     pub selected: String,
     pub project: Project,
     pub reading: Reading,
+    pub source_query: String,
+    pub citation_lookup: crate::study_sources::CitationLookup,
     pub plan_title: String,
     pub plan_start: String,
     pub plan_end: String,
@@ -36,7 +38,7 @@ pub struct Learning {
     pub manage_cards: bool,
     resource_query: String,
     resources_open: bool,
-    remove: Option<(StudyItem, String)>,
+    pub(crate) remove: Option<(StudyItem, String)>,
 }
 
 pub fn pick_workspace(
@@ -431,83 +433,6 @@ impl App {
         self.page = Page::Study;
     }
 
-    fn study_readings(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Reading & sources");
-        ui.add(
-            egui::TextEdit::singleline(&mut self.learning.reading.title).hint_text("Reading title"),
-        );
-        ui.add(egui::TextEdit::singleline(&mut self.learning.reading.url).hint_text("Source URL"));
-        let label = if self.learning.reading.id.is_empty() {
-            "Add reading"
-        } else {
-            "Save reading"
-        };
-        if ui
-            .add_enabled(!self.learning.selected.is_empty(), egui::Button::new(label))
-            .clicked()
-        {
-            let mut reading = self.learning.reading.clone();
-            if reading.id.is_empty() {
-                reading.workspace_id.clone_from(&self.learning.selected);
-            }
-            self.submit_form(Form::Reading(reading));
-        }
-        ui.separator();
-        let mut start_note = None;
-        for mut reading in self
-            .workspace
-            .readings
-            .clone()
-            .into_iter()
-            .filter(|r| {
-                self.learning.selected.is_empty() || r.workspace_id == self.learning.selected
-            })
-            .collect::<Vec<_>>()
-        {
-            ui.push_id(reading.id.clone(), |ui| {
-                theme::card(ui, 10).show(ui, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        if ui
-                            .checkbox(&mut reading.completed, &reading.title)
-                            .changed()
-                        {
-                            self.send(Command::SaveReading(reading.clone()));
-                        }
-                        ui.hyperlink_to("Open source", &reading.url);
-                        if ui
-                            .add_enabled(self.can_replace_editor(), egui::Button::new("Take notes"))
-                            .clicked()
-                        {
-                            start_note = Some(reading.clone());
-                        }
-                        ui.menu_button("⋯", |ui| {
-                            if ui.button("Edit").clicked() {
-                                self.learning.reading = reading.clone();
-                                ui.close();
-                            }
-                            if ui.button("Remove reading…").clicked() {
-                                self.learning.remove = Some((
-                                    StudyItem::Reading(reading.id.clone()),
-                                    reading.title.clone(),
-                                ));
-                                ui.close();
-                            }
-                        });
-                    });
-                });
-            });
-        }
-        if let Some(reading) = start_note {
-            self.open_note(0);
-            self.editor.title = reading.title;
-            self.editor.content = format!(
-                "Source: {}\n\n## Key ideas\n\n## Evidence and page references\n\n## Questions\n\n## My synthesis\n",
-                reading.url
-            );
-            self.changed();
-        }
-    }
-
     fn study_progress(&mut self, ui: &mut egui::Ui) {
         self.study_week_view(ui);
         if ui.button("Review recall cards").clicked() {
@@ -552,6 +477,7 @@ impl App {
     }
 
     pub fn study_dialogs(&mut self, ctx: &egui::Context) {
+        self.citation_lookup_window(ctx);
         self.move_study_dialog(ctx);
         if self.learning.resources_open && !self.learning.selected.is_empty() {
             self.study_resources_window(ctx);

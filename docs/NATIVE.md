@@ -48,6 +48,14 @@ Open a block’s **⋯ → Move to another date** menu to reschedule it. A move 
 
 In **Study → Progress**, compare planned and recorded focus minutes by day and see how much of the plan is marked complete. Move between weeks or filter by workspace. Review grades use the card’s current workspace and the review’s local date.
 
+## Research sources and citations
+
+Select a workspace under **Study → Reading & sources**. Open **Bibliography** to import UTF-8 BibTeX or RIS files, export the workspace bibliography, or look up a DOI in Crossref. A lookup sends the DOI to Crossref and shows the title and citation before you add it. **Add reading** also accepts a DOI and title for manual entry.
+
+Imports keep the common citation fields, including authors, year, venue, publisher, volume, issue, pages, DOI and web link. Existing duplicates stay in the library, and distinct works sharing a citation key get different keys. Previews abbreviate long author lists, and bibliography exports retain the full list and include plain reading links in the selected workspace. The importer reads each entry’s own fields and resolves BibTeX string abbreviations. Inherited BibLaTeX fields and local attachment paths are outside this importer’s coverage.
+
+Find a paper by title, author, DOI or citation key. Use the source’s **⋯** menu to copy the reference or BibTeX. **Take notes** starts an evidence note with its reference and source link. Citation-bearing encrypted backups require this native version or newer. PDF viewing continues through source links. [Crossref REST API](https://www.crossref.org/documentation/retrieve-metadata/rest-api/)
+
 ## Connections
 
 Use Connections in the clock card or Settings. Supply a credential for the session, name an environment variable, or enable **Remember this credential on this device** to encrypt it with a local key. Portable workspace backups exclude connection credentials. Canvas uses a token. Google supports an access token, a configured refresh-token flow, or API keys for public calendars. Set up OAuth credentials in Google before adding a private calendar.
