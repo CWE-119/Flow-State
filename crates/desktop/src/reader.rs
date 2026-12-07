@@ -89,6 +89,18 @@ const MARKDOWN_INSERTS: &[(&str, &str, &str, &str)] = &[
     ("Equation", "\n\n$$\n", "E = mc^2", "\n$$\n\n"),
     ("Code block", "\n\n```\n", "code", "\n```\n\n"),
     (
+        "Mermaid diagram",
+        "\n\n```mermaid\n",
+        "flowchart LR\n  A[Start] --> B[Review]",
+        "\n```\n\n",
+    ),
+    (
+        "DBML schema",
+        "\n\n```dbml\n",
+        "Table notes {\n  id integer [pk]\n  title varchar\n}",
+        "\n```\n\n",
+    ),
+    (
         "Table",
         "\n\n| ",
         "Column",
@@ -215,6 +227,8 @@ impl App {
                 }
             });
         });
+        let note_id = self.editor.id;
+        self.annotation_tools(ui, note_id);
         ui.separator();
         let jump = self.reader.jump.take();
         let mut link = None;
@@ -254,15 +268,26 @@ impl App {
                             }
                         });
                     }
+                    ui.add_space(14.);
+                    let body = ui.next_widget_position();
+                    let body_width = ui.available_width();
                     if self.editor.content.trim().is_empty() {
-                        ui.add_space(12.);
                         if ui.link("Start writing").clicked() {
                             self.start_editing();
                         }
                     } else {
-                        ui.add_space(14.);
                         link = doc.show(ui, &mut self.reader.collapsed, jump, true);
                     }
+                    if self.annotations.editing {
+                        ui.set_min_height((body.y - ui.min_rect().min.y) + 170.);
+                    }
+                    let body_height =
+                        (ui.cursor().top().max(ui.min_rect().bottom()) - body.y).max(30.);
+                    self.annotation_overlay(
+                        ui,
+                        note_id,
+                        egui::Rect::from_min_size(body, egui::vec2(body_width, body_height)),
+                    );
                     ui.add_space(24.);
                     if self.editor.id != 0 && ui.link("Backlinks").clicked() {
                         self.show_backlinks();

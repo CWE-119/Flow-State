@@ -32,6 +32,9 @@ tiny-skia = { version = "0.12", default-features = false, features = ["std", "si
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 base64 = "0.22"
 regex = "1"
+resvg = { version = "0.50", default-features = false, features = ["text", "raster-images"] }
+mermaid-rs-renderer = { version = "0.3.1", default-features = false }
+dbml-rs = "1.0.1"
 ratex-parser = "0.1"
 ratex-layout = "0.1"
 ratex-types = "0.1"

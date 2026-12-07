@@ -26,6 +26,7 @@ pub enum Tool {
 enum Loaded {
     Raster(u64, Result<egui::ColorImage, String>),
     Image(u64, Result<egui::ColorImage, String>),
+    PngExport(Result<(), String>),
     Import {
         replace: Option<String>,
         result: Result<(String, egui::ColorImage), String>,
@@ -51,6 +52,7 @@ pub struct CanvasUi {
     rx: mpsc::Receiver<Loaded>,
     tx: mpsc::Sender<Loaded>,
     importing: bool,
+    exporting: bool,
 }
 impl Default for CanvasUi {
     fn default() -> Self {
@@ -75,6 +77,7 @@ impl Default for CanvasUi {
             rx,
             tx,
             importing: false,
+            exporting: false,
         }
     }
 }
@@ -278,6 +281,13 @@ impl App {
                     });
                     self.canvas_ui.textures.insert(hash, texture);
                 }
+                Loaded::PngExport(result) => {
+                    self.canvas_ui.exporting = false;
+                    match result {
+                        Ok(()) => self.info("Canvas PNG exported"),
+                        Err(error) => self.fail(error),
+                    }
+                }
                 Loaded::Import { replace, result } => {
                     self.canvas_ui.importing = false;
                     match result {
@@ -459,6 +469,29 @@ impl App {
                     .copy_text(serde_json::to_string(&self.board).unwrap_or_default());
             }
             ui.menu_button("Export", |ui| {
+                if ui
+                    .add_enabled(!self.canvas_ui.exporting, egui::Button::new("PNG"))
+                    .clicked()
+                {
+                    ui.close();
+                    if let Some(path) = rfd::FileDialog::new()
+                        .add_filter("PNG image", &["png"])
+                        .set_file_name("canvas.png")
+                        .save_file()
+                    {
+                        self.canvas_ui.exporting = true;
+                        let board = self.board.clone();
+                        let tx = self.canvas_ui.tx.clone();
+                        let ctx = ui.ctx().clone();
+                        std::thread::spawn(move || {
+                            let result = crate::graphics::board_png(&board)
+                                .and_then(|bytes| focusflow_storage::write_new_file(&path, &bytes))
+                                .map_err(|error| error.to_string());
+                            let _ = tx.send(Loaded::PngExport(result));
+                            ctx.request_repaint();
+                        });
+                    }
+                }
                 for (label, name, vector) in [
                     ("SVG", "canvas.svg", true),
                     ("Board JSON", "canvas.focusflow.json", false),

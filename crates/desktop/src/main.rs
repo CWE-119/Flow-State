@@ -1,3 +1,4 @@
+mod annotations;
 mod app;
 mod appearance;
 mod assistant;
@@ -10,6 +11,7 @@ mod document;
 mod explorer;
 mod forms;
 mod glossary;
+mod graphics;
 mod handwriting;
 mod learning;
 mod math;

@@ -77,6 +77,12 @@ pub enum Command {
         folder: Option<i64>,
     },
     MarkNoteViewed(i64),
+    LoadAnnotations(i64),
+    SaveAnnotations {
+        id: i64,
+        base: Option<String>,
+        layer: serde_json::Value,
+    },
     SaveGlossaryTerm(GlossaryTerm),
     RemoveGlossaryTerm(String),
     CreateGlossaryCard(String),
@@ -136,6 +142,7 @@ pub enum Operation {
     Drawing,
     OpenDrawing,
     DeleteNote,
+    Annotation(i64),
     Other,
 }
 impl Command {
@@ -147,6 +154,9 @@ impl Command {
             Self::SaveDrawing { .. } => Operation::Drawing,
             Self::OpenDrawing(_) => Operation::OpenDrawing,
             Self::DeleteNote { .. } | Self::RemoveFolder(_) => Operation::DeleteNote,
+            Self::SaveAnnotations { id, .. } | Self::LoadAnnotations(id) => {
+                Operation::Annotation(*id)
+            }
             _ => Operation::Other,
         }
     }
@@ -174,6 +184,14 @@ pub enum Event {
         at: String,
     },
     FolderRemoved(Vec<i64>),
+    Annotations {
+        id: i64,
+        layer: Option<(String, serde_json::Value)>,
+    },
+    AnnotationsSaved {
+        id: i64,
+        version: String,
+    },
     NoteDeleted(i64),
     Trash(Vec<Note>),
     DrawingOpened {
@@ -329,6 +347,20 @@ impl Service {
                 events.push(Event::NoteViewed {
                     id,
                     at: self.store.mark_note_viewed(id)?,
+                });
+                refresh = false;
+            }
+            Command::LoadAnnotations(id) => {
+                events.push(Event::Annotations {
+                    id,
+                    layer: self.store.annotations(id)?,
+                });
+                refresh = false;
+            }
+            Command::SaveAnnotations { id, base, layer } => {
+                events.push(Event::AnnotationsSaved {
+                    id,
+                    version: self.store.save_annotations(id, base.as_deref(), layer)?,
                 });
                 refresh = false;
             }

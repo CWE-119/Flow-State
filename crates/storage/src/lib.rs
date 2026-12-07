@@ -1,4 +1,5 @@
 //! SQLite boundary. All mutations are transactional and independent of the UI.
+mod annotations;
 mod folders;
 mod glossary;
 mod learning;

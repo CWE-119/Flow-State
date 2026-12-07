@@ -1,6 +1,6 @@
 # React to Rust parity audit
 
-The Rust app covers daily focus, tasks, reminders, notes, drawing and study. Some React workflows still need native equivalents, including preview annotations, rich embeds and encrypted continuity.
+The Rust app covers daily focus, tasks, reminders, notes, drawing and study. Some React workflows still need native equivalents, including video embeds and encrypted continuity.
 
 ## Planning and dashboard
 
@@ -21,13 +21,13 @@ The Rust app covers daily focus, tasks, reminders, notes, drawing and study. Som
 | --- | --- |
 | Folder management | Native nested Explorer supports creation, expansion, rename, colors, parent changes, sibling ordering and dragging notes into folders. Removing a folder moves its notes to Trash. Restored notes return to the workspace root. |
 | Note metadata and navigation | Native creation, pinning, important marks, tags, daily notes, templates, recent notes and search are available. |
-| Markdown authoring and preview | The native reader renders headings, lists, tables, code, links, quotes and equations. Source editing, insertion shortcuts and a separate reading focus mode are available. Syntax highlighting, callouts, inline images, video embeds, paper backgrounds and broad diagram fence rendering still need work. Mermaid and DBML render as source code. |
+| Markdown authoring and preview | The native reader renders headings, lists, tables, code, links, quotes, equations, Mermaid, DBML and embedded PNG/JPEG images. Linked images open in the browser. Source editing, insertion shortcuts and reading focus are available. Syntax highlighting, callouts, video playback and paper backgrounds still need coverage. |
 | Autosave, recovery and revisions | Native SQLite autosave, revision conflict checks, draft recovery, versions and recoverable Trash are covered by tests. |
 | Wiki links and references | Native note links, aliases, folder-qualified paths and backlinks work. Folder destinations, heading jumps from wiki targets, create-missing-note links, the outgoing and broken link panels and unlinked mentions remain open. |
 | Graph | Native click-to-open graph shows up to 200 notes. It lacks React's pan, zoom, filtering, local graph, ghost nodes and pinning. The current graph only matches titles, so folder-qualified links and duplicate titles can produce incomplete or incorrect edges. The reader resolves qualified links separately. |
-| Preview annotations | SQLite migration and note bundles preserve the stored annotation payloads. The native reader has no editor or rendering layer for those annotations. Standalone canvas objects and handwriting transcription are separate workflows. |
+| Preview annotations | Native rendering and editing use the same annotation sidecar as React. The reader supports pen, highlighter, lines, rectangles, ellipses, text, layer order, visibility, locks, movement and undo/redo. The native eraser removes whole marks. |
 | Markdown vault import and export | Native import accepts selected files or a vault folder with nested folders and annotation sidecars. Export uses Markdown, sidecars and a manifest that preserves note names, tags, importance, pinning and folder paths on reimport. |
-| Standalone canvas | Native ink, eraser, selection, objects, image import, pan/zoom, undo/redo, autosave, clipboard and editing copies of React boards are available. PNG export, multi-object transformation and matching legacy stroke smoothing remain open. Native exports SVG and editable JSON. |
+| Standalone canvas | Native ink, eraser, selection, objects, image import, pan/zoom, undo/redo, autosave, clipboard and editing copies of React boards are available. Export supports PNG, SVG and editable JSON. Multi-object transformation and matching legacy stroke smoothing remain open. |
 | ASCII diagrams | Native templates, import, editable monospace source, clipboard and lossless text/SVG export are available. The external catalog opens in the browser. In-app catalog search and import remain open. |
 
 ## Study and continuity

@@ -14,6 +14,10 @@ enum Ink {
         link: Option<Link>,
     },
     Math(String),
+    Picture {
+        source: String,
+        alt: String,
+    },
 }
 #[derive(Clone, Debug)]
 enum Link {
@@ -57,10 +61,13 @@ struct Build {
     strike: usize,
     quotes: usize,
     lists: Vec<Option<u64>>,
+    image: Option<(String, String)>,
 }
 impl Build {
     fn text(&mut self, value: &str, code: bool) {
-        if let Some((_, source)) = &mut self.code {
+        if let Some((_, alt)) = &mut self.image {
+            alt.push_str(value);
+        } else if let Some((_, source)) = &mut self.code {
             source.push_str(value);
         } else if !value.is_empty() {
             self.line.push(Ink::Text {
@@ -140,7 +147,9 @@ impl Build {
                         None
                     };
                 }
-                Tag::Image { .. } => self.text("Image: ", false),
+                Tag::Image { dest_url, .. } => {
+                    self.image = Some((dest_url.into_string(), String::new()))
+                }
                 _ => {}
             },
             Event::End(tag) => match tag {
@@ -151,6 +160,7 @@ impl Build {
                         .drain(..)
                         .map(|ink| match ink {
                             Ink::Text { value, .. } | Ink::Math(value) => value,
+                            Ink::Picture { alt, .. } => alt,
                         })
                         .collect::<String>();
                     self.document.blocks.push(Block::Heading {
@@ -175,6 +185,11 @@ impl Build {
                 TagEnd::Strong => self.strong = self.strong.saturating_sub(1),
                 TagEnd::Strikethrough => self.strike = self.strike.saturating_sub(1),
                 TagEnd::Link => self.link = None,
+                TagEnd::Image => {
+                    if let Some((source, alt)) = self.image.take() {
+                        self.line.push(Ink::Picture { source, alt });
+                    }
+                }
                 TagEnd::List(_) => {
                     self.lists.pop();
                 }
@@ -431,6 +446,14 @@ impl Document {
                         .show(ui, |ui| inline(ui, line, &mut target));
                 }
                 Block::Code { language, text } => {
+                    let kind = match language.as_str() {
+                        "mermaid" => Some(crate::graphics::Kind::Mermaid),
+                        "dbml" => Some(crate::graphics::Kind::Dbml),
+                        _ => None,
+                    };
+                    if let Some(kind) = kind {
+                        crate::graphics::show(ui, kind, text);
+                    }
                     egui::Frame::new()
                         .inner_margin(12)
                         .fill(ui.visuals().faint_bg_color)
@@ -545,6 +568,26 @@ fn inline(ui: &mut egui::Ui, line: &[Ink], target: &mut Option<String>) {
         for ink in line {
             match ink {
                 Ink::Math(source) => crate::math::show(ui, source, false),
+                Ink::Picture { source, alt } => {
+                    if ["data:image/png;base64,", "data:image/jpeg;base64,"]
+                        .iter()
+                        .any(|prefix| source.starts_with(prefix))
+                    {
+                        crate::graphics::show(ui, crate::graphics::Kind::EmbeddedImage, source);
+                    } else if source.starts_with("https://") || source.starts_with("http://") {
+                        ui.hyperlink_to(if alt.is_empty() { "Open image" } else { alt }, source);
+                    } else {
+                        ui.label(
+                            RichText::new(if alt.is_empty() {
+                                "Image attachment"
+                            } else {
+                                alt
+                            })
+                            .weak(),
+                        )
+                        .on_hover_text(source);
+                    }
+                }
                 Ink::Text {
                     value,
                     link,

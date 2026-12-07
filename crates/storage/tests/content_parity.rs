@@ -137,3 +137,40 @@ fn glossary_cards_keep_the_definition_after_term_removal() {
         "Time for one cycle"
     );
 }
+
+#[test]
+fn react_annotation_documents_keep_geometry_and_reject_stale_saves() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(&dir.path().join("annotations.db")).unwrap();
+    let note = store
+        .save_note(&Note {
+            title: "Lab".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    let layer = serde_json::json!({
+        "version": 2,
+        "canvas": {"width": 780, "height": 1200},
+        "annotations": [{"id":"mark", "type":"stroke", "points":[10,15,20,25], "strokeWidth":6, "opacity":0.3}]
+    });
+    let token = store
+        .save_annotations(note.id, None, layer.clone())
+        .unwrap();
+    let (loaded_token, mut loaded) = store.annotations(note.id).unwrap().unwrap();
+    assert_eq!(loaded_token, token);
+    assert_eq!(loaded["annotations"], layer["annotations"]);
+    loaded["annotations"][0]["locked"] = true.into();
+    let updated = store
+        .save_annotations(note.id, Some(&token), loaded)
+        .unwrap();
+    assert_ne!(updated, token);
+    assert!(
+        store
+            .save_annotations(note.id, Some(&token), layer)
+            .is_err()
+    );
+    assert_eq!(
+        store.annotations(note.id).unwrap().unwrap().1["annotations"][0]["locked"],
+        true
+    );
+}

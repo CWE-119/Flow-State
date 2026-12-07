@@ -27,6 +27,7 @@ pub struct App {
     pub settings_section: crate::views::SettingsSection,
     pub explorer: crate::explorer::Explorer,
     pub glossary: crate::glossary::GlossaryUi,
+    pub annotations: crate::annotations::Annotations,
     pub reader: crate::reader::Reader,
     pub handwriting: crate::handwriting::Handwriting,
     pub focus_title: bool,
@@ -113,6 +114,7 @@ impl App {
             settings_section: Default::default(),
             explorer: Default::default(),
             glossary: Default::default(),
+            annotations: Default::default(),
             reader: Default::default(),
             handwriting: Default::default(),
             focus_title: false,
@@ -382,6 +384,8 @@ impl App {
                         }
                     }
                 }
+                Event::Annotations { id, layer } => self.annotations.loaded(id, layer),
+                Event::AnnotationsSaved { id, version } => self.annotations.saved(id, version),
                 Event::SessionSaved => {
                     self.timer_elapsed = Duration::ZERO;
                     self.timer_workspace = None;
@@ -442,6 +446,7 @@ impl App {
                         Operation::Drawing => self.board_save_failed(),
                         Operation::OpenDrawing => self.canvas_ui.opening = false,
                         Operation::DeleteNote => self.deleting_note = false,
+                        Operation::Annotation(id) => self.annotations.failed(id),
                         Operation::Other => {}
                     }
                     self.fail(message);
@@ -524,9 +529,12 @@ impl App {
                     if self.board_dirty {
                         ui.label("Save your canvas before exiting to keep its changes.");
                     }
+                    if self.annotations.dirty() {
+                        ui.label("An annotation layer has unsaved changes. Open its note to retry the save or copy the layer.");
+                    }
                     ui.horizontal(|ui| {
                         if ui
-                            .add_enabled(!self.board_dirty, egui::Button::new("Save note and exit"))
+                            .add_enabled(!self.board_dirty && !self.annotations.dirty(), egui::Button::new("Save note and exit"))
                             .clicked()
                         {
                             self.close_after_save = true;
@@ -581,13 +589,14 @@ impl eframe::App for App {
             && (!self.pending_forms.is_empty()
                 || self.session_saving
                 || self.deleting_note
+                || self.annotations.pending()
                 || self.board_inflight.is_some())
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.info("Waiting for pending saves. Close again when saving finishes.");
         } else if ctx.input(|i| i.viewport().close_requested())
             && !self.allow_close
-            && (self.dirty() || self.saving || self.board_dirty)
+            && (self.dirty() || self.saving || self.board_dirty || self.annotations.dirty())
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.want_close = true;

@@ -57,6 +57,20 @@ impl App {
             ui.ctx().copy_text(self.editor.content.clone());
             ui.close();
         }
+        if ui
+            .add_enabled(
+                self.editor.id != 0,
+                egui::Button::new(if self.annotations.editing {
+                    "Finish annotating"
+                } else {
+                    "Annotate preview"
+                }),
+            )
+            .clicked()
+        {
+            self.annotations.editing = !self.annotations.editing;
+            ui.close();
+        }
         let selected = !self.assistant.selection.is_empty();
         if ui
             .button(if selected {
