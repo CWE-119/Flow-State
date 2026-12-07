@@ -42,6 +42,8 @@ Migration uses SQLite backup, validates table counts and database integrity, and
 
 Open **Study → Study plan** to see the next suggested action. It prioritizes unfinished blocks due today or earlier, then due recall cards, then upcoming study. Filter by workspace to follow one course or project.
 
+Open **Availability** in Study Plan to set weekday limits shared across workspaces. Enter `0` for a day off, or use **Date overrides** for an exam, lab, or holiday. The planner and move dialog use the saved limits. If a new limit leaves a day over capacity, the plan flags that day and keeps the existing blocks available to move. SQLite copies carry the schedule. Encrypted portable restores use the receiving database’s availability preferences.
+
 Open a block’s **⋯ → Move to another date** menu to reschedule it. A move checks the latest linked deadline and the unfinished workload across all workspaces. Review the date and budget before saving.
 
 In **Study → Progress**, compare planned and recorded focus minutes by day and see how much of the plan is marked complete. Move between weeks or filter by workspace. Review grades use the card’s current workspace and the review’s local date.

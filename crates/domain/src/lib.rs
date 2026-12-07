@@ -232,6 +232,8 @@ pub struct Workspace {
     pub activity: Vec<FocusDay>,
     pub projects: Vec<study::Project>,
     pub study_steps: Vec<study::StudyStep>,
+    #[serde(default)]
+    pub study_availability: study::StudyAvailability,
     pub readings: Vec<study::Reading>,
     pub project_minutes: std::collections::BTreeMap<String, i64>,
 }

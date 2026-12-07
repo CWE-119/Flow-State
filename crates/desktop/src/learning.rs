@@ -2,7 +2,7 @@ use crate::{
     app::{App, Page},
     theme,
 };
-use chrono::{Local, Utc};
+use chrono::{Local, NaiveDate, Utc};
 use eframe::egui::{self, RichText};
 use focusflow_application::{Command, Form, FormKind};
 use focusflow_domain::{
@@ -32,6 +32,7 @@ pub struct Learning {
     pub card_edit: Option<Card>,
     pub block_move: Option<MoveStudyBlock>,
     pub week: crate::study_week::WeeklyReview,
+    pub availability: crate::study_availability::AvailabilityEditor,
     pub manage_cards: bool,
     resource_query: String,
     resources_open: bool,
@@ -218,12 +219,15 @@ impl App {
                     .range(1..=60000)
                     .suffix(" minutes total"),
             );
-            ui.add(
-                egui::DragValue::new(&mut self.learning.daily_budget)
-                    .range(15..=480)
-                    .suffix(" minutes/day"),
-            );
+            if !self.workspace.study_availability.enabled {
+                ui.add(
+                    egui::DragValue::new(&mut self.learning.daily_budget)
+                        .range(15..=480)
+                        .suffix(" minutes/day"),
+                );
+            }
         });
+        self.study_availability_controls(ui);
         egui::ComboBox::from_id_salt("study-deadline")
             .selected_text(
                 self.workspace
@@ -253,7 +257,8 @@ impl App {
             });
         if ui
             .add_enabled(
-                !self.learning.selected.is_empty(),
+                !self.learning.selected.is_empty()
+                    && !self.pending_forms.contains(&FormKind::StudyAvailability),
                 egui::Button::new("Generate study blocks"),
             )
             .clicked()
@@ -272,6 +277,10 @@ impl App {
         ui.separator();
         let mut focus = None;
         let can_start = self.can_start_study_focus();
+        let mut overbooked = crate::study_availability::overbooked_dates(
+            &self.workspace.study_steps,
+            &self.workspace.study_availability,
+        );
         for step in self.workspace.study_steps.iter().filter(|step| {
             self.learning.selected.is_empty() || step.workspace_id == self.learning.selected
         }) {
@@ -317,6 +326,16 @@ impl App {
                 });
                 if !step.completed && deadline_changed(step, &self.workspace.deadlines) {
                     ui.label(RichText::new("Linked deadline changed. Review this block.").weak());
+                }
+                if !overbooked.is_empty()
+                    && !step.completed
+                    && let Some(day) = local_day(&step.date)
+                    && let Some((booked, limit)) = overbooked.remove(&day)
+                {
+                    ui.label(
+                        RichText::new(format!("Over capacity · {booked} of {limit} min booked"))
+                            .color(ui.visuals().warn_fg_color),
+                    );
                 }
             });
         }
@@ -570,7 +589,9 @@ impl App {
         };
         let mut open = true;
         let mut submitted = None;
-        let pending = self.pending_forms.contains(&FormKind::MoveStudyBlock);
+        let pending = self.pending_forms.contains(&FormKind::MoveStudyBlock)
+            || self.pending_forms.contains(&FormKind::StudyAvailability);
+        let availability = &self.workspace.study_availability;
         egui::Window::new("Move study block")
             .open(&mut open)
             .collapsible(false)
@@ -595,11 +616,29 @@ impl App {
                 ui.add_enabled_ui(!pending, |ui| {
                     ui.label("New study date");
                     ui.add(egui::TextEdit::singleline(&mut request.date).hint_text("YYYY-MM-DD"));
-                    ui.add(
-                        egui::DragValue::new(&mut request.budget)
-                            .range(15..=480)
-                            .suffix(" min/day"),
-                    );
+                    if availability.enabled {
+                        if let Ok(day) = NaiveDate::parse_from_str(request.date.trim(), "%Y-%m-%d")
+                        {
+                            let key = day.to_string();
+                            let used = self
+                                .workspace
+                                .study_steps
+                                .iter()
+                                .filter(|step| {
+                                    !step.completed && step.id != request.id && step.date == key
+                                })
+                                .map(|step| step.minutes.max(0))
+                                .fold(0_i64, i64::saturating_add);
+                            let free = (availability.budget_on(day, request.budget) - used).max(0);
+                            ui.label(format!("{free} minutes available on this date"));
+                        }
+                    } else {
+                        ui.add(
+                            egui::DragValue::new(&mut request.budget)
+                                .range(15..=480)
+                                .suffix(" min/day"),
+                        );
+                    }
                     if ui.button("Save date").clicked() {
                         submitted = Some(request.clone());
                     }

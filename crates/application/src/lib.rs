@@ -29,6 +29,10 @@ pub enum Command {
     SaveProject(study::Project),
     SaveReading(study::Reading),
     PlanStudyWindow(study::PlanRequest),
+    SaveStudyAvailability {
+        expected: study::StudyAvailability,
+        value: study::StudyAvailability,
+    },
     MoveStudyBlock(study::MoveStudyBlock),
     StudyWeek {
         request: u128,
@@ -321,6 +325,9 @@ impl Service {
             Command::SaveProject(p) => self.store.save_project(&p)?,
             Command::SaveReading(r) => self.store.save_reading(&r)?,
             Command::PlanStudyWindow(plan) => self.store.plan_study_window(&plan)?,
+            Command::SaveStudyAvailability { expected, value } => {
+                self.store.save_study_availability(&expected, &value)?
+            }
             Command::LinkStudyItem {
                 workspace,
                 target,

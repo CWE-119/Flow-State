@@ -1,9 +1,51 @@
 use super::*;
 use focusflow_domain::study::{
-    FocusSession, MoveStudyBlock, PlanRequest, Project, Reading, StudyItem, StudyLink,
-    StudyResources, StudyStep,
+    FocusSession, MoveStudyBlock, PlanRequest, Project, Reading, StudyAvailability, StudyItem,
+    StudyLink, StudyResources, StudyStep,
 };
+
+const STUDY_AVAILABILITY_KEY: &str = "study.availability.v1";
+
+pub(crate) fn study_availability(db: &Connection) -> Result<StudyAvailability> {
+    let raw: Option<String> = db
+        .query_row(
+            "SELECT value FROM native_settings WHERE key=?1",
+            [STUDY_AVAILABILITY_KEY],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(raw) = raw else {
+        return Ok(StudyAvailability::default());
+    };
+    let availability: StudyAvailability =
+        serde_json::from_str(&raw).context("Could not read saved study availability")?;
+    availability.validate()?;
+    Ok(availability)
+}
+
 impl Store {
+    pub fn save_study_availability(
+        &mut self,
+        expected: &StudyAvailability,
+        value: &StudyAvailability,
+    ) -> Result<()> {
+        value.validate()?;
+        let raw = serde_json::to_string(value)?;
+        ensure!(raw.len() <= MAX_TEXT, "Study availability is too large");
+        let tx = self
+            .db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        ensure!(
+            &study_availability(&tx)? == expected,
+            "Study availability changed in another window. Review the saved settings before retrying."
+        );
+        tx.execute(
+            "INSERT OR REPLACE INTO native_settings VALUES(?1,?2)",
+            params![STUDY_AVAILABILITY_KEY, raw],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
     pub fn reminders(&self) -> Result<Vec<Reminder>> {
         Ok(self.db.prepare("SELECT id,title,COALESCE(description,''),COALESCE(dueDate,''),completed FROM reminders ORDER BY completed,dueDate")?.query_map([],|r|Ok(Reminder{id:r.get(0)?,title:r.get(1)?,description:r.get(2)?,due_date:r.get(3)?,completed:r.get(4)?}))?.collect::<rusqlite::Result<_>>()?)
     }
@@ -227,13 +269,23 @@ impl Store {
             .context("Use YYYY-MM-DD for the study start")?
             .unwrap_or(today);
         ensure!(start >= today, "Start the study plan today or later");
-        let tx = self.db.transaction()?;
-        let existing=tx.prepare("SELECT date,SUM(minutes) FROM study_steps WHERE completed=0 AND date>=?1 AND date<?2 GROUP BY date")?.query_map(params![start.to_string(), end],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let tx = self
+            .db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let availability = study_availability(&tx)?;
+        let existing=tx.prepare("SELECT date,SUM(minutes) FROM study_steps WHERE completed=0 AND date>=?1 AND date<?2 GROUP BY date")?.query_map(params![start.to_string(), end_date.to_string()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
         let existing = existing
             .into_iter()
             .map(|(d, m)| Ok((NaiveDate::parse_from_str(&d, "%Y-%m-%d")?, m)))
             .collect::<Result<Vec<_>>>()?;
-        let plan = study::plan(start, end_date, *minutes, *budget, &existing)?;
+        let plan = study::plan_with_availability(
+            start,
+            end_date,
+            *minutes,
+            *budget,
+            &availability,
+            &existing,
+        )?;
         for (date, amount) in plan {
             let id = Uuid::new_v4().to_string();
             tx.execute("INSERT INTO study_steps(id,workspaceId,deadlineId,title,date,minutes,targetEnd) VALUES(?1,?2,?3,?4,?5,?6,?7)",params![id,workspace,deadline,title,date.to_string(),amount,end])?;
@@ -272,13 +324,12 @@ impl Store {
             date >= chrono::Local::now().date_naive(),
             "Choose today or a later date"
         );
-        ensure!(
-            (15..=480).contains(&request.budget),
-            "Daily study budget must be 15–480 minutes"
-        );
         let tx = self
             .db
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let availability = study_availability(&tx)?;
+        availability.validate_budget(request.budget)?;
+        let budget = availability.budget_on(date, request.budget);
         let (planned, minutes, completed, deadline): (String, i64, bool, String) = tx
             .query_row(
                 "SELECT s.date, s.minutes, s.completed, COALESCE(d.end, s.targetEnd)
@@ -307,7 +358,7 @@ impl Store {
             params![date, request.id],
             |row| row.get(0),
         )?;
-        let available = (request.budget - used).max(0);
+        let available = (budget - used.max(0)).max(0);
         ensure!(
             minutes <= available,
             "This date has {available} minutes available and the block needs {minutes}"

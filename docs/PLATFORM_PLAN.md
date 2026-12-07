@@ -30,7 +30,7 @@ Do not build separate applications for each audience. Use workspace kinds, templ
 
 - Study Plan suggests overdue or current blocks, due recall, then upcoming study. Users can choose another block directly from the list.
 - Keep deadline import distinct from planning. Store the provider event ID on generated plans; reconcile changed dates without silently moving or duplicating the user's work.
-- Move unfinished blocks to a chosen date within the shared workload budget and latest deadline. Per-day availability, buffers, estimate uncertainty, and spacing remain open.
+- Move unfinished blocks to a chosen date within the shared workload budget and latest deadline. Weekly availability and date overrides support lighter days and days off. Estimates with uncertainty and automatic spacing remain open.
 - Link sessions, notes, readings, and recall cards to workspaces. Measure focused time independently of planned minutes and completed blocks. Current native session attribution uses the existing workspace_sessions table.
 - Make notifications useful: deduplicate across restarts, quiet hours, snooze, completed-assignment filtering, source freshness, and clear disconnected-account states. Native alerts currently require the application to be running.
 - Progress includes weekly planned and recorded focus time, overdue blocks, and recall grades. Reviewing and adjusting estimate accuracy is a separate workflow.

@@ -1,7 +1,7 @@
 use crate::Command;
 use focusflow_domain::{
     Card, Folder, GlossaryTerm, Reminder, Task, TaskCategory,
-    study::{MoveStudyBlock, Project, Reading},
+    study::{MoveStudyBlock, Project, Reading, StudyAvailability},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -13,6 +13,7 @@ pub enum FormKind {
     Project,
     Reading,
     MoveStudyBlock,
+    StudyAvailability,
     Card,
     Folder,
     EditFolder,
@@ -32,6 +33,10 @@ pub enum Form {
     Project(Project),
     Reading(Reading),
     MoveStudyBlock(MoveStudyBlock),
+    StudyAvailability {
+        expected: StudyAvailability,
+        value: StudyAvailability,
+    },
     Card {
         question: String,
         answer: String,
@@ -55,6 +60,7 @@ impl Form {
             Self::Project(_) => FormKind::Project,
             Self::Reading(_) => FormKind::Reading,
             Self::MoveStudyBlock(_) => FormKind::MoveStudyBlock,
+            Self::StudyAvailability { .. } => FormKind::StudyAvailability,
             Self::Card { .. } | Self::RecallCard(_) => FormKind::Card,
             Self::Folder { .. } => FormKind::Folder,
             Self::EditFolder(_) => FormKind::EditFolder,
@@ -74,6 +80,9 @@ impl Form {
             Self::Project(v) => Command::SaveProject(v),
             Self::Reading(v) => Command::SaveReading(v),
             Self::MoveStudyBlock(v) => Command::MoveStudyBlock(v),
+            Self::StudyAvailability { expected, value } => {
+                Command::SaveStudyAvailability { expected, value }
+            }
             Self::Card {
                 question,
                 answer,

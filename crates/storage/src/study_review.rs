@@ -85,7 +85,8 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use focusflow_domain::study::{MoveStudyBlock, Project};
+    use focusflow_domain::study::{MoveStudyBlock, Project, StudyAvailability};
+    use std::collections::BTreeMap;
 
     fn study_store() -> Result<(tempfile::TempDir, Store)> {
         let dir = tempfile::tempdir()?;
@@ -228,6 +229,87 @@ mod tests {
                 .unwrap_err()
                 .to_string()
                 .contains("already been completed")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn persisted_availability_controls_both_planning_and_moves() -> Result<()> {
+        let (_dir, mut store) = study_store()?;
+        let today = chrono::Local::now().date_naive();
+        let tomorrow = today.succ_opt().unwrap();
+        let open_day = today + chrono::Days::new(2);
+        let end = (today + chrono::Days::new(3)).to_string();
+        store.plan_study(
+            "Physics",
+            None,
+            "Existing commitments",
+            &tomorrow.to_string(),
+            25,
+            60,
+        )?;
+
+        let unavailable = StudyAvailability::default();
+        let mut schedule = StudyAvailability {
+            enabled: true,
+            weekdays: [0; 7],
+            overrides: BTreeMap::from([(today, 45), (open_day, 30)]),
+        };
+        store.save_study_availability(&unavailable, &schedule)?;
+        let mut other = Store::open(&store.path)?;
+        assert_eq!(other.workspace()?.study_availability, schedule);
+        assert!(
+            other
+                .save_study_availability(&unavailable, &unavailable)
+                .is_err()
+        );
+
+        assert!(
+            other
+                .plan_study("Math", None, "Too large", &end, 51, 480)
+                .is_err()
+        );
+        assert_eq!(other.workspace()?.study_steps.len(), 1);
+        other.plan_study("Math", None, "Practice problems", &end, 30, 480)?;
+        let steps = other.workspace()?.study_steps;
+        let step = steps
+            .iter()
+            .find(|step| step.workspace_id == "Math")
+            .unwrap();
+        assert_eq!(step.date, open_day.to_string());
+        let mut request = MoveStudyBlock {
+            id: step.id.clone(),
+            original_date: step.date.clone(),
+            date: tomorrow.to_string(),
+            budget: 480,
+        };
+        assert!(
+            other
+                .move_study_block(&request)
+                .unwrap_err()
+                .to_string()
+                .contains("0 minutes available")
+        );
+        request.date = today.to_string();
+        assert!(
+            other
+                .move_study_block(&request)
+                .unwrap_err()
+                .to_string()
+                .contains("20 minutes available")
+        );
+        let expected = schedule.clone();
+        schedule.overrides.insert(today, 55);
+        store.save_study_availability(&expected, &schedule)?;
+        other.move_study_block(&request)?;
+        let steps = other.workspace()?.study_steps;
+        assert_eq!(
+            steps
+                .iter()
+                .filter(|step| step.date == request.date)
+                .map(|step| step.minutes)
+                .sum::<i64>(),
+            55
         );
         Ok(())
     }

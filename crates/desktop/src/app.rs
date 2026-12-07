@@ -320,6 +320,9 @@ impl App {
                 Event::FormSaved(form) => self.form_saved(form),
                 Event::FormFailed { form, message } => {
                     self.pending_forms.remove(&form.kind());
+                    if form.kind() == focusflow_application::FormKind::StudyAvailability {
+                        self.send(Command::Refresh);
+                    }
                     self.fail(message);
                 }
                 Event::Workspace(w) => {
@@ -829,6 +832,14 @@ mod tests {
             store
                 .plan_study("physics", None, "Review lab worksheet", &tomorrow, 40, 60)
                 .unwrap();
+            let availability = focusflow_domain::study::StudyAvailability {
+                enabled: true,
+                weekdays: [30; 7],
+                ..Default::default()
+            };
+            store
+                .save_study_availability(&Default::default(), &availability)
+                .unwrap();
             store
                 .save_project_session(25 * 60, Some("physics"))
                 .unwrap();
@@ -893,6 +904,8 @@ mod tests {
             app.learning.tab = 1;
             let output = render(&mut app, width);
             assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.job.text == "Next study action")));
+            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.job.text == "Availability · weekly limits")));
+            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.job.text == "Over capacity · 40 of 30 min booked")));
             app.learning.tab = 3;
             let started = Instant::now();
             loop {

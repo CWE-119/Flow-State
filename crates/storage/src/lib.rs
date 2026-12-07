@@ -486,6 +486,7 @@ impl Store {
             activity,
             projects,
             study_steps,
+            study_availability: learning::study_availability(&self.db)?,
             readings,
             project_minutes: self.db.prepare("SELECT ws.workspaceId, COALESCE(SUM(h.duration),0) FROM workspace_sessions ws JOIN history h ON h.id=ws.historyId WHERE h.action IN ('focus_session','note_session') GROUP BY ws.workspaceId")?
                 .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?

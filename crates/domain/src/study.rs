@@ -1,6 +1,7 @@
 use anyhow::{Result, ensure};
-use chrono::{DateTime, Duration, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Project {
     pub id: String,
@@ -52,6 +53,59 @@ pub struct PlanRequest {
     pub end: String,
     pub minutes: i64,
     pub budget: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StudyAvailability {
+    pub enabled: bool,
+    /// Daily limits ordered Monday through Sunday.
+    pub weekdays: [u16; 7],
+    pub overrides: BTreeMap<NaiveDate, u16>,
+}
+
+impl Default for StudyAvailability {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            weekdays: [60; 7],
+            overrides: BTreeMap::new(),
+        }
+    }
+}
+
+impl StudyAvailability {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            self.weekdays
+                .iter()
+                .chain(self.overrides.values())
+                .all(|&minutes| minutes <= 480),
+            "Study availability must be 0–480 minutes per day"
+        );
+        Ok(())
+    }
+
+    pub fn budget_on(&self, date: NaiveDate, daily_budget: i64) -> i64 {
+        if self.enabled {
+            i64::from(
+                self.overrides
+                    .get(&date)
+                    .copied()
+                    .unwrap_or(self.weekdays[date.weekday().num_days_from_monday() as usize]),
+            )
+        } else {
+            daily_budget
+        }
+    }
+
+    pub fn validate_budget(&self, daily_budget: i64) -> Result<()> {
+        self.validate()?;
+        ensure!(
+            self.enabled || (15..=480).contains(&daily_budget),
+            "Daily study budget must be 15–480 minutes"
+        );
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -134,6 +188,24 @@ pub fn plan(
     daily_budget: i64,
     existing: &[(NaiveDate, i64)],
 ) -> Result<Vec<(NaiveDate, i64)>> {
+    plan_with_availability(
+        start,
+        end,
+        minutes,
+        daily_budget,
+        &StudyAvailability::default(),
+        existing,
+    )
+}
+
+pub fn plan_with_availability(
+    start: NaiveDate,
+    end: NaiveDate,
+    minutes: i64,
+    daily_budget: i64,
+    availability: &StudyAvailability,
+    existing: &[(NaiveDate, i64)],
+) -> Result<Vec<(NaiveDate, i64)>> {
     let days = (end - start).num_days();
     ensure!(
         (1..=366).contains(&days),
@@ -143,20 +215,18 @@ pub fn plan(
         (1..=60000).contains(&minutes),
         "Estimated study time must be 1–60000 minutes"
     );
-    ensure!(
-        (15..=480).contains(&daily_budget),
-        "Daily study budget must be 15–480 minutes"
-    );
+    availability.validate_budget(daily_budget)?;
+    let mut workload = HashMap::new();
+    for &(date, minutes) in existing {
+        let used = workload.entry(date).or_insert(0_i64);
+        *used = used.saturating_add(minutes.max(0));
+    }
     let mut remaining = minutes;
     let mut result = Vec::new();
     for offset in 1..=days {
         let date = end - Duration::days(offset);
-        let used: i64 = existing
-            .iter()
-            .filter(|(d, _)| *d == date)
-            .map(|(_, m)| *m)
-            .sum();
-        let available = (daily_budget - used).max(0);
+        let used = workload.get(&date).copied().unwrap_or(0);
+        let available = (availability.budget_on(date, daily_budget) - used).max(0);
         let amount = available.min(remaining);
         if amount > 0 {
             result.push((date, amount));
@@ -168,7 +238,7 @@ pub fn plan(
     }
     ensure!(
         remaining == 0,
-        "This plan exceeds your available study time by {remaining} minutes. Start earlier or raise the daily budget."
+        "This plan is short by {remaining} min. Start earlier, reduce the estimate, or increase availability."
     );
     result.reverse();
     Ok(result)
@@ -184,6 +254,38 @@ mod tests {
         assert_eq!(steps.iter().map(|(_, m)| m).sum::<i64>(), 90);
         assert_eq!(steps.last().unwrap().1, 15);
         assert!(plan(start, end, 200, 60, &[]).is_err());
+    }
+
+    #[test]
+    fn daily_limits_and_overrides_skip_days_and_reserve_existing_work() {
+        let mon = NaiveDate::from_ymd_opt(2026, 12, 7).unwrap();
+        let tue = mon + Duration::days(1);
+        let wed = mon + Duration::days(2);
+        let thu = mon + Duration::days(3);
+        let fri = mon + Duration::days(4);
+        let mut schedule = StudyAvailability {
+            enabled: true,
+            weekdays: [60, 0, 35, 90, 70, 0, 0],
+            overrides: BTreeMap::from([(thu, 0), (tue, 15)]),
+        };
+        let commitments = [(mon, 45), (wed, 13), (wed, 7)];
+        assert_eq!(
+            plan_with_availability(mon, fri, 36, 60, &schedule, &commitments).unwrap(),
+            vec![(mon, 6), (tue, 15), (wed, 15)]
+        );
+        assert!(
+            plan_with_availability(mon, fri, 46, 60, &schedule, &commitments)
+                .unwrap_err()
+                .to_string()
+                .contains("short by 1 min")
+        );
+        schedule.enabled = false;
+        assert_eq!(
+            plan_with_availability(mon, fri, 36, 60, &schedule, &commitments).unwrap(),
+            vec![(thu, 36)]
+        );
+        schedule.overrides.insert(wed, 481);
+        assert!(schedule.validate().is_err());
     }
 
     #[test]
