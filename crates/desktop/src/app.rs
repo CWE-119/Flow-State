@@ -65,6 +65,7 @@ pub struct App {
     pub next_note: Option<(i64, Option<i64>)>,
     pub assistant: crate::assistant::Assistant,
     pub task: Task,
+    pub task_ui: crate::tasks::Tasks,
     pub question: String,
     pub answer: String,
     pub reveal_card: bool,
@@ -148,11 +149,8 @@ impl App {
             allow_close: false,
             next_note: None,
             assistant: crate::assistant::Assistant::default(),
-            task: Task {
-                priority: "medium".into(),
-                repeat_type: "none".into(),
-                ..Default::default()
-            },
+            task: Task::default(),
+            task_ui: Default::default(),
             question: String::new(),
             answer: String::new(),
             reveal_card: false,
@@ -305,6 +303,7 @@ impl App {
                 Event::Workspace(w) => {
                     self.explorer.rebuild(&w);
                     self.workspace = w;
+                    self.reconcile_task_selection();
                 }
                 Event::NoteSaved(note) => {
                     let refresh_tree = if let Some(existing) =
@@ -657,6 +656,7 @@ impl eframe::App for App {
         self.handwriting_window(ctx);
         self.dialogs(ctx);
         self.dashboard_dialogs(ctx);
+        self.task_dialogs(ctx);
         if self.dirty() {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
@@ -669,6 +669,92 @@ impl eframe::App for App {
             ctx.request_repaint_after(Duration::from_millis(u64::from(
                 60_000_u32.saturating_sub(millis).max(1),
             )));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eframe::App as _;
+
+    #[test]
+    fn every_native_page_draws_with_a_populated_workspace() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("routes.db");
+        let note_id = {
+            let mut store = focusflow_storage::Store::open(&path).unwrap();
+            store.create_folder("Physics", None).unwrap();
+            store
+                .save_task(&Task {
+                    title: "Finish lab report".into(),
+                    category_id: Some("cat-study".into()),
+                    ..Default::default()
+                })
+                .unwrap();
+            store
+                .save_reminder(&Reminder {
+                    title: "Lab deadline".into(),
+                    due_date: "2027-02-08T01:00:00Z".into(),
+                    ..Default::default()
+                })
+                .unwrap();
+            store
+                .save_note(&Note {
+                    title: "Equivalent circuit".into(),
+                    content: "## Measurements\n\n| Trial | Voltage |\n| --- | --- |\n| A | 2 V |"
+                        .into(),
+                    ..Default::default()
+                })
+                .unwrap()
+                .id
+        };
+        let ctx = egui::Context::default();
+        let mut app = App::new(&eframe::CreationContext::_new_kittest(ctx.clone()), path);
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut render = |app: &mut App, width: f32| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 880.),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| app.update(ctx, &mut frame),
+            )
+        };
+        let started = Instant::now();
+        while !app.ready || app.workspace.notes.is_empty() {
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "workspace worker did not start"
+            );
+            let _ = render(&mut app, 1280.);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        app.open_note(note_id);
+        for width in [1280., 520.] {
+            for (page, heading) in [
+                (Page::Home, "SESSION TIMER"),
+                (Page::Notes, "Equivalent circuit"),
+                (Page::Graph, "Connected notes · Click a node to open it"),
+                (Page::Diagrams, "ASCII diagrams"),
+                (Page::Tasks, "Finish lab report"),
+                (Page::Learning, "Study & research"),
+                (Page::Study, "Active recall"),
+                (Page::Canvas, "Save board"),
+                (Page::Sharing, "Share & backups"),
+                (Page::Plugins, "Plugins"),
+                (Page::Settings, "Settings"),
+            ] {
+                app.page = page;
+                let _ = render(&mut app, width);
+                let output = render(&mut app, width);
+                assert!(output.shapes.iter().any(|shape|
+                    matches!(&shape.shape, egui::Shape::Text(text) if text.galley.job.text == heading)
+                ), "{heading} missing on {page:?} at {width}px");
+            }
         }
     }
 }

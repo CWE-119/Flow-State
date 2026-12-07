@@ -6,7 +6,8 @@ use crate::{
 };
 use chrono::{Datelike, Duration as Days, Local, NaiveDate, Utc};
 use eframe::egui::{self, Color32, RichText};
-use focusflow_application::Command;
+use focusflow_application::{Command, Form, FormKind};
+use focusflow_domain::Reminder;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -18,8 +19,15 @@ pub enum PlanningCard {
 #[derive(Default)]
 pub struct Dashboard {
     pub expanded: Option<PlanningCard>,
+    pub quick_task: String,
     focus_task: bool,
     scroll_to_card: bool,
+    delete_reminder: Option<i64>,
+}
+
+enum ReminderAction {
+    Edit(Reminder),
+    Delete(i64),
 }
 
 impl App {
@@ -168,6 +176,13 @@ impl App {
             self.dashboard.expanded = Some(PlanningCard::Tasks);
         }
         self.dashboard.focus_task = true;
+    }
+
+    pub fn submit_quick_task(&mut self) {
+        self.submit_form(focusflow_application::Form::QuickTask {
+            title: self.dashboard.quick_task.clone(),
+            category_id: self.task_ui.filter.clone(),
+        });
     }
 
     fn expand_planning_card(&mut self, card: PlanningCard) {
@@ -570,48 +585,54 @@ impl App {
         theme::card(ui, 24).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.set_min_height(height - 50.);
+            let (done, total) = self.visible_tasks().fold((0, 0), |(done, total), task| {
+                (done + usize::from(task.completed), total + 1)
+            });
             ui.horizontal(|ui| {
                 theme::tracking(ui, "TODAY'S TASKS", 12., 1.2);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     self.planning_toggle(ui, PlanningCard::Tasks);
                     ui.label(
-                        RichText::new(format!(
-                            "{}/{}",
-                            self.workspace.tasks.iter().filter(|t| t.completed).count(),
-                            self.workspace.tasks.len()
-                        ))
-                        .size(12.)
-                        .color(ui.visuals().weak_text_color()),
+                        RichText::new(format!("{done}/{total}"))
+                            .size(12.)
+                            .color(ui.visuals().weak_text_color()),
                     );
                 });
             });
+            self.task_category_filter(ui);
             egui::ScrollArea::vertical()
                 .id_salt("dashboard_tasks")
-                .max_height(height - 130.)
+                .max_height(height - 168.)
                 .show(ui, |ui| {
-                    ui.set_min_height(height - 130.);
-                    if self.workspace.tasks.is_empty() {
+                    ui.set_min_height(height - 168.);
+                    if total == 0 {
                         ui.add_space(28.);
                         ui.vertical_centered(|ui| {
                             ui.label(
-                                RichText::new("No tasks yet").color(ui.visuals().weak_text_color()),
+                                RichText::new(if self.task_ui.filter.is_some() {
+                                    "No tasks in this category"
+                                } else {
+                                    "No tasks yet"
+                                })
+                                .color(ui.visuals().weak_text_color()),
                             );
                         });
                     }
-                    for task in self.workspace.tasks.iter().take(100) {
+                    for task in self.visible_tasks() {
                         let mut completed = task.completed;
                         if ui.checkbox(&mut completed, &task.title).changed() {
-                            self.send(Command::SaveTask(focusflow_domain::Task {
+                            self.send(Command::SetTaskCompleted {
+                                id: task.id,
                                 completed,
-                                ..task.clone()
-                            }));
+                            });
                         }
                     }
                 });
             ui.horizontal(|ui| {
                 let response = ui.add_sized(
                     [ui.available_width() - 80., 38.],
-                    egui::TextEdit::singleline(&mut self.task.title).hint_text("Quick add task…"),
+                    egui::TextEdit::singleline(&mut self.dashboard.quick_task)
+                        .hint_text("Quick add task…"),
                 );
                 if std::mem::take(&mut self.dashboard.focus_task) {
                     response.request_focus();
@@ -620,7 +641,7 @@ impl App {
                 if icon_button(ui, Icon::Plus, "Add task").clicked()
                     || (response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
                 {
-                    self.submit_form(focusflow_application::Form::Task(self.task.clone()));
+                    self.submit_quick_task();
                 }
                 if icon_button(ui, Icon::Settings, "Task options").clicked() {
                     self.page = Page::Tasks;
@@ -629,6 +650,7 @@ impl App {
         });
     }
     fn reminder_card(&mut self, ui: &mut egui::Ui, height: f32) {
+        let mut action = None;
         theme::card(ui, 24).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.set_min_height(height - 50.);
@@ -665,21 +687,8 @@ impl App {
                             );
                         });
                     }
-                    for r in &self.workspace.reminders {
-                        ui.horizontal(|ui| {
-                            let mut completed = r.completed;
-                            if ui.checkbox(&mut completed, &r.title).changed() {
-                                self.send(Command::SaveReminder(focusflow_domain::Reminder {
-                                    completed,
-                                    ..r.clone()
-                                }));
-                            }
-                            ui.label(
-                                RichText::new(&r.due_date)
-                                    .small()
-                                    .color(ui.visuals().weak_text_color()),
-                            );
-                        });
+                    for reminder in &self.workspace.reminders {
+                        self.reminder_row(ui, reminder, &mut action);
                     }
                 });
             if ui
@@ -689,9 +698,93 @@ impl App {
                 )
                 .clicked()
             {
-                self.reminder_open = true;
+                self.open_new_reminder();
             }
         });
+        self.handle_reminder_action(action);
+    }
+
+    pub fn open_new_reminder(&mut self) {
+        if !self.reminder_open {
+            if self.reminder.id != 0 {
+                self.reminder = Reminder::default();
+            }
+            self.reminder_open = true;
+        }
+    }
+
+    fn reminder_row(
+        &self,
+        ui: &mut egui::Ui,
+        reminder: &Reminder,
+        action: &mut Option<ReminderAction>,
+    ) {
+        ui.push_id(("reminder", reminder.id), |ui| {
+            ui.horizontal(|ui| {
+                let mut completed = reminder.completed;
+                if ui
+                    .checkbox(&mut completed, "")
+                    .on_hover_text("Toggle reminder completion")
+                    .changed()
+                {
+                    self.send(Command::SetReminderCompleted {
+                        id: reminder.id,
+                        completed,
+                    });
+                }
+                let label = RichText::new(&reminder.title);
+                let label = if reminder.completed {
+                    label.strikethrough().weak()
+                } else {
+                    label
+                };
+                let title_width = (ui.available_width() - 135.).max(40.);
+                ui.add_sized(
+                    [title_width, 28.],
+                    egui::Label::new(label).truncate().halign(egui::Align::Min),
+                )
+                .on_hover_text(&reminder.title);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.menu_button("⋯", |ui| {
+                        if ui.button("Edit").clicked() {
+                            *action = Some(ReminderAction::Edit(reminder.clone()));
+                            ui.close();
+                        }
+                        if ui.button("Delete reminder…").clicked() {
+                            *action = Some(ReminderAction::Delete(reminder.id));
+                            ui.close();
+                        }
+                    })
+                    .response
+                    .on_hover_text("Reminder actions");
+                    let when = chrono::DateTime::parse_from_rfc3339(&reminder.due_date)
+                        .ok()
+                        .map(|time| {
+                            time.with_timezone(&Local)
+                                .format("%b %-d, %H:%M")
+                                .to_string()
+                        })
+                        .unwrap_or_else(|| reminder.due_date.clone());
+                    ui.add(egui::Label::new(RichText::new(when).small().weak()).truncate())
+                        .on_hover_text(&reminder.due_date);
+                });
+            });
+        });
+    }
+
+    fn handle_reminder_action(&mut self, action: Option<ReminderAction>) {
+        match action {
+            Some(ReminderAction::Edit(reminder)) => {
+                if self.reminder_open {
+                    self.info("Finish the open reminder before editing another.");
+                } else {
+                    self.reminder = reminder;
+                    self.reminder_open = true;
+                }
+            }
+            Some(ReminderAction::Delete(id)) => self.dashboard.delete_reminder = Some(id),
+            None => {}
+        }
     }
     fn planning_toggle(&mut self, ui: &mut egui::Ui, card: PlanningCard) {
         let expanded = self.dashboard.expanded == Some(card);
@@ -852,23 +945,33 @@ impl App {
     pub fn dashboard_dialogs(&mut self, ctx: &egui::Context) {
         if self.reminder_open {
             let mut open = true;
-            egui::Window::new("Add reminder")
+            let title = if self.reminder.id == 0 {
+                "Add reminder"
+            } else {
+                "Edit reminder"
+            };
+            egui::Window::new(title)
+                .id(egui::Id::new("reminder-form"))
                 .open(&mut open)
                 .default_width(430.)
                 .show(ctx, |ui| {
                     ui.text_edit_singleline(&mut self.reminder.title);
                     ui.add(
                         egui::TextEdit::singleline(&mut self.reminder.due_date)
-                            .hint_text("Due date: YYYY-MM-DD"),
+                            .hint_text("Due date or ISO timestamp"),
                     );
                     ui.add(
                         egui::TextEdit::multiline(&mut self.reminder.description)
                             .hint_text("Details"),
                     );
-                    if ui.button("Save reminder").clicked() {
-                        self.submit_form(focusflow_application::Form::Reminder(
-                            self.reminder.clone(),
-                        ));
+                    if ui
+                        .add_enabled(
+                            !self.pending_forms.contains(&FormKind::Reminder),
+                            egui::Button::new("Save reminder"),
+                        )
+                        .clicked()
+                    {
+                        self.submit_form(Form::Reminder(self.reminder.clone()));
                     }
                 });
             if !open {
@@ -877,6 +980,7 @@ impl App {
         }
         if let Some(date) = self.selected_date.clone() {
             let mut open = true;
+            let mut action = None;
             egui::Window::new(format!("Activity · {date}"))
                 .open(&mut open)
                 .default_width(550.)
@@ -889,11 +993,13 @@ impl App {
                         .map(|d| d.minutes)
                         .unwrap_or(0);
                     ui.heading(format!("{minutes} focused minutes"));
-                    for d in self.workspace.deadlines.iter().filter(|d| {
-                        d.due_at().is_some_and(|t| {
-                            t.with_timezone(&Local).format("%Y-%m-%d").to_string() == date
-                        })
-                    }) {
+                    let selected = NaiveDate::parse_from_str(&date, "%Y-%m-%d").ok();
+                    for d in self
+                        .workspace
+                        .deadlines
+                        .iter()
+                        .filter(|d| d.due_day().is_some_and(|day| Some(day) == selected))
+                    {
                         ui.separator();
                         ui.strong(&d.title);
                         ui.label(format!("{} · {}", d.context, d.end));
@@ -905,13 +1011,45 @@ impl App {
                         .workspace
                         .reminders
                         .iter()
-                        .filter(|r| r.due_date.starts_with(&date))
+                        .filter(|r| r.due_day().is_some_and(|day| Some(day) == selected))
                     {
-                        ui.label(format!("Reminder: {}", r.title));
+                        self.reminder_row(ui, r, &mut action);
                     }
                 });
+            self.handle_reminder_action(action);
             if !open {
                 self.selected_date = None;
+            }
+        }
+        if let Some(id) = self.dashboard.delete_reminder {
+            if let Some(reminder) = self
+                .workspace
+                .reminders
+                .iter()
+                .find(|reminder| reminder.id == id)
+            {
+                let title = reminder.title.clone();
+                egui::Window::new("Delete reminder?")
+                    .collapsible(false)
+                    .resizable(false)
+                    .show(ctx, |ui| {
+                        ui.label(title);
+                        ui.horizontal(|ui| {
+                            if ui.button("Cancel").clicked() {
+                                self.dashboard.delete_reminder = None;
+                            }
+                            if ui.button("Delete").clicked() {
+                                self.send(Command::DeleteReminder(id));
+                                self.dashboard.delete_reminder = None;
+                                if self.reminder.id == id {
+                                    self.reminder = Reminder::default();
+                                    self.reminder_open = false;
+                                }
+                            }
+                        });
+                    });
+            } else {
+                self.dashboard.delete_reminder = None;
             }
         }
         if self.calendar.open {

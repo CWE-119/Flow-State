@@ -42,7 +42,8 @@ pub struct Folder {
     pub name: String,
     pub parent_id: Option<i64>,
 }
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct Task {
     pub id: i64,
     pub title: String,
@@ -50,6 +51,54 @@ pub struct Task {
     pub priority: String,
     pub due_date: String,
     pub repeat_type: String,
+    pub repeat_interval: u32,
+    pub repeat_days: Vec<u8>,
+    pub repeat_limit: Option<u32>,
+    pub repeat_count: u32,
+    pub repeat_end_date: String,
+    pub category_id: Option<String>,
+}
+
+impl Default for Task {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            title: String::new(),
+            completed: false,
+            priority: "medium".into(),
+            due_date: String::new(),
+            repeat_type: "none".into(),
+            repeat_interval: 1,
+            repeat_days: Vec::new(),
+            repeat_limit: None,
+            repeat_count: 0,
+            repeat_end_date: String::new(),
+            category_id: None,
+        }
+    }
+}
+
+impl Task {
+    pub fn due_day(&self) -> Option<chrono::NaiveDate> {
+        local_day(&self.due_date)
+    }
+}
+
+pub fn local_day(value: &str) -> Option<chrono::NaiveDate> {
+    chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d")
+        .ok()
+        .or_else(|| {
+            DateTime::parse_from_rfc3339(value)
+                .ok()
+                .map(|date| date.with_timezone(&chrono::Local).date_naive())
+        })
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TaskCategory {
+    pub id: String,
+    pub name: String,
+    pub color: String,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Card {
@@ -145,6 +194,8 @@ pub struct Workspace {
     pub notes: Vec<Note>,
     pub folders: Vec<Folder>,
     pub tasks: Vec<Task>,
+    #[serde(default)]
+    pub task_categories: Vec<TaskCategory>,
     pub cards: Vec<Card>,
     pub drawings: Vec<DrawingSummary>,
     pub focus_minutes: i64,
@@ -213,6 +264,11 @@ pub struct Reminder {
     pub due_date: String,
     pub completed: bool,
 }
+impl Reminder {
+    pub fn due_day(&self) -> Option<chrono::NaiveDate> {
+        local_day(&self.due_date)
+    }
+}
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Deadline {
     pub id: String,
@@ -224,6 +280,10 @@ pub struct Deadline {
     pub url: Option<String>,
 }
 impl Deadline {
+    pub fn due_day(&self) -> Option<chrono::NaiveDate> {
+        local_day(&self.end)
+    }
+
     /// All-day due dates expire at the end of that day in the user's local timezone.
     pub fn due_at(&self) -> Option<DateTime<Utc>> {
         use chrono::TimeZone;

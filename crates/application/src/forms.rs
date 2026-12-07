@@ -1,12 +1,14 @@
 use crate::Command;
 use focusflow_domain::{
-    Reminder, Task,
+    Reminder, Task, TaskCategory,
     study::{Project, Reading},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum FormKind {
     Task,
+    QuickTask,
+    TaskCategory,
     Reminder,
     Project,
     Reading,
@@ -18,6 +20,11 @@ pub enum FormKind {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Form {
     Task(Task),
+    QuickTask {
+        title: String,
+        category_id: Option<String>,
+    },
+    TaskCategory(TaskCategory),
     Reminder(Reminder),
     Project(Project),
     Reading(Reading),
@@ -35,6 +42,8 @@ impl Form {
     pub fn kind(&self) -> FormKind {
         match self {
             Self::Task(_) => FormKind::Task,
+            Self::QuickTask { .. } => FormKind::QuickTask,
+            Self::TaskCategory(_) => FormKind::TaskCategory,
             Self::Reminder(_) => FormKind::Reminder,
             Self::Project(_) => FormKind::Project,
             Self::Reading(_) => FormKind::Reading,
@@ -44,8 +53,14 @@ impl Form {
     }
     pub(crate) fn command(&self) -> Command {
         match self.clone() {
-            Self::Task(v) => Command::SaveTask(v),
-            Self::Reminder(v) => Command::SaveReminder(v),
+            Self::Task(v) => Command::EditTask(v),
+            Self::QuickTask { title, category_id } => Command::SaveTask(Task {
+                title,
+                category_id,
+                ..Task::default()
+            }),
+            Self::TaskCategory(category) => Command::SaveTaskCategory(category),
+            Self::Reminder(v) => Command::EditReminder(v),
             Self::Project(v) => Command::SaveProject(v),
             Self::Reading(v) => Command::SaveReading(v),
             Self::Card {

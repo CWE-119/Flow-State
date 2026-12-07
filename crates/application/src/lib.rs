@@ -15,6 +15,12 @@ pub enum Command {
     Refresh,
     SubmitForm(Form),
     SaveReminder(Reminder),
+    EditReminder(Reminder),
+    SetReminderCompleted {
+        id: i64,
+        completed: bool,
+    },
+    DeleteReminder(i64),
     ImportDeadlines {
         scope: String,
         items: Vec<Deadline>,
@@ -60,6 +66,14 @@ pub enum Command {
         parent: Option<i64>,
     },
     SaveTask(Task),
+    EditTask(Task),
+    SetTaskCompleted {
+        id: i64,
+        completed: bool,
+    },
+    DeleteTask(i64),
+    SaveTaskCategory(TaskCategory),
+    DeleteTaskCategory(String),
     CreateCard {
         question: String,
         answer: String,
@@ -197,6 +211,11 @@ impl Service {
                 });
             }
             Command::SaveReminder(r) => self.store.save_reminder(&r)?,
+            Command::EditReminder(r) => self.store.edit_reminder(&r)?,
+            Command::SetReminderCompleted { id, completed } => {
+                self.store.set_reminder_completed(id, completed)?
+            }
+            Command::DeleteReminder(id) => self.store.delete_reminder(id)?,
             Command::ImportDeadlines { scope, items } => {
                 self.store.import_deadlines(&scope, &items)?;
                 events.push(Event::Info(format!("Synced {} deadlines", items.len())));
@@ -271,6 +290,13 @@ impl Service {
             }
             Command::CreateFolder { name, parent } => self.store.create_folder(&name, parent)?,
             Command::SaveTask(t) => self.store.save_task(&t)?,
+            Command::EditTask(t) => self.store.edit_task(&t)?,
+            Command::SetTaskCompleted { id, completed } => {
+                self.store.set_task_completed(id, completed)?
+            }
+            Command::DeleteTask(id) => self.store.delete_task(id)?,
+            Command::SaveTaskCategory(category) => self.store.save_task_category(&category)?,
+            Command::DeleteTaskCategory(id) => self.store.delete_task_category(&id)?,
             Command::CreateCard {
                 question,
                 answer,

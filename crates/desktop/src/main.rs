@@ -15,6 +15,7 @@ mod math;
 mod notes;
 mod reader;
 mod shortcuts;
+mod tasks;
 mod theme;
 mod views;
 mod widgets;

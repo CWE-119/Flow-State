@@ -1,5 +1,5 @@
 use crate::app::{App, Background};
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, RichText};
 use focusflow_application::Command;
 use focusflow_domain::*;
 use std::thread;
@@ -13,86 +13,6 @@ pub enum SettingsSection {
 }
 
 impl App {
-    pub fn tasks(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Tasks");
-        ui.label(
-            RichText::new("Plan the next step. Keep the list manageable.")
-                .color(ui.visuals().weak_text_color()),
-        );
-        ui.add_space(12.);
-        ui.horizontal_wrapped(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.task.title)
-                    .hint_text("What needs doing?")
-                    .desired_width(280.),
-            );
-            ui.add(
-                egui::TextEdit::singleline(&mut self.task.due_date)
-                    .hint_text("YYYY-MM-DD")
-                    .desired_width(120.),
-            );
-            egui::ComboBox::from_id_salt("priority")
-                .selected_text(&self.task.priority)
-                .show_ui(ui, |ui| {
-                    for p in ["low", "medium", "high"] {
-                        ui.selectable_value(&mut self.task.priority, p.into(), p);
-                    }
-                });
-            egui::ComboBox::from_id_salt("recurrence")
-                .selected_text(&self.task.repeat_type)
-                .show_ui(ui, |ui| {
-                    for p in ["none", "daily", "weekly", "monthly"] {
-                        ui.selectable_value(&mut self.task.repeat_type, p.into(), p);
-                    }
-                });
-            if ui
-                .button(if self.task.id == 0 {
-                    "Add task"
-                } else {
-                    "Save task"
-                })
-                .clicked()
-            {
-                self.submit_form(focusflow_application::Form::Task(self.task.clone()));
-            }
-        });
-        ui.separator();
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            for mut task in self.workspace.tasks.clone() {
-                egui::Frame::group(ui.style()).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        if ui.checkbox(&mut task.completed, "").changed() {
-                            self.send(Command::SaveTask(task.clone()));
-                        }
-                        ui.label(if task.completed {
-                            RichText::new(&task.title)
-                                .strikethrough()
-                                .color(ui.visuals().weak_text_color())
-                        } else {
-                            RichText::new(&task.title)
-                        });
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.small_button("Edit").clicked() {
-                                self.task = task.clone();
-                            }
-                            ui.label(
-                                RichText::new(&task.due_date)
-                                    .small()
-                                    .color(ui.visuals().weak_text_color()),
-                            );
-                            ui.label(RichText::new(&task.priority).small().color(
-                                if task.priority == "high" {
-                                    Color32::LIGHT_RED
-                                } else {
-                                    ui.visuals().hyperlink_color
-                                },
-                            ));
-                        });
-                    });
-                });
-            }
-        });
-    }
     pub fn study(&mut self, ui: &mut egui::Ui) {
         ui.heading("Active recall");
         ui.label(

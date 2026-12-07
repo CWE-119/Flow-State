@@ -1,6 +1,6 @@
 # Native Rust development build
 
-The new `crates/` workspace runs without React, Electron, Node, or a local web server. The existing application remains available while native parity is completed. This is a development build, not a finished replacement release. See [the prioritized platform plan](PLATFORM_PLAN.md).
+The `crates/` workspace runs without React, Electron, Node, or a local web server. See the [React parity audit](REACT_PARITY.md) and [platform plan](PLATFORM_PLAN.md) for the status of the native replacement.
 
 ## Run and validate
 
@@ -29,6 +29,7 @@ Migration uses SQLite backup, validates table counts and database integrity, and
 ## Available in the native build
 
 - Familiar FOCUS dashboard and theme palette, stopwatch, task/reminder entry, activity grid.
+- Task categories, due dates, yearly and weekly recurrence options, and editing or removing reminders from the dashboard. Quick Add follows the active category filter. Imported ISO timestamps retain their local calendar date.
 - Markdown notes with a nested Explorer, SQLite full-text search, autosave, recovered drafts, revisions, and native text clipboard.
 - Study workspaces, readings, workload-bounded plans, source notes, spaced recall, workspace-attributed focus time.
 - Canvas LMS and Google Calendar import; optional alerts while running. A failed partial fetch does not replace existing deadlines.
@@ -100,7 +101,7 @@ Legacy React drawings open as editable copies and keep the original record intac
 
 ## Remaining compatibility work
 
-Do not delete the React app yet. Native Markdown rendering does not match the old rich editor in every feature; annotation records are preserved in migration and still need native editing support. The native canvas exports SVG and JSON. PNG export and pixel-identical legacy rendering remain open. Mermaid, attachments, task categories, GitHub continuity, full ASCII catalog search, cross-device conflict resolution, and realtime sharing still need work. Exported note bundles do not bundle external files. Exact UI parity and accessibility still require workflow and visual review across screen sizes. The native app is not claimed to be faster until benchmarked.
+See the [feature-by-feature React parity audit](REACT_PARITY.md). Major gaps include note annotations, rich embeds and Mermaid/DBML diagrams, Markdown vault imports, canvas PNG export, the glossary and encrypted workspace continuity.
 
 ## Reliability update
 

@@ -1,6 +1,7 @@
 //! SQLite boundary. All mutations are transactional and independent of the UI.
 mod learning;
 mod recovery;
+mod tasks;
 mod transfer;
 use anyhow::{Context, Result, bail, ensure};
 use chrono::{DateTime, Duration, NaiveDate, Utc};
@@ -112,6 +113,9 @@ impl Store {
             if !exists {
                 tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {definition}"))?;
             }
+        }
+        if !importing {
+            tasks::initialize(&tx)?;
         }
         tx.execute_batch("CREATE TABLE IF NOT EXISTS native_settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS native_changes(sequence INTEGER PRIMARY KEY AUTOINCREMENT, entity TEXT NOT NULL, entity_id TEXT NOT NULL, action TEXT NOT NULL, at TEXT NOT NULL);
@@ -280,63 +284,6 @@ impl Store {
         tx.commit()?;
         Ok(())
     }
-    pub fn save_task(&mut self, task: &Task) -> Result<()> {
-        validate_title(&task.title)?;
-        ensure!(
-            ["low", "medium", "high"].contains(&task.priority.as_str()),
-            "Invalid priority"
-        );
-        ensure!(
-            ["none", "daily", "weekly", "monthly"].contains(&task.repeat_type.as_str()),
-            "Invalid recurrence"
-        );
-        if !task.due_date.is_empty() {
-            NaiveDate::parse_from_str(&task.due_date, "%Y-%m-%d")
-                .context("Use YYYY-MM-DD for the due date")?;
-        }
-        let tx = self.db.transaction()?;
-        let id = if task.id == 0 {
-            tx.execute("INSERT INTO todos(title,completed,priority,dueDate,repeatType) VALUES(?1,?2,?3,?4,?5)",params![task.title,task.completed,task.priority,task.due_date,task.repeat_type])?;
-            tx.last_insert_rowid()
-        } else {
-            let was_complete: bool =
-                tx.query_row("SELECT completed FROM todos WHERE id=?1", [task.id], |r| {
-                    r.get(0)
-                })?;
-            tx.execute("UPDATE todos SET title=?1,completed=?2,priority=?3,dueDate=?4,repeatType=?5,updatedAt=?6 WHERE id=?7",params![task.title,task.completed,task.priority,task.due_date,task.repeat_type,Utc::now().to_rfc3339(),task.id])?;
-            if task.completed && !was_complete && task.repeat_type != "none" {
-                ensure!(!task.due_date.is_empty(), "Recurring tasks need a due date");
-                let date = NaiveDate::parse_from_str(&task.due_date, "%Y-%m-%d")?;
-                let next = match task.repeat_type.as_str() {
-                    "daily" => date.checked_add_signed(Duration::days(1)),
-                    "weekly" => date.checked_add_signed(Duration::weeks(1)),
-                    _ => date.checked_add_months(chrono::Months::new(1)),
-                }
-                .context("Due date out of range")?;
-                // Exactly once for each completion transition, with a persistent occurrence key.
-                let key = format!("task.occurrence.{}.{}", task.id, task.due_date);
-                if tx.execute(
-                    "INSERT OR IGNORE INTO native_settings VALUES(?1,'true')",
-                    [key],
-                )? > 0
-                {
-                    tx.execute(
-                        "INSERT INTO todos(title,priority,dueDate,repeatType) VALUES(?1,?2,?3,?4)",
-                        params![
-                            task.title,
-                            task.priority,
-                            next.to_string(),
-                            task.repeat_type
-                        ],
-                    )?;
-                }
-            }
-            task.id
-        };
-        record(&tx, "task", id, "save")?;
-        tx.commit()?;
-        Ok(())
-    }
     pub fn create_card(
         &mut self,
         question: &str,
@@ -467,7 +414,6 @@ impl Store {
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
-        let tasks = self.db.prepare("SELECT id,title,completed,COALESCE(priority,'medium'),COALESCE(dueDate,''),COALESCE(repeatType,'none') FROM todos ORDER BY completed, dueDate, id DESC")?.query_map([], |r| Ok(Task{id:r.get(0)?,title:r.get(1)?,completed:r.get(2)?,priority:r.get(3)?,due_date:r.get(4)?,repeat_type:r.get(5)?}))?.collect::<rusqlite::Result<_>>()?;
         let cards = self.db.prepare("SELECT id,question,answer,noteId,dueAt,interval,ease,repetitions,revision FROM flashcards ORDER BY dueAt")?.query_map([], |r|Ok(Card{id:r.get(0)?,question:r.get(1)?,answer:r.get(2)?,note_id:r.get(3)?,due_at:r.get(4)?,interval:r.get(5)?,ease:r.get(6)?,repetitions:r.get(7)?,revision:r.get(8)?}))?.collect::<rusqlite::Result<_>>()?;
         let drawings = self
             .db
@@ -491,7 +437,8 @@ impl Store {
         Ok(Workspace {
             notes,
             folders,
-            tasks,
+            tasks: self.task_list()?,
+            task_categories: self.task_categories()?,
             cards,
             drawings,
             focus_minutes,

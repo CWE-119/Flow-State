@@ -215,7 +215,7 @@ impl App {
             }
             Action::Handwriting => self.handwriting.open = true,
             Action::Task => self.quick_add_task(),
-            Action::Reminder => self.reminder_open = true,
+            Action::Reminder => self.open_new_reminder(),
             Action::Timer => self.toggle_timer(),
             Action::SaveTimer => self.save_timer(),
             Action::Theme => self.cycle_theme(ctx),

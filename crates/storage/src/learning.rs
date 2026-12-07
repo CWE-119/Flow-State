@@ -5,6 +5,14 @@ impl Store {
         Ok(self.db.prepare("SELECT id,title,COALESCE(description,''),COALESCE(dueDate,''),completed FROM reminders ORDER BY completed,dueDate")?.query_map([],|r|Ok(Reminder{id:r.get(0)?,title:r.get(1)?,description:r.get(2)?,due_date:r.get(3)?,completed:r.get(4)?}))?.collect::<rusqlite::Result<_>>()?)
     }
     pub fn save_reminder(&mut self, value: &Reminder) -> Result<()> {
+        self.save_reminder_fields(value, false)
+    }
+
+    pub fn edit_reminder(&mut self, value: &Reminder) -> Result<()> {
+        self.save_reminder_fields(value, true)
+    }
+
+    fn save_reminder_fields(&mut self, value: &Reminder, preserve_completion: bool) -> Result<()> {
         validate_title(&value.title)?;
         ensure!(value.description.len() <= 4000, "Description too long");
         ensure!(
@@ -27,8 +35,41 @@ impl Store {
                 ],
             )?;
         } else {
-            ensure!(self.db.execute("UPDATE reminders SET title=?1,description=?2,dueDate=?3,completed=?4 WHERE id=?5",params![value.title,value.description,value.due_date,value.completed,value.id])?==1,"Reminder no longer exists");
+            ensure!(
+                self.db.execute(
+                    "UPDATE reminders SET title=?1,description=?2,dueDate=?3,
+                     completed=CASE WHEN ?5 THEN completed ELSE ?4 END WHERE id=?6",
+                    params![
+                        value.title,
+                        value.description,
+                        value.due_date,
+                        value.completed,
+                        preserve_completion,
+                        value.id
+                    ],
+                )? == 1,
+                "Reminder no longer exists",
+            );
         }
+        Ok(())
+    }
+
+    pub fn set_reminder_completed(&mut self, id: i64, completed: bool) -> Result<()> {
+        ensure!(
+            self.db.execute(
+                "UPDATE reminders SET completed=?1 WHERE id=?2",
+                params![completed, id]
+            )? == 1,
+            "Reminder no longer exists",
+        );
+        Ok(())
+    }
+
+    pub fn delete_reminder(&mut self, id: i64) -> Result<()> {
+        ensure!(
+            self.db.execute("DELETE FROM reminders WHERE id=?1", [id])? == 1,
+            "Reminder no longer exists",
+        );
         Ok(())
     }
     pub fn deadlines(&self) -> Result<Vec<Deadline>> {

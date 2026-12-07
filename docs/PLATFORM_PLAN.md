@@ -22,7 +22,7 @@ Do not build separate applications for each audience. Use workspace kinds, templ
 
 - Compare native screenshots and keyboard workflows with the React reference at several sizes. Preserve layout, themes, clipboard behavior, selection, navigation, and focus. Exact parity is an acceptance goal, not a claim about the current prototype.
 - Migrate by verified SQLite copy, including WAL data and unknown tables. Never upgrade the original Electron database in place. Test cancellation, disk-full failure, schema errors, and restore.
-- Finish native coverage of existing annotations, canvas PNG export, note attachments, Mermaid, categories, and GitHub continuity before making Rust the default distribution.
+- Finish native coverage of existing annotations, canvas PNG export, note attachments, Mermaid and GitHub continuity before making Rust the default distribution. See the [React parity audit](REACT_PARITY.md).
 - Save acknowledgements must control form resets. Maintain drafts, conflict messages, revisions, and recoverable deletes. Test close-during-save and concurrent edits.
 - Test access with keyboard only, screen readers, high contrast, scaling, and non-Latin input. Font appearance is not accessibility validation.
 

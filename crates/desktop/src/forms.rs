@@ -1,7 +1,7 @@
 use crate::app::App;
 use focusflow_application::{Command, Form};
 use focusflow_domain::{
-    Reminder, Task,
+    Reminder, Task, TaskCategory,
     study::{Project, Reading},
 };
 impl App {
@@ -22,11 +22,13 @@ impl App {
         self.pending_forms.remove(&form.kind());
         match form {
             Form::Task(value) if self.task == value => {
-                self.task = Task {
-                    priority: "medium".into(),
-                    repeat_type: "none".into(),
-                    ..Default::default()
-                }
+                self.task = Task::default();
+            }
+            Form::QuickTask { title, .. } if self.dashboard.quick_task == title => {
+                self.dashboard.quick_task.clear();
+            }
+            Form::TaskCategory(value) if self.task_ui.category == value => {
+                self.task_ui.category = TaskCategory::default();
             }
             Form::Reminder(value) if self.reminder == value => {
                 self.reminder = Reminder::default();
