@@ -44,6 +44,7 @@ fn trash_preserves_relationships_blocks_stale_writes_and_survives_backup() {
     store.delete_note(note.id, note.revision).unwrap();
     assert!(store.notes("").unwrap().is_empty());
     assert!(store.notes("Searchable").unwrap().is_empty());
+    assert!(store.search_note_ids("Searchable").unwrap().is_empty());
     assert!(store.note(note.id).is_err());
     assert!(store.bundle(&[note.id]).is_err());
     assert!(store.save_note(&note).is_err());

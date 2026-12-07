@@ -29,7 +29,7 @@ Migration uses SQLite backup, validates table counts and database integrity, and
 ## Available in the native build
 
 - Familiar FOCUS dashboard and theme palette, stopwatch, task/reminder entry, activity grid.
-- Markdown notes, folders, SQLite full-text search, autosave, recovered drafts, revisions, native text clipboard.
+- Markdown notes with a nested Explorer, SQLite full-text search, autosave, recovered drafts, revisions, and native text clipboard.
 - Study workspaces, readings, workload-bounded plans, source notes, spaced recall, workspace-attributed focus time.
 - Canvas LMS and Google Calendar import; optional alerts while running. A failed partial fetch does not replace existing deadlines.
 - Configurable OpenAI-compatible, Ollama and Anthropic streaming adapters. Context is explicitly chosen and output can be copied or saved for review.
@@ -46,6 +46,12 @@ Network adapters are covered by fixture/mock tests; those are not proof of succe
 ## Plugin example
 
 Load `examples/plugins/ascii-uppercase/plugin.json` in Plugins. Its WAT module transforms selected input and cannot import host/WASI functions. ABI version 1 exports memory, `alloc(i32) -> i32`, and `transform(ptr, len) -> i64` with output pointer in the high 32 bits and length in the low 32 bits. Manifests declare `selected-text`; the host enforces a 16 MiB memory ceiling, fuel budget, and input/output limits. Results require an explicit copy or save action.
+
+## Notes Explorer
+
+Click a folder to expand or collapse its branch. Right-click a folder to create a note or subfolder inside it. Search retains the folder path for each matching note. Use the arrow keys to navigate a focused tree and Enter to open a note. Ctrl/Cmd+P opens a note by title, and Ctrl/Cmd+B hides or shows the Explorer.
+
+The note header shows its folder path. Open the **Note** menu to move or pin it, edit tags, copy Markdown, view revisions, or move it to Trash. Choose **Theme → Graphite** for the dark palette from the Explorer preview.
 
 ## Drawing canvas
 

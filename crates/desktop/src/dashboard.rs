@@ -21,64 +21,104 @@ impl App {
             .frame(
                 egui::Frame::new()
                     .fill(ctx.style().visuals.panel_fill)
-                    .inner_margin(16)
-                    .stroke(egui::Stroke::new(
-                        1.0f32,
-                        ctx.style().visuals.widgets.noninteractive.bg_stroke.color,
-                    )),
+                    .inner_margin(egui::Margin::symmetric(14, 7)),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    if icon_button(ui, Icon::Back, "Back to Focus").clicked() {
-                        self.page = Page::Home;
+                    let notes = matches!(self.page, Page::Notes | Page::Graph);
+                    if notes && icon_button(ui, Icon::Sidebar, "Toggle explorer").clicked() {
+                        self.explorer.open = !self.explorer.open;
                     }
-                    if matches!(self.page, Page::Notes | Page::Graph) {
-                        if icon_button(ui, Icon::Folder, "Toggle folders").clicked() {
-                            self.folders_open = !self.folders_open;
-                        }
-                        if icon_button(ui, Icon::File, "Toggle note list").clicked() {
-                            self.notes_open = !self.notes_open;
+                    for (page, label, selected) in [
+                        (Page::Home, "Focus", self.page == Page::Home),
+                        (Page::Notes, "Notes", notes),
+                        (
+                            Page::Learning,
+                            "Study",
+                            matches!(self.page, Page::Learning | Page::Study),
+                        ),
+                        (Page::Canvas, "Canvas", self.page == Page::Canvas),
+                    ] {
+                        if ui
+                            .add(egui::Button::new(label).selected(selected).frame(selected))
+                            .clicked()
+                        {
+                            self.page = page;
                         }
                     }
-                    ui.label(theme::display(
-                        match self.page {
-                            Page::Notes | Page::Graph => "NOTES",
-                            Page::Canvas => "CANVAS",
-                            Page::Study | Page::Learning => "STUDY",
-                            Page::Diagrams => "DIAGRAMS",
-                            Page::Tasks => "TASKS",
-                            Page::Sharing => "CONTINUITY",
-                            Page::Plugins => "PLUGINS",
-                            _ => "SETTINGS",
-                        },
-                        36.,
-                    ));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if self.page == Page::Notes && ui.button("+ New Note").clicked() {
-                            self.open_note(0);
+                        ui.menu_button("More", |ui| self.tools_menu(ui));
+                        self.theme_menu(ui);
+                        if ui
+                            .add(
+                                egui::Button::new("AI")
+                                    .selected(self.assistant.open)
+                                    .frame(self.assistant.open),
+                            )
+                            .clicked()
+                        {
+                            self.assistant.open = !self.assistant.open;
                         }
-                        if icon_button(ui, Icon::Theme, "Cycle theme").clicked() {
-                            self.cycle_theme(ctx);
+                        if icon_button(
+                            ui,
+                            Icon::Search,
+                            if notes {
+                                "Find a note"
+                            } else {
+                                "Find a command or note"
+                            },
+                        )
+                        .clicked()
+                        {
+                            if notes {
+                                self.explorer.focus_search();
+                            } else {
+                                self.open_palette(false);
+                            }
                         }
-                        ui.menu_button("•••", |ui| {
-                            self.tools_menu(ui);
-                        });
-                        if icon_button(ui, Icon::Graph, "Graph view").clicked() {
+                        if notes && icon_button(ui, Icon::Graph, "Note graph").clicked() {
                             self.page = if self.page == Page::Graph {
                                 Page::Notes
                             } else {
                                 Page::Graph
                             };
                         }
-                        if icon_button(ui, Icon::Search, "Search notes / commands").clicked() {
-                            self.palette = true;
-                        }
-                        if ui.button("AI").clicked() {
-                            self.assistant.open = !self.assistant.open;
-                        }
                     });
                 });
+                let border = ui.visuals().widgets.noninteractive.bg_stroke;
+                ui.painter()
+                    .hline(ui.max_rect().x_range(), ui.min_rect().bottom() + 7., border);
             });
+    }
+    pub fn theme_menu(&mut self, ui: &mut egui::Ui) {
+        ui.menu_button("Theme", |ui| {
+            for (index, theme) in theme::themes().iter().enumerate() {
+                let name = theme
+                    .name
+                    .split('-')
+                    .map(|part| {
+                        let mut chars = part.chars();
+                        chars
+                            .next()
+                            .map(|first| first.to_uppercase().chain(chars).collect::<String>())
+                            .unwrap_or_default()
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                if ui
+                    .selectable_label(self.theme_index == index, name)
+                    .clicked()
+                {
+                    self.theme_index = index;
+                    crate::theme::apply(ui.ctx(), index);
+                    self.send(Command::SetSetting {
+                        key: "ui.theme".into(),
+                        value: theme.name.clone(),
+                    });
+                    ui.close();
+                }
+            }
+        });
     }
     fn tools_menu(&mut self, ui: &mut egui::Ui) {
         for (label, page) in [
@@ -96,6 +136,10 @@ impl App {
                 ui.close();
             }
         }
+        if ui.button("Commands and shortcuts").clicked() {
+            self.open_palette(false);
+            ui.close();
+        }
         if ui.button("Daily note").clicked() {
             let title = format!("Daily {}", Local::now().format("%Y-%m-%d"));
             if let Some(n) = self.workspace.notes.iter().find(|n| n.title == title) {
@@ -110,56 +154,148 @@ impl App {
     }
     pub fn home(&mut self, ui: &mut egui::Ui) {
         let width = ui.available_width();
-        let padding = if width >= 1200. {
-            64.
-        } else if width >= 768. {
-            48.
+        let compact = ui.clip_rect().height() < 700.;
+        let padding = if width >= 1350. {
+            56
+        } else if width >= 1050. {
+            36
         } else {
-            24.
+            24
         };
-        egui::ScrollArea::vertical().id_salt("dashboard").auto_shrink([false,false]).show(ui,|ui|{
-            egui::Frame::new().inner_margin(egui::Margin::same(padding as i8)).show(ui,|ui|{
-                let mut job=egui::text::LayoutJob::default();job.append("FOCUS",0.,egui::TextFormat{font_id:egui::FontId::new(if width>=1200.{128.}else{96.},egui::FontFamily::Name("Display".into())),extra_letter_spacing:-6.4,color:ui.visuals().text_color(),..Default::default()});
-                if ui.add(egui::Label::new(job).sense(egui::Sense::click())).on_hover_text("Open Notes").clicked(){self.page=Page::Notes;}
-                ui.horizontal(|ui|{ui.label(theme::accent("Track your productivity",24.).color(ui.visuals().weak_text_color()));ui.add_space(6.);if ui.add(egui::Button::new(RichText::new("—  O P E N  N O T E S  ↗").size(10.)).frame(false)).clicked(){self.page=Page::Notes;}});
-                ui.add_space(40.);
-                let available=ui.available_width();
-                if available>=850.{
-                    let left=(available-24.)*5./12.;let right=available-left-24.;
-                    ui.horizontal_top(|ui|{
-                        ui.spacing_mut().item_spacing.x=24.;
-                        ui.allocate_ui_with_layout(egui::vec2(left,922.),egui::Layout::top_down(egui::Align::Min),|ui|{ui.set_width(left);self.timer_card(ui);ui.add_space(16.);self.clock_card(ui);ui.add_space(16.);self.audio_card(ui);});
-                        ui.allocate_ui_with_layout(egui::vec2(right,922.),egui::Layout::top_down(egui::Align::Min),|ui|{ui.set_width(right);self.task_card(ui,376.);ui.add_space(16.);self.reminder_card(ui,376.);ui.add_space(16.);self.stats_cards(ui);});
+        egui::ScrollArea::vertical()
+            .id_salt("dashboard")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                egui::Frame::new()
+                    .inner_margin(egui::Margin::symmetric(
+                        padding,
+                        if compact { 16 } else { 28 },
+                    ))
+                    .show(ui, |ui| {
+                        ui.label(theme::display(
+                            "FOCUS",
+                            if compact {
+                                58.
+                            } else if width >= 1200. {
+                                106.
+                            } else {
+                                80.
+                            },
+                        ));
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                theme::accent("Track your productivity", 21.)
+                                    .color(ui.visuals().weak_text_color()),
+                            );
+                            if ui
+                                .add(egui::Button::new("Open notes →").frame(false))
+                                .clicked()
+                            {
+                                self.page = Page::Notes;
+                            }
+                        });
+                        ui.add_space(if compact { 12. } else { 24. });
+                        let available = ui.available_width();
+                        if available >= 845. {
+                            // Size each column from the visible viewport, even inside the vertical scroll area.
+                            let top = ui.cursor().min;
+                            let gap = 20.;
+                            let left = (available - gap) * 5. / 12.;
+                            let mut left_ui = dashboard_column(ui, "focus-column", top, left);
+                            self.timer_card(&mut left_ui);
+                            left_ui.add_space(12.);
+                            self.clock_card(&mut left_ui);
+                            left_ui.add_space(12.);
+                            self.audio_card(&mut left_ui);
+                            let mut right_ui = dashboard_column(
+                                ui,
+                                "planning-column",
+                                top + egui::vec2(left + gap, 0.),
+                                available - left - gap,
+                            );
+                            self.task_card(&mut right_ui, 350.);
+                            right_ui.add_space(12.);
+                            self.reminder_card(&mut right_ui, 340.);
+                            right_ui.add_space(12.);
+                            self.stats_cards(&mut right_ui);
+                            ui.advance_cursor_after_rect(
+                                left_ui.min_rect().union(right_ui.min_rect()),
+                            );
+                        } else {
+                            self.timer_card(ui);
+                            ui.add_space(12.);
+                            self.clock_card(ui);
+                            ui.add_space(12.);
+                            self.task_card(ui, 280.);
+                            ui.add_space(12.);
+                            self.reminder_card(ui, 246.);
+                            ui.add_space(12.);
+                            self.stats_cards(ui);
+                            ui.add_space(12.);
+                            self.audio_card(ui);
+                        }
+                        ui.add_space(20.);
+                        self.activity_grid(ui);
+                        ui.add_space(12.);
+                        self.study_schedule(ui);
                     });
-                }else{self.timer_card(ui);ui.add_space(16.);self.clock_card(ui);ui.add_space(16.);self.task_card(ui,300.);ui.add_space(16.);self.reminder_card(ui,260.);ui.add_space(16.);self.stats_cards(ui);}
-                ui.add_space(24.);self.activity_grid(ui);ui.add_space(12.);
-                theme::card(ui,16).show(ui,|ui|{ui.set_width(ui.available_width());ui.horizontal(|ui|{
-                    ui.vertical(|ui|{ui.strong("Study schedule");let due=self.workspace.cards.iter().filter(|c|chrono::DateTime::parse_from_rfc3339(&c.due_at).map(|d|d<=Utc::now()).unwrap_or(false)).count();let today=Local::now().format("%Y-%m-%d").to_string();let steps:Vec<_>=self.workspace.study_steps.iter().filter(|s|!s.completed&&s.date<=today).collect();ui.label(RichText::new(format!("{due} recall cards due · {} study blocks due · {} planned minutes",steps.len(),steps.iter().map(|s|s.minutes).sum::<i64>())).size(12.).color(ui.visuals().weak_text_color()));});
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{if ui.link("Backups & sync").clicked(){self.page=Page::Sharing;}
-if ui.link("Workspaces").clicked(){self.page=Page::Learning;}
-if ui.link("Review cards").clicked(){self.page=Page::Study;}
-if ui.link("Study next").on_hover_text("Open the earliest unfinished study block due today; otherwise review due recall cards").clicked(){
-    let today=Local::now().format("%Y-%m-%d").to_string();
-    if let Some(step)=self.workspace.study_steps.iter().filter(|s|!s.completed && s.date<=today).min_by_key(|s|&s.date) {
-        self.learning.selected=step.workspace_id.clone();self.learning.tab=1;self.page=Page::Learning;
-        self.send(Command::ProjectNotes(self.learning.selected.clone()));
-    } else if self.workspace.cards.iter().any(|c|chrono::DateTime::parse_from_rfc3339(&c.due_at).is_ok_and(|d|d<=Utc::now())) {
-        self.page=Page::Study;
-    } else {self.learning.tab=1;self.page=Page::Learning;}
-}});
-                });});
-                ui.add_space(48.);ui.separator();ui.add_space(16.);ui.horizontal(|ui|{
-                    ui.label(RichText::new("Built with intention. Stay focused.").color(ui.visuals().weak_text_color()));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{if icon_button(ui,Icon::Help,"Commands and shortcuts").clicked(){self.palette=true;}
-if icon_button(ui,Icon::Theme,"Cycle theme").clicked(){self.cycle_theme(ui.ctx());}ui.menu_button("Tools",|ui|self.tools_menu(ui));if ui.button("Ask AI").clicked(){self.assistant.open=true;}});
-                });
+            });
+    }
+    fn study_schedule(&mut self, ui: &mut egui::Ui) {
+        let now = Utc::now();
+        let today = Local::now().format("%Y-%m-%d").to_string();
+        let due_cards = self
+            .workspace
+            .cards
+            .iter()
+            .filter(|card| {
+                chrono::DateTime::parse_from_rfc3339(&card.due_at).is_ok_and(|due| due <= now)
+            })
+            .count();
+        let mut blocks = self
+            .workspace
+            .study_steps
+            .iter()
+            .filter(|step| !step.completed && step.date <= today)
+            .peekable();
+        let next = blocks.peek().map(|step| step.workspace_id.clone());
+        let (count, minutes) = blocks.fold((0, 0), |(count, minutes), step| {
+            (count + 1, minutes + step.minutes)
+        });
+        theme::card(ui, 18).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                ui.strong("Study schedule");
+                ui.label(
+                    RichText::new(format!(
+                        "{count} blocks · {minutes} min · {due_cards} cards due"
+                    ))
+                    .weak(),
+                );
+                if ui.button("Study next").clicked() {
+                    if let Some(id) = next {
+                        self.learning.selected = id.clone();
+                        self.learning.tab = 1;
+                        self.page = Page::Learning;
+                        self.send(Command::ProjectNotes(id));
+                    } else if due_cards > 0 {
+                        self.page = Page::Study;
+                    } else {
+                        self.learning.tab = 1;
+                        self.page = Page::Learning;
+                    }
+                }
+                if ui.link("Review cards").clicked() {
+                    self.page = Page::Study;
+                }
             });
         });
     }
     fn timer_card(&mut self, ui: &mut egui::Ui) {
-        theme::card(ui, 32).show(ui, |ui| {
+        let compact = ui.clip_rect().height() < 700.;
+        theme::card(ui, if compact { 24 } else { 32 }).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.set_min_height(228.);
+            ui.set_min_height(if compact { 170. } else { 228. });
             ui.horizontal(|ui| {
                 theme::tracking(ui, "SESSION TIMER", 12., 1.2);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -186,7 +322,8 @@ if icon_button(ui,Icon::Theme,"Cycle theme").clicked(){self.cycle_theme(ui.ctx()
             {
                 ui.label(RichText::new(&project.name).small());
             }
-            ui.add_space(23.);
+            ui.add_space(if compact { 6. } else { 18. });
+            let clock_size = (ui.available_width() / 5.1).clamp(32., 72.);
             ui.label(theme::display(
                 format!(
                     "{:02}:{:02}:{:02}",
@@ -194,9 +331,9 @@ if icon_button(ui,Icon::Theme,"Cycle theme").clicked(){self.cycle_theme(ui.ctx()
                     seconds / 60 % 60,
                     seconds % 60
                 ),
-                72.,
+                clock_size,
             ));
-            ui.add_space(30.);
+            ui.add_space(if compact { 12. } else { 30. });
             ui.horizontal(|ui| {
                 let w = (ui.available_width() - 120.).max(100.);
                 let label = if self.timer_started.is_some() {
@@ -361,21 +498,11 @@ if icon_button(ui,Icon::Theme,"Cycle theme").clicked(){self.cycle_theme(ui.ctx()
                     );
                 });
             });
-            ui.add_space(4.);
-            ui.horizontal(|ui| {
-                ui.add(
-                    egui::Button::new(
-                        RichText::new(format!("All · {}", self.workspace.tasks.len())).size(11.),
-                    )
-                    .selected(true)
-                    .corner_radius(20),
-                );
-            });
             egui::ScrollArea::vertical()
                 .id_salt("dashboard_tasks")
-                .max_height(height - 160.)
+                .max_height(height - 130.)
                 .show(ui, |ui| {
-                    ui.set_min_height(height - 160.);
+                    ui.set_min_height(height - 130.);
                     if self.workspace.tasks.is_empty() {
                         ui.add_space(28.);
                         ui.vertical_centered(|ui| {
@@ -678,6 +805,77 @@ if icon_button(ui,Icon::Theme,"Cycle theme").clicked(){self.cycle_theme(ui.ctx()
                 .default_width(620.)
                 .show(ctx, |ui| self.connection_settings(ui));
             self.calendar.open = open;
+        }
+    }
+}
+
+fn dashboard_column(ui: &mut egui::Ui, id: &str, top: egui::Pos2, width: f32) -> egui::Ui {
+    let region = egui::Rect::from_min_size(top, egui::vec2(width, ui.available_height()));
+    let mut column = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt(id)
+            .max_rect(region)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    column.set_clip_rect(ui.clip_rect().intersect(region));
+    column.set_width(width);
+    column
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eframe::App as _;
+
+    #[test]
+    fn dashboard_reflows_without_clipping_card_headers() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut app = App::new(
+            &eframe::CreationContext::_new_kittest(ctx.clone()),
+            dir.path().join("layout.db"),
+        );
+        let mut frame = eframe::Frame::_new_kittest();
+        for (width, height) in [(780., 1500.), (900., 516.), (1360., 1500.)] {
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                },
+                |ctx| app.update(ctx, &mut frame),
+            );
+            let location = |text: &str| {
+                output
+                    .shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(galley) if galley.galley.job.text == text => {
+                            let rect = galley.galley.rect.translate(galley.pos.to_vec2());
+                            assert!(
+                                rect.left() >= 0. && rect.right() <= width,
+                                "{text} spills outside the {width}px viewport"
+                            );
+                            assert!(
+                                rect.left() >= shape.clip_rect.left()
+                                    && rect.right() <= shape.clip_rect.right() + 1.,
+                                "{text} is clipped at {width}px"
+                            );
+                            Some(rect.min)
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("Missing {text} at {width}px"))
+            };
+            assert!(location("▷   START").y < height - 45.);
+            let timer = location("SESSION TIMER");
+            let tasks = location("TODAY'S TASKS");
+            if width < 900. {
+                assert!(tasks.y > timer.y);
+            } else {
+                assert!(tasks.x > timer.x + 100.);
+                assert!((tasks.y - timer.y).abs() < 24.);
+            }
         }
     }
 }

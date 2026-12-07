@@ -29,6 +29,10 @@ fn autosave_returns_only_changed_note_and_refresh_remains_consistent() {
     assert_eq!(workspace.notes.len(), 1);
     assert_eq!(workspace.notes[0].content, "Second draft");
     assert_eq!(workspace.notes[0].revision, saved.revision + 1);
+    let found = service.execute(Command::Search("Second".into())).unwrap();
+    assert!(
+        matches!(found.as_slice(), [Event::Search { query, ids }] if query == "Second" && ids == &[saved.id])
+    );
 }
 
 #[test]
@@ -57,7 +61,10 @@ fn failed_form_returns_original_input_and_no_success_receipt() {
             matches!(&events[..], [Event::FormFailed { form: submitted, .. }] if submitted == &form)
         );
     }
-    let form = Form::Folder("Physics".into());
+    let form = Form::Folder {
+        name: "Physics".into(),
+        parent: None,
+    };
     let events = service.execute(Command::SubmitForm(form.clone())).unwrap();
     assert!(matches!(events.last(), Some(Event::FormSaved(saved)) if saved == &form));
     assert!(
@@ -156,4 +163,36 @@ fn legacy_board_opens_as_copy_and_native_copy_reopens_for_update() {
     let workspace = store.workspace().unwrap();
     assert_eq!(workspace.drawings.len(), 2);
     assert_eq!(workspace.drawings[0].title, "Lab board revised");
+}
+
+#[test]
+fn nested_folder_form_preserves_parent_and_rejects_missing_destination() {
+    use focusflow_application::Form;
+    let dir = tempfile::tempdir().unwrap();
+    let mut service = Service::open(&dir.path().join("workspace.db")).unwrap();
+    let events = service
+        .execute(Command::CreateFolder {
+            name: "Course".into(),
+            parent: None,
+        })
+        .unwrap();
+    let [Event::Workspace(workspace)] = events.as_slice() else {
+        panic!("Expected folder in workspace");
+    };
+    let parent = workspace.folders[0].id;
+    let events = service
+        .execute(Command::SubmitForm(Form::Folder {
+            name: "Lectures".into(),
+            parent: Some(parent),
+        }))
+        .unwrap();
+    assert!(events.iter().any(|event| matches!(event,Event::Workspace(w) if w.folders.iter().any(|f|f.name=="Lectures"&&f.parent_id==Some(parent)))));
+    let missing = Form::Folder {
+        name: "Invalid destination".into(),
+        parent: Some(parent + 1000),
+    };
+    let events = service
+        .execute(Command::SubmitForm(missing.clone()))
+        .unwrap();
+    assert!(matches!(events.as_slice(), [Event::FormFailed {form,..}] if form==&missing));
 }

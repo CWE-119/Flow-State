@@ -3,6 +3,15 @@ use eframe::egui::{self, Color32, RichText};
 use focusflow_application::Command;
 use focusflow_domain::*;
 use std::thread;
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum SettingsSection {
+    #[default]
+    Appearance,
+    Ai,
+    Calendars,
+    Audio,
+}
+
 impl App {
     pub fn tasks(&mut self, ui: &mut egui::Ui) {
         ui.heading("Tasks");
@@ -411,18 +420,55 @@ impl App {
         }
     }
     pub fn settings(&mut self, ui: &mut egui::Ui) {
-        egui::ScrollArea::vertical().show(ui,|ui|{
-            ui.heading("Settings");ui.label(RichText::new(self.path.display().to_string()).small().color(ui.visuals().weak_text_color()));ui.add_space(14.);
-            ui.horizontal(|ui|{ui.label("Editor font size");ui.add(egui::Slider::new(&mut self.font_size,12.0..=26.0));});
-            ui.label("Keyboard: Ctrl/Cmd+N new note · Ctrl/Cmd+S save · Ctrl/Cmd+K commands · Ctrl/Cmd+J assistant");ui.separator();
-            ui.heading("Audio input");
-            if ui.button("Find audio devices").clicked(){self.audio.refresh();}
-            egui::ComboBox::from_id_salt("audio_device").selected_text(self.audio.devices.get(self.audio.selected).map(String::as_str).unwrap_or("Default input")).show_ui(ui,|ui|{for (index,name) in self.audio.devices.iter().enumerate(){ui.selectable_value(&mut self.audio.selected,index,name);}});
-            ui.label("Choose a microphone, or a monitor / loopback input when your OS exposes one. Capture starts only when you press play, and audio is never stored or sent to AI.");
-            ui.separator();
-            self.provider_settings(ui);
-            ui.separator();
-            self.connection_settings(ui);
+        ui.heading("Settings");
+        ui.horizontal_wrapped(|ui| {
+            for (section, label) in [
+                (SettingsSection::Appearance, "Appearance"),
+                (SettingsSection::Ai, "AI connections"),
+                (SettingsSection::Calendars, "Calendars"),
+                (SettingsSection::Audio, "Audio"),
+            ] {
+                ui.selectable_value(&mut self.settings_section, section, label);
+            }
+        });
+        ui.separator();
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            ui.add_space(12.);
+            match self.settings_section {
+                SettingsSection::Appearance => {
+                    crate::theme::card(ui, 16).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| { ui.label("Theme"); self.theme_menu(ui); });
+                        ui.horizontal(|ui| {
+                            ui.label("Editor font size");
+                            ui.add(egui::Slider::new(&mut self.font_size, 12.0..=26.0));
+                        });
+                        ui.add_space(8.);
+                        ui.strong("Workspace database");
+                        ui.label(RichText::new(self.path.display().to_string()).small().weak());
+                    });
+                    ui.add_space(10.);
+                    ui.collapsing("Keyboard shortcuts", |ui| {
+                        for (key, action) in [("Ctrl/Cmd+N", "New note"), ("Ctrl/Cmd+S", "Save"), ("Ctrl/Cmd+E", "Focus editor"), ("Ctrl/Cmd+K", "Commands"),
+                            ("Ctrl/Cmd+P", "Open note"),
+                            ("Ctrl/Cmd+B", "Toggle Explorer"), ("Ctrl/Cmd+J", "Assistant"), ("Ctrl/Cmd+Shift+B", "Canvas")] {
+                            ui.horizontal(|ui| { ui.monospace(key); ui.label(action); });
+                        }
+                    });
+                }
+                SettingsSection::Ai => self.provider_settings(ui),
+                SettingsSection::Calendars => self.connection_settings(ui),
+                SettingsSection::Audio => {
+                    ui.heading("Audio input");
+                    if ui.button("Find audio devices").clicked() { self.audio.refresh(); }
+                    egui::ComboBox::from_id_salt("audio_device").selected_text(self.audio.devices.get(self.audio.selected).map(String::as_str).unwrap_or("Default input")).show_ui(ui, |ui| {
+                        for (index, name) in self.audio.devices.iter().enumerate() {
+                            ui.selectable_value(&mut self.audio.selected, index, name);
+                        }
+                    });
+                    ui.label("The dashboard visualizer starts capturing audio when you press Play. Samples stay on this device.");
+                }
+            }
         });
     }
 }

@@ -334,5 +334,33 @@
       "contribution-high": "50 10% 25%",
       "contribution-max": "70 17% 6%"
     }
+  },
+  {
+    "name": "graphite",
+    "colors": {
+      "background": "257 16% 10%",
+      "foreground": "252 22% 95%",
+      "card": "256 15% 13%",
+      "card-foreground": "252 22% 95%",
+      "popover": "257 15% 13%",
+      "popover-foreground": "252 22% 95%",
+      "primary": "256 82% 78%",
+      "primary-foreground": "257 24% 12%",
+      "secondary": "255 14% 17%",
+      "secondary-foreground": "252 22% 95%",
+      "muted": "256 13% 16%",
+      "muted-foreground": "252 10% 68%",
+      "accent": "256 18% 20%",
+      "accent-foreground": "252 22% 95%",
+      "destructive": "0 72% 67%",
+      "destructive-foreground": "252 22% 95%",
+      "border": "255 13% 23%",
+      "input": "255 13% 26%",
+      "ring": "256 82% 78%",
+      "contribution-low": "200 55% 55%",
+      "contribution-medium": "260 50% 48%",
+      "contribution-high": "330 60% 45%",
+      "contribution-max": "35 80% 45%"
+    }
   }
 ]

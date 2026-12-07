@@ -5,6 +5,7 @@ mod canvas;
 mod canvas_render;
 mod connections;
 mod dashboard;
+mod explorer;
 mod forms;
 mod learning;
 mod notes;

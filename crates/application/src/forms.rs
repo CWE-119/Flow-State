@@ -26,7 +26,10 @@ pub enum Form {
         answer: String,
         note_id: Option<i64>,
     },
-    Folder(String),
+    Folder {
+        name: String,
+        parent: Option<i64>,
+    },
 }
 impl Form {
     pub fn kind(&self) -> FormKind {
@@ -36,7 +39,7 @@ impl Form {
             Self::Project(_) => FormKind::Project,
             Self::Reading(_) => FormKind::Reading,
             Self::Card { .. } => FormKind::Card,
-            Self::Folder(_) => FormKind::Folder,
+            Self::Folder { .. } => FormKind::Folder,
         }
     }
     pub(crate) fn command(&self) -> Command {
@@ -54,7 +57,7 @@ impl Form {
                 answer,
                 note_id,
             },
-            Self::Folder(v) => Command::CreateFolder(v),
+            Self::Folder { name, parent } => Command::CreateFolder { name, parent },
         }
     }
 }

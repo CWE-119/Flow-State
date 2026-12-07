@@ -3,193 +3,6 @@ use eframe::egui::{self, RichText};
 use focusflow_application::Command;
 use focusflow_domain::*;
 impl App {
-    pub fn notes_sidebar(&mut self, ctx: &egui::Context) {
-        if self.folders_open {
-            egui::SidePanel::left("folders_panel")
-                .exact_width(200.)
-                .resizable(true)
-                .frame(
-                    egui::Frame::new()
-                        .inner_margin(16)
-                        .fill(ctx.style().visuals.panel_fill)
-                        .stroke(egui::Stroke::new(
-                            1.0f32,
-                            ctx.style().visuals.widgets.noninteractive.bg_stroke.color,
-                        )),
-                )
-                .show(ctx, |ui| {
-                    ui.horizontal(|ui| {
-                        crate::theme::tracking(ui, "FOLDERS", 12., 1.2);
-                        if ui.small_button("+").clicked() {
-                            self.folder_name = "New folder".into();
-                        }
-                    });
-                    ui.add_space(12.);
-                    if ui
-                        .selectable_label(
-                            self.folder_filter.is_none(),
-                            format!("All notes   {}", self.workspace.notes.len()),
-                        )
-                        .clicked()
-                    {
-                        self.folder_filter = None;
-                    }
-                    for folder in self.workspace.folders.clone() {
-                        let count = self
-                            .workspace
-                            .notes
-                            .iter()
-                            .filter(|n| n.folder_id == Some(folder.id))
-                            .count();
-                        if ui
-                            .selectable_label(
-                                self.folder_filter == Some(folder.id),
-                                format!(
-                                    "{}{}   {count}",
-                                    if folder.parent_id.is_some() { "  " } else { "" },
-                                    folder.name
-                                ),
-                            )
-                            .clicked()
-                        {
-                            self.folder_filter = Some(folder.id);
-                        }
-                    }
-                    if !self.folder_name.is_empty() {
-                        ui.text_edit_singleline(&mut self.folder_name);
-                        if ui.button("Create folder").clicked() {
-                            self.submit_form(focusflow_application::Form::Folder(
-                                self.folder_name.clone(),
-                            ));
-                        }
-                    }
-                    ui.add_space(20.);
-                    ui.separator();
-                    if ui.button("Trash").clicked() {
-                        self.trash_open = true;
-                        self.send(Command::Trash);
-                    }
-                    crate::theme::tracking(ui, "WORKSPACE", 10., 1.2);
-                    if ui.button("Study & research").clicked() {
-                        self.page = Page::Learning;
-                    }
-                    if ui.button("Canvas").clicked() {
-                        self.page = Page::Canvas;
-                    }
-                    if ui.button("ASCII diagrams").clicked() {
-                        self.page = Page::Diagrams;
-                    }
-                });
-        }
-        if self.notes_open {
-            egui::SidePanel::left("notes_list")
-                .default_width(240.)
-                .width_range(200.0..=400.)
-                .frame(
-                    egui::Frame::new()
-                        .inner_margin(16)
-                        .fill(ctx.style().visuals.panel_fill)
-                        .stroke(egui::Stroke::new(
-                            1.0f32,
-                            ctx.style().visuals.widgets.noninteractive.bg_stroke.color,
-                        )),
-                )
-                .show(ctx, |ui| {
-                    ui.horizontal(|ui| {
-                        crate::theme::tracking(ui, "NOTES", 12., 1.2);
-                        if ui.small_button("+").clicked() {
-                            self.open_note(0);
-                        }
-                    });
-                    if ui
-                        .add(
-                            egui::TextEdit::singleline(&mut self.search)
-                                .hint_text("Search notes…")
-                                .desired_width(f32::INFINITY),
-                        )
-                        .changed()
-                    {
-                        self.send(Command::Search(self.search.clone()));
-                    }
-                    ui.add_space(8.);
-                    if !self.drafts.is_empty() {
-                        ui.collapsing(format!("Recover {} drafts", self.drafts.len()), |ui| {
-                            for draft in self.drafts.clone() {
-                                if ui.button(&draft.title).clicked() {
-                                    self.recover_draft(draft);
-                                }
-                            }
-                        });
-                    }
-                    egui::ScrollArea::vertical()
-                        .id_salt("note_list_scroll")
-                        .show(ui, |ui| {
-                            for n in self
-                                .results
-                                .as_ref()
-                                .unwrap_or(&self.workspace.notes)
-                                .clone()
-                                .into_iter()
-                                .filter(|n| {
-                                    self.folder_filter.is_none()
-                                        || n.folder_id == self.folder_filter
-                                })
-                                .collect::<Vec<_>>()
-                            {
-                                let response = egui::Frame::new()
-                                    .inner_margin(10)
-                                    .fill(if self.has_editor && self.editor.id == n.id {
-                                        ui.visuals().faint_bg_color
-                                    } else {
-                                        egui::Color32::TRANSPARENT
-                                    })
-                                    .show(ui, |ui| {
-                                        ui.set_width(ui.available_width());
-                                        ui.label(
-                                            RichText::new(format!(
-                                                "{}{}",
-                                                if n.pinned { "• " } else { "" },
-                                                n.title
-                                            ))
-                                            .strong(),
-                                        );
-                                        ui.label(
-                                            RichText::new(
-                                                n.content
-                                                    .lines()
-                                                    .find(|l| !l.trim().is_empty())
-                                                    .unwrap_or("Empty note")
-                                                    .chars()
-                                                    .take(60)
-                                                    .collect::<String>(),
-                                            )
-                                            .size(12.)
-                                            .color(ui.visuals().weak_text_color()),
-                                        );
-                                        ui.label(
-                                            RichText::new(
-                                                n.updated_at.chars().take(10).collect::<String>(),
-                                            )
-                                            .size(10.)
-                                            .color(ui.visuals().weak_text_color()),
-                                        );
-                                    })
-                                    .response;
-                                if ui
-                                    .interact(
-                                        response.rect,
-                                        egui::Id::new(("note_row", n.id)),
-                                        egui::Sense::click(),
-                                    )
-                                    .clicked()
-                                {
-                                    self.open_note(n.id);
-                                }
-                            }
-                        });
-                });
-        }
-    }
     pub fn note_editor(&mut self, ui: &mut egui::Ui) {
         if self.deleting_note {
             ui.spinner();
@@ -197,122 +10,267 @@ impl App {
             return;
         }
         if !self.has_editor {
-            ui.add_space(70.);
-            ui.heading("A home for your ideas");
-            ui.label("Write, connect, and keep your knowledge on your device.");
-            if ui.button("Create your first note").clicked() {
-                self.open_note(0);
-            }
+            ui.add_space(ui.available_height().min(500.) * 0.22);
+            ui.vertical_centered(|ui| {
+                crate::widgets::inline_icon(
+                    ui,
+                    crate::widgets::Icon::File,
+                    ui.visuals().weak_text_color(),
+                );
+                ui.heading("Your notes");
+                ui.label(RichText::new("Open a note from the Explorer or start a new one.").weak());
+                ui.add_space(8.);
+                if ui.button("New note").clicked() {
+                    self.open_note(0);
+                }
+            });
             return;
         }
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new("NOTES / EDITOR")
-                    .size(11.)
-                    .color(ui.visuals().weak_text_color()),
-            );
+        let mut changed = false;
+        let parent = self.explorer.folder_path(self.editor.folder_id);
+        ui.horizontal_wrapped(|ui| {
+            let path = if parent.is_empty() {
+                "Workspace".into()
+            } else {
+                format!("Workspace / {parent}")
+            };
+            ui.add(egui::Label::new(RichText::new(path).small().weak()).truncate());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .add_enabled(!self.saving, egui::Button::new("Save  ⌘/Ctrl+S"))
-                    .clicked()
-                {
+                ui.menu_button("Note", |ui| changed |= self.note_actions(ui));
+                let save = ui
+                    .add_enabled(self.dirty() && !self.saving, egui::Button::new("Save"))
+                    .on_hover_text("Ctrl/Cmd+S");
+                if save.clicked() {
                     self.save();
                 }
-                if ui.selectable_label(self.preview, "Preview").clicked() {
-                    self.preview = !self.preview;
-                }
-                if ui.button("Copy source").clicked() {
-                    ui.ctx().copy_text(self.editor.content.clone());
-                    self.info("Markdown copied");
-                }
                 if ui
-                    .add_enabled(
-                        !self.dirty() && !self.saving && self.editor.id != 0,
-                        egui::Button::new("Move to Trash"),
+                    .add(
+                        egui::Button::new("Preview")
+                            .frame(self.preview)
+                            .selected(self.preview),
                     )
-                    .on_hover_text("Save your edits first. You can restore this note from Trash.")
                     .clicked()
                 {
-                    self.deleting_note = true;
-                    self.send(Command::DeleteNote {
-                        id: self.editor.id,
-                        revision: self.editor.revision,
-                    });
+                    self.preview = true;
                 }
-                if ui.button("History").clicked() && self.editor.id != 0 {
-                    self.send(Command::Versions(self.editor.id));
+                if ui
+                    .add(
+                        egui::Button::new("Write")
+                            .frame(!self.preview)
+                            .selected(!self.preview),
+                    )
+                    .clicked()
+                {
+                    self.preview = false;
                 }
             });
-        });
-        let title_response = ui.add(
-            egui::TextEdit::singleline(&mut self.editor.title)
-                .font(egui::TextStyle::Heading)
-                .desired_width(f32::INFINITY)
-                .hint_text("Note title")
-                .frame(false),
-        );
-        if self.focus_title {
-            title_response.request_focus();
-            self.focus_title = false;
-        }
-        let mut changed = title_response.changed();
-        ui.horizontal(|ui| {
-            changed |= ui.checkbox(&mut self.editor.pinned, "Pinned").changed();
-            ui.label(RichText::new("Tags").color(ui.visuals().weak_text_color()));
-            changed |= ui
-                .add(
-                    egui::TextEdit::singleline(&mut self.editor.tags)
-                        .desired_width(180.)
-                        .hint_text("research, ideas"),
-                )
-                .changed();
-            let current = self.editor.folder_id;
-            egui::ComboBox::from_id_salt("folder")
-                .selected_text(
-                    self.workspace
-                        .folders
-                        .iter()
-                        .find(|f| Some(f.id) == current)
-                        .map(|f| f.name.as_str())
-                        .unwrap_or("Unfiled"),
-                )
-                .show_ui(ui, |ui| {
-                    changed |= ui
-                        .selectable_value(&mut self.editor.folder_id, None, "Unfiled")
-                        .changed();
-                    for f in &self.workspace.folders {
-                        changed |= ui
-                            .selectable_value(&mut self.editor.folder_id, Some(f.id), &f.name)
-                            .changed();
-                    }
-                });
-            if ui.button("Ask about selection").clicked() {
-                self.assistant.open = true;
-            }
         });
         ui.separator();
-        if self.preview {
-            egui::ScrollArea::vertical()
-                .id_salt("preview_scroll")
-                .show(ui, |ui| markdown(ui, &self.editor.content));
-        } else {
-            egui::ScrollArea::both().id_salt("editor_scroll").auto_shrink([false,false]).show(ui,|ui|{
-                let output=egui::TextEdit::multiline(&mut self.editor.content).id_salt(("note_editor",self.editor.id)).font(egui::FontId::monospace(self.font_size)).desired_width(ui.available_width().max(600.)).desired_rows(30).hint_text("Write Markdown here…\n\nSelect text to ask your AI assistant. Use [[Note title]] to connect ideas.").show(ui);
-                changed|=output.response.changed();
-                if let Some(range)=output.cursor_range {let range=range.as_sorted_char_range();if !range.is_empty(){self.assistant.selection=self.editor.content.chars().skip(range.start).take(range.len()).collect();}}
-            });
+        if self.focus_editor {
+            self.preview = false;
         }
+        egui::ScrollArea::vertical()
+            .id_salt(("document", self.editor.id))
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let width = ui.available_width().min(880.);
+                let inset = (ui.available_width() - width) * 0.5;
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.;
+                    ui.add_space(inset);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(width, 0.),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            ui.set_width(width);
+                            ui.add_space(20.);
+                            let title = ui.add(
+                                egui::TextEdit::singleline(&mut self.editor.title)
+                                    .id_salt(("note-title", self.editor.id))
+                                    .font(egui::FontId::new(
+                                        34.,
+                                        egui::FontFamily::Name("Display".into()),
+                                    ))
+                                    .desired_width(width)
+                                    .hint_text("Note title")
+                                    .frame(false),
+                            );
+                            if std::mem::take(&mut self.focus_title) {
+                                title.request_focus();
+                                if self.editor.id == 0 {
+                                    let mut state = egui::TextEdit::load_state(ui.ctx(), title.id)
+                                        .unwrap_or_default();
+                                    state.cursor.set_char_range(Some(
+                                        egui::text::CCursorRange::two(
+                                            egui::text::CCursor::new(0),
+                                            egui::text::CCursor::new(
+                                                self.editor.title.chars().count(),
+                                            ),
+                                        ),
+                                    ));
+                                    state.store(ui.ctx(), title.id);
+                                }
+                            }
+                            changed |= title.changed();
+                            if !self.editor.tags.is_empty() || self.editor.pinned {
+                                ui.horizontal_wrapped(|ui| {
+                                    if self.editor.pinned {
+                                        ui.label(RichText::new("Pinned").small().weak());
+                                    }
+                                    for tag in self
+                                        .editor
+                                        .tags
+                                        .split(',')
+                                        .map(str::trim)
+                                        .filter(|tag| !tag.is_empty())
+                                        .take(12)
+                                    {
+                                        ui.label(
+                                            RichText::new(format!("#{tag}"))
+                                                .small()
+                                                .color(ui.visuals().hyperlink_color),
+                                        );
+                                    }
+                                });
+                            }
+                            ui.add_space(12.);
+                            if self.preview {
+                                markdown(ui, &self.editor.content);
+                            } else {
+                                let output = egui::TextEdit::multiline(&mut self.editor.content)
+                                    .id_salt(("note-editor", self.editor.id))
+                                    .font(egui::FontId::monospace(self.font_size))
+                                    .desired_width(width)
+                                    .desired_rows(22)
+                                    .frame(false)
+                                    .hint_text("Write Markdown here…")
+                                    .show(ui);
+                                changed |= output.response.changed();
+                                if std::mem::take(&mut self.focus_editor) {
+                                    output.response.request_focus();
+                                }
+                                if output.response.has_focus()
+                                    && let Some(range) = output.cursor_range
+                                {
+                                    let range = range.as_sorted_char_range();
+                                    self.assistant.selection = self
+                                        .editor
+                                        .content
+                                        .chars()
+                                        .skip(range.start)
+                                        .take(range.len())
+                                        .collect();
+                                }
+                            }
+                            ui.add_space(24.);
+                        },
+                    );
+                });
+            });
         if changed {
             self.changed();
         }
-        if self.versions_open {
-            let mut open = true;
-            egui::Window::new("Note history").open(&mut open).default_width(650.).show(ui.ctx(),|ui|{
-                ui.label("Restoring a version creates another revision. Current saved history is retained.");
-                for v in self.versions.clone(){ui.collapsing(format!("Revision {} · {}",v.revision,v.updated_at),|ui|{ui.label(&v.title);ui.monospace(&v.content);if ui.button("Use this version").clicked(){self.editor.title=v.title;self.editor.content=v.content;self.changed();}});}
+        self.note_history(ui.ctx());
+    }
+
+    fn note_actions(&mut self, ui: &mut egui::Ui) -> bool {
+        let mut changed = ui.checkbox(&mut self.editor.pinned, "Pin note").changed();
+        changed |= ui
+            .add(
+                egui::TextEdit::singleline(&mut self.editor.tags)
+                    .hint_text("Tags, separated by commas")
+                    .desired_width(220.),
+            )
+            .changed();
+        let destination = self.explorer.folder_path(self.editor.folder_id);
+        egui::ComboBox::from_id_salt("move-note-folder")
+            .selected_text(if destination.is_empty() {
+                "Move to folder".into()
+            } else {
+                destination
+            })
+            .show_ui(ui, |ui| {
+                changed |= ui
+                    .selectable_value(&mut self.editor.folder_id, None, "Workspace root")
+                    .changed();
+                for folder in &self.workspace.folders {
+                    let path = self.explorer.folder_path(Some(folder.id));
+                    changed |= ui
+                        .selectable_value(&mut self.editor.folder_id, Some(folder.id), path)
+                        .changed();
+                }
             });
-            self.versions_open = open;
+        ui.separator();
+        if ui.button("Copy Markdown").clicked() {
+            ui.ctx().copy_text(self.editor.content.clone());
+            ui.close();
         }
+        if ui.button("Ask AI about selection").clicked() {
+            self.assistant.open = true;
+            ui.close();
+        }
+        if ui
+            .add_enabled(self.editor.id != 0, egui::Button::new("Revision history"))
+            .clicked()
+        {
+            self.send(Command::Versions(self.editor.id));
+            ui.close();
+        }
+        if ui
+            .add_enabled(
+                !self.dirty() && !self.saving && self.editor.id != 0,
+                egui::Button::new("Move to Trash"),
+            )
+            .clicked()
+        {
+            self.deleting_note = true;
+            self.send(Command::DeleteNote {
+                id: self.editor.id,
+                revision: self.editor.revision,
+            });
+            ui.close();
+        }
+        changed
+    }
+
+    fn note_history(&mut self, ctx: &egui::Context) {
+        if !self.versions_open {
+            return;
+        }
+        let mut open = true;
+        let mut restore = None;
+        egui::Window::new("Note history")
+            .open(&mut open)
+            .default_width(560.)
+            .show(ctx, |ui| {
+                if self.versions.is_empty() {
+                    ui.label("No previous revisions yet.");
+                }
+                egui::ScrollArea::vertical()
+                    .max_height(460.)
+                    .show(ui, |ui| {
+                        for version in &self.versions {
+                            ui.collapsing(
+                                format!("Revision {} · {}", version.revision, version.updated_at),
+                                |ui| {
+                                    ui.strong(&version.title);
+                                    ui.monospace(&version.content);
+                                    if ui.button("Use this version").clicked() {
+                                        restore =
+                                            Some((version.title.clone(), version.content.clone()));
+                                    }
+                                },
+                            );
+                        }
+                    });
+            });
+        if let Some((title, content)) = restore {
+            self.editor.title = title;
+            self.editor.content = content;
+            self.changed();
+            open = false;
+        }
+        self.versions_open = open;
     }
     pub fn diagrams(&mut self, ui: &mut egui::Ui) {
         ui.heading("ASCII diagrams");

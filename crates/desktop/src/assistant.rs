@@ -75,44 +75,184 @@ impl Drop for Assistant {
 }
 impl App {
     pub fn assistant_panel(&mut self, ctx: &egui::Context) {
-        egui::SidePanel::right("assistant").default_width(355.).width_range(280.0..=600.).show(ctx,|ui|{
-            ui.add_space(12.);ui.horizontal(|ui|{ui.heading("Workspace assistant");if ui.small_button("×").clicked(){self.assistant.open=false;}});
-            ui.label(RichText::new("You choose what leaves your workspace.").small().color(ui.visuals().weak_text_color()));ui.separator();
-            if self.assistant.providers.is_empty(){ui.label("Add a local or hosted AI connection in Settings.");if ui.button("Configure connection").clicked(){self.page=Page::Settings;}return;}
-            self.assistant.selected=self.assistant.selected.min(self.assistant.providers.len()-1);
-            egui::ComboBox::from_id_salt("active_provider").selected_text(&self.assistant.providers[self.assistant.selected].name).show_ui(ui,|ui|{
-                for (i,p) in self.assistant.providers.iter().enumerate(){if ui.selectable_value(&mut self.assistant.selected,i,&p.name).changed(){self.assistant.session_key.clear();}}
-            });
-            ui.horizontal(|ui|{ui.label("Context");ui.selectable_value(&mut self.assistant.scope,Scope::None,"None");ui.selectable_value(&mut self.assistant.scope,Scope::Selection,"Selection");ui.selectable_value(&mut self.assistant.scope,Scope::Note,"Note");});
-            let context=match self.assistant.scope {
-                Scope::None=>String::new(),Scope::Selection=>self.assistant.selection.clone(),
-                Scope::Note=>if self.has_editor{format!("[Note {}: {}]\n{}",self.editor.id,self.editor.title,self.editor.content)}else{String::new()},
-            };
-            ui.collapsing(format!("Preview context · {} bytes",context.len()),|ui|{egui::ScrollArea::vertical().max_height(150.).show(ui,|ui|{ui.label(&context);});});
-            ui.horizontal_wrapped(|ui|{for (label,prompt) in [("Explain","Explain the selected material clearly."),("Summarize","Summarize the material, citing note IDs where present."),("Recall cards","Create question and answer pairs to help me recall this material."),("Diagram","Create a clear ASCII diagram of this material. Preserve alignment and output plain text."),("Improve","Suggest a clearer version of the selected writing.")]{if ui.small_button(label).clicked(){self.assistant.prompt=prompt.into();}}});
-            ui.add(egui::TextEdit::multiline(&mut self.assistant.prompt).desired_rows(4).desired_width(f32::INFINITY).hint_text("How can I help?"));
-            ui.horizontal(|ui|{
-                if ui.add_enabled(!self.assistant.running,egui::Button::new("Send to provider")).clicked(){
-                    let provider=self.assistant.providers[self.assistant.selected].clone();let key=self.assistant.session_key.clone();
-                    let request=Request{prompt:self.assistant.prompt.clone(),context:context.clone(),max_tokens:4096};
-                    self.assistant.output.clear();self.assistant.error.clear();self.assistant.usage.clear();self.assistant.running=true;self.assistant.cancel=Cancellation::default();
-                    let cancel=self.assistant.cancel.clone();let (tx,rx)=mpsc::channel();self.assistant.rx=Some(rx);let wake=ctx.clone();
-                    thread::spawn(move||{let result=focusflow_ai::generate(&provider,&request,&key,&cancel,|event|{let _=tx.send(Message::Event(event));wake.request_repaint();});let _=tx.send(Message::Finished(result.map_err(|e|e.to_string())));wake.request_repaint();});
-                }
-                if self.assistant.running && ui.button("Cancel").clicked(){self.assistant.cancel.cancel();}
-            });
-            if !self.assistant.error.is_empty(){ui.colored_label(egui::Color32::LIGHT_RED,&self.assistant.error);}
-            if self.assistant.running{ui.spinner();}
-            ui.separator();
-            if !self.assistant.output.is_empty(){
-                ui.horizontal_wrapped(|ui|{
-                    if ui.button("Copy response").clicked(){ctx.copy_text(self.assistant.output.clone());}
-                    if ui.add_enabled(!self.assistant.running&&self.can_replace_editor()&&!self.saving,egui::Button::new("Save as new note")).clicked(){self.open_note(0);self.editor.title="AI response".into();self.editor.content=self.assistant.output.clone();self.changed();}
+        let width = ctx.content_rect().width();
+        if width < 1180. {
+            let mut open = self.assistant.open;
+            egui::Window::new("Assistant")
+                .open(&mut open)
+                .default_width(340.)
+                .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-14., 56.))
+                .show(ctx, |ui| self.assistant_contents(ui));
+            self.assistant.open &= open;
+        } else {
+            let fill = crate::theme::surface(
+                ctx.style().visuals.panel_fill,
+                ctx.style().visuals.text_color(),
+                0.028,
+            );
+            egui::SidePanel::right("assistant")
+                .default_width(345.)
+                .width_range(290. ..=(width * 0.32).clamp(325., 480.))
+                .frame(egui::Frame::new().inner_margin(14).fill(fill))
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.strong("Assistant");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if crate::widgets::icon_button(
+                                ui,
+                                crate::widgets::Icon::Close,
+                                "Close assistant",
+                            )
+                            .clicked()
+                            {
+                                self.assistant.open = false;
+                            }
+                        });
+                    });
+                    self.assistant_contents(ui);
                 });
-                ui.label(RichText::new("Review generated content before using it.").small().color(ui.visuals().weak_text_color()));
-                egui::ScrollArea::vertical().id_salt("ai_response").show(ui,|ui|{crate::notes::markdown(ui,&self.assistant.output);});
+        }
+    }
+    fn assistant_contents(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        ui.label(
+            RichText::new("You choose what leaves your workspace.")
+                .small()
+                .color(ui.visuals().weak_text_color()),
+        );
+        ui.separator();
+        if self.assistant.providers.is_empty() {
+            ui.label("Add a local or hosted AI connection in Settings.");
+            if ui.button("Configure connection").clicked() {
+                self.settings_section = crate::views::SettingsSection::Ai;
+                self.page = Page::Settings;
+            }
+            return;
+        }
+        self.assistant.selected = self
+            .assistant
+            .selected
+            .min(self.assistant.providers.len() - 1);
+        egui::ComboBox::from_id_salt("active_provider")
+            .selected_text(&self.assistant.providers[self.assistant.selected].name)
+            .show_ui(ui, |ui| {
+                for (i, p) in self.assistant.providers.iter().enumerate() {
+                    if ui
+                        .selectable_value(&mut self.assistant.selected, i, &p.name)
+                        .changed()
+                    {
+                        self.assistant.session_key.clear();
+                    }
+                }
+            });
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Context");
+            ui.selectable_value(&mut self.assistant.scope, Scope::None, "None");
+            ui.selectable_value(&mut self.assistant.scope, Scope::Selection, "Selection");
+            ui.selectable_value(&mut self.assistant.scope, Scope::Note, "Note");
+        });
+        let context = match self.assistant.scope {
+            Scope::None => String::new(),
+            Scope::Selection => self.assistant.selection.clone(),
+            Scope::Note => {
+                if self.has_editor {
+                    format!(
+                        "[Note {}: {}]\n{}",
+                        self.editor.id, self.editor.title, self.editor.content
+                    )
+                } else {
+                    String::new()
+                }
+            }
+        };
+        ui.collapsing(format!("Preview context · {} bytes", context.len()), |ui| {
+            egui::ScrollArea::vertical()
+                .max_height(150.)
+                .show(ui, |ui| {
+                    ui.label(&context);
+                });
+        });
+        ui.horizontal_wrapped(|ui|{for (label,prompt) in [("Explain","Explain the selected material clearly."),("Summarize","Summarize the material, citing note IDs where present."),("Recall cards","Create question and answer pairs to help me recall this material."),("Diagram","Create a clear ASCII diagram of this material. Preserve alignment and output plain text."),("Improve","Suggest a clearer version of the selected writing.")]{if ui.small_button(label).clicked(){self.assistant.prompt=prompt.into();}}});
+        ui.add(
+            egui::TextEdit::multiline(&mut self.assistant.prompt)
+                .desired_rows(4)
+                .desired_width(f32::INFINITY)
+                .hint_text("How can I help?"),
+        );
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(
+                    !self.assistant.running,
+                    egui::Button::new("Send to provider"),
+                )
+                .clicked()
+            {
+                let provider = self.assistant.providers[self.assistant.selected].clone();
+                let key = self.assistant.session_key.clone();
+                let request = Request {
+                    prompt: self.assistant.prompt.clone(),
+                    context: context.clone(),
+                    max_tokens: 4096,
+                };
+                self.assistant.output.clear();
+                self.assistant.error.clear();
+                self.assistant.usage.clear();
+                self.assistant.running = true;
+                self.assistant.cancel = Cancellation::default();
+                let cancel = self.assistant.cancel.clone();
+                let (tx, rx) = mpsc::channel();
+                self.assistant.rx = Some(rx);
+                let wake = ctx.clone();
+                thread::spawn(move || {
+                    let result =
+                        focusflow_ai::generate(&provider, &request, &key, &cancel, |event| {
+                            let _ = tx.send(Message::Event(event));
+                            wake.request_repaint();
+                        });
+                    let _ = tx.send(Message::Finished(result.map_err(|e| e.to_string())));
+                    wake.request_repaint();
+                });
+            }
+            if self.assistant.running && ui.button("Cancel").clicked() {
+                self.assistant.cancel.cancel();
             }
         });
+        if !self.assistant.error.is_empty() {
+            ui.colored_label(egui::Color32::LIGHT_RED, &self.assistant.error);
+        }
+        if self.assistant.running {
+            ui.spinner();
+        }
+        ui.separator();
+        if !self.assistant.output.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Copy response").clicked() {
+                    ctx.copy_text(self.assistant.output.clone());
+                }
+                if ui
+                    .add_enabled(
+                        !self.assistant.running && self.can_replace_editor() && !self.saving,
+                        egui::Button::new("Save as new note"),
+                    )
+                    .clicked()
+                {
+                    self.open_note(0);
+                    self.editor.title = "AI response".into();
+                    self.editor.content = self.assistant.output.clone();
+                    self.changed();
+                }
+            });
+            ui.label(
+                RichText::new("Review generated content before using it.")
+                    .small()
+                    .color(ui.visuals().weak_text_color()),
+            );
+            egui::ScrollArea::vertical()
+                .id_salt("ai_response")
+                .show(ui, |ui| {
+                    crate::notes::markdown(ui, &self.assistant.output);
+                });
+        }
     }
     pub fn provider_settings(&mut self, ui: &mut egui::Ui) {
         ui.heading("AI connections");

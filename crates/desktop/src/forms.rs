@@ -50,7 +50,7 @@ impl App {
                 self.question.clear();
                 self.answer.clear();
             }
-            Form::Folder(value) if self.folder_name == value => self.folder_name.clear(),
+            Form::Folder { name, parent } => self.explorer.folder_saved(&name, parent),
             _ => {}
         }
         self.info("Saved locally");

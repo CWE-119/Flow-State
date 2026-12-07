@@ -50,7 +50,10 @@ pub enum Command {
         revision: i64,
     },
     SaveDraft(Note),
-    CreateFolder(String),
+    CreateFolder {
+        name: String,
+        parent: Option<i64>,
+    },
     SaveTask(Task),
     CreateCard {
         question: String,
@@ -123,7 +126,7 @@ pub enum Event {
     },
     Search {
         query: String,
-        notes: Vec<Note>,
+        ids: Vec<i64>,
     },
     NoteSaved(Note),
     NoteDeleted(i64),
@@ -219,8 +222,8 @@ impl Service {
                 refresh = false;
             }
             Command::Search(q) => {
-                let notes = self.store.notes(&q)?;
-                events.push(Event::Search { query: q, notes });
+                let ids = self.store.search_note_ids(&q)?;
+                events.push(Event::Search { query: q, ids });
                 refresh = false;
             }
             Command::SaveNote(n) => {
@@ -250,7 +253,7 @@ impl Service {
                 self.store.save_draft(&n)?;
                 refresh = false;
             }
-            Command::CreateFolder(n) => self.store.create_folder(&n)?,
+            Command::CreateFolder { name, parent } => self.store.create_folder(&name, parent)?,
             Command::SaveTask(t) => self.store.save_task(&t)?,
             Command::CreateCard {
                 question,

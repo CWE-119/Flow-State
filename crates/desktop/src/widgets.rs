@@ -6,14 +6,15 @@ pub enum Icon {
     Save,
     Reset,
     Plus,
-    Back,
     Folder,
+    FolderPlus,
+    FilePlus,
+    Close,
+    Sidebar,
     Search,
     Graph,
-    Theme,
     Expand,
     Settings,
-    Help,
     File,
 }
 pub fn draw(ui: &egui::Ui, rect: egui::Rect, icon: Icon, color: Color32) {
@@ -41,10 +42,6 @@ pub fn draw(ui: &egui::Ui, rect: egui::Rect, icon: Icon, color: Color32) {
             line(&[(12., 5.), (12., 19.)]);
             line(&[(5., 12.), (19., 12.)]);
         }
-        Icon::Back => {
-            line(&[(20., 12.), (4., 12.), (10., 6.)]);
-            line(&[(4., 12.), (10., 18.)]);
-        }
         Icon::Save => {
             line(&[
                 (4., 3.),
@@ -71,6 +68,24 @@ pub fn draw(ui: &egui::Ui, rect: egui::Rect, icon: Icon, color: Color32) {
             (3., 20.),
             (3., 6.),
         ]),
+        Icon::FolderPlus => {
+            draw(ui, rect, Icon::Folder, color);
+            line(&[(12., 11.), (12., 18.)]);
+            line(&[(8.5, 14.5), (15.5, 14.5)]);
+        }
+        Icon::FilePlus => {
+            draw(ui, rect, Icon::File, color);
+            line(&[(12., 10.), (12., 18.)]);
+            line(&[(8., 14.), (16., 14.)]);
+        }
+        Icon::Close => {
+            line(&[(6., 6.), (18., 18.)]);
+            line(&[(18., 6.), (6., 18.)]);
+        }
+        Icon::Sidebar => {
+            line(&[(3., 4.), (21., 4.), (21., 20.), (3., 20.), (3., 4.)]);
+            line(&[(9., 4.), (9., 20.)]);
+        }
         Icon::Search => {
             p.circle_stroke(at(10., 10.), rect.width() * 0.27, s);
             line(&[(15., 15.), (21., 21.)]);
@@ -79,19 +94,6 @@ pub fn draw(ui: &egui::Ui, rect: egui::Rect, icon: Icon, color: Color32) {
             line(&[(5., 5.), (12., 18.), (20., 7.), (5., 5.)]);
             for (x, y) in [(5., 5.), (12., 18.), (20., 7.)] {
                 p.circle_filled(at(x, y), 2.5, color);
-            }
-        }
-        Icon::Theme => {
-            p.circle_stroke(at(12., 12.), rect.width() * 0.25, s);
-            for (a, b) in [
-                ((12., 1.), (12., 4.)),
-                ((12., 20.), (12., 23.)),
-                ((1., 12.), (4., 12.)),
-                ((20., 12.), (23., 12.)),
-                ((3., 3.), (5., 5.)),
-                ((19., 19.), (21., 21.)),
-            ] {
-                line(&[a, b]);
             }
         }
         Icon::Expand => {
@@ -106,18 +108,6 @@ pub fn draw(ui: &egui::Ui, rect: egui::Rect, icon: Icon, color: Color32) {
                 p.circle_filled(at(x, y), 2.5, ui.visuals().panel_fill);
                 p.circle_stroke(at(x, y), 2.5, s);
             }
-        }
-        Icon::Help => {
-            p.circle_stroke(at(12., 12.), rect.width() * 0.4, s);
-            line(&[
-                (9., 8.),
-                (10., 6.),
-                (14., 6.),
-                (16., 9.),
-                (12., 12.),
-                (12., 14.),
-            ]);
-            p.circle_filled(at(12., 18.), 1., color);
         }
         Icon::File => line(&[
             (5., 3.),
@@ -134,10 +124,17 @@ pub fn draw(ui: &egui::Ui, rect: egui::Rect, icon: Icon, color: Color32) {
 }
 pub fn icon_button(ui: &mut egui::Ui, icon: Icon, hint: &str) -> Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(32.), egui::Sense::click());
-    if response.hovered() {
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), hint));
+    if response.hovered() || response.has_focus() {
         ui.painter()
-            .rect_filled(rect, 0., ui.visuals().faint_bg_color);
+            .rect_filled(rect, 5., ui.visuals().faint_bg_color);
     }
     draw(ui, rect.shrink(8.), icon, ui.visuals().text_color());
     response.on_hover_text(hint)
+}
+
+pub fn inline_icon(ui: &mut egui::Ui, icon: Icon, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(16.), egui::Sense::hover());
+    draw(ui, rect, icon, color);
 }

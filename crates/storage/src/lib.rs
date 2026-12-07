@@ -38,6 +38,18 @@ fn record(tx: &Transaction<'_>, entity: &str, id: impl ToString, action: &str) -
     )?;
     Ok(())
 }
+fn note_search_terms(query: &str) -> String {
+    let terms = query
+        .split_whitespace()
+        .map(|t| format!("\"{}\"*", t.replace('"', "\"\"")))
+        .collect::<Vec<_>>()
+        .join(" AND ");
+    if terms.is_empty() {
+        "\"\"".to_string()
+    } else {
+        terms
+    }
+}
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
         Self::open_inner(path, false)
@@ -143,18 +155,17 @@ impl Store {
     }
     pub fn notes(&self, query: &str) -> Result<Vec<Note>> {
         let mut stmt = self.db.prepare(&format!("SELECT {NOTE_COLUMNS} FROM notes WHERE id NOT IN (SELECT note_id FROM native_trash) AND (?1='' OR id IN (SELECT rowid FROM native_notes_fts WHERE native_notes_fts MATCH ?2)) ORDER BY pinned DESC, updatedAt DESC, id DESC"))?;
-        let terms = query
-            .split_whitespace()
-            .map(|t| format!("\"{}\"*", t.replace('"', "\"\"")))
-            .collect::<Vec<_>>()
-            .join(" AND ");
-        let terms = if terms.is_empty() {
-            "\"\"".to_string()
-        } else {
-            terms
-        };
+        let terms = note_search_terms(query);
         Ok(stmt
             .query_map(params![query.trim(), terms], note)?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+    pub fn search_note_ids(&self, query: &str) -> Result<Vec<i64>> {
+        let mut stmt = self.db.prepare("SELECT id FROM notes WHERE id NOT IN (SELECT note_id FROM native_trash) AND (?1='' OR id IN (SELECT rowid FROM native_notes_fts WHERE native_notes_fts MATCH ?2))")?;
+        Ok(stmt
+            .query_map(params![query.trim(), note_search_terms(query)], |row| {
+                row.get(0)
+            })?
             .collect::<rusqlite::Result<_>>()?)
     }
     pub fn save_note(&mut self, value: &Note) -> Result<Note> {
@@ -233,10 +244,26 @@ impl Store {
         )?;
         Ok(())
     }
-    pub fn create_folder(&mut self, name: &str) -> Result<()> {
+    pub fn create_folder(&mut self, name: &str, parent: Option<i64>) -> Result<()> {
+        let name = name.trim();
         validate_title(name)?;
-        self.db
-            .execute("INSERT INTO folders(name) VALUES(?1)", [name])?;
+        let tx = self.db.transaction()?;
+        if let Some(parent) = parent {
+            ensure!(
+                tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM folders WHERE id=?1)",
+                    [parent],
+                    |row| row.get::<_, bool>(0)
+                )?,
+                "Parent folder no longer exists"
+            );
+        }
+        tx.execute(
+            "INSERT INTO folders(name,parentId) VALUES(?1,?2)",
+            params![name, parent],
+        )?;
+        record(&tx, "folder", tx.last_insert_rowid(), "create")?;
+        tx.commit()?;
         Ok(())
     }
     pub fn save_task(&mut self, task: &Task) -> Result<()> {

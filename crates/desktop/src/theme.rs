@@ -70,7 +70,7 @@ pub fn apply(ctx: &egui::Context, index: usize) {
     let fg = theme.color("foreground");
     let border = theme.color("border");
     let mut style = egui::Style {
-        visuals: if theme.name == "midnight-rose" || theme.name == "retro-reggae" {
+        visuals: if bg.intensity() < 0.45 {
             egui::Visuals::dark()
         } else {
             egui::Visuals::light()
@@ -86,8 +86,8 @@ pub fn apply(ctx: &egui::Context, index: usize) {
     style.visuals.hyperlink_color = theme.color("primary");
     style.visuals.selection.bg_fill = theme.color("primary").gamma_multiply(0.15);
     style.visuals.selection.stroke = egui::Stroke::new(1.0f32, fg);
-    style.visuals.window_corner_radius = egui::CornerRadius::ZERO;
-    style.visuals.menu_corner_radius = egui::CornerRadius::ZERO;
+    style.visuals.window_corner_radius = egui::CornerRadius::same(9);
+    style.visuals.menu_corner_radius = egui::CornerRadius::same(7);
     style.visuals.window_stroke = egui::Stroke::new(1.0f32, border);
     style.visuals.window_shadow = egui::epaint::Shadow::NONE;
     for widget in [
@@ -97,7 +97,7 @@ pub fn apply(ctx: &egui::Context, index: usize) {
         &mut style.visuals.widgets.active,
         &mut style.visuals.widgets.open,
     ] {
-        widget.corner_radius = egui::CornerRadius::ZERO;
+        widget.corner_radius = egui::CornerRadius::same(5);
         widget.bg_fill = bg;
         widget.weak_bg_fill = Color32::TRANSPARENT;
         widget.bg_stroke = egui::Stroke::new(1.0f32, border);
@@ -107,8 +107,8 @@ pub fn apply(ctx: &egui::Context, index: usize) {
     style.visuals.widgets.hovered.weak_bg_fill = theme.color("muted");
     style.visuals.widgets.active.bg_fill = theme.color("muted");
     style.spacing.item_spacing = egui::vec2(8., 8.);
-    style.spacing.button_padding = egui::vec2(12., 8.);
-    style.spacing.interact_size = egui::vec2(32., 32.);
+    style.spacing.button_padding = egui::vec2(11., 6.);
+    style.spacing.interact_size = egui::vec2(30., 30.);
     style
         .text_styles
         .insert(egui::TextStyle::Body, FontId::proportional(14.));
@@ -146,10 +146,21 @@ pub fn tracking(ui: &mut egui::Ui, text: &str, size: f32, space: f32) -> egui::R
 }
 pub fn card(ui: &egui::Ui, padding: i8) -> egui::Frame {
     egui::Frame::new()
+        .corner_radius(9)
         .stroke(egui::Stroke::new(
             1.0f32,
             ui.visuals().widgets.noninteractive.bg_stroke.color,
         ))
         .fill(ui.visuals().panel_fill)
         .inner_margin(padding)
+}
+
+/// Blend opaque theme surfaces, keeping hover and selection readable in light and dark palettes.
+pub fn surface(base: Color32, foreground: Color32, mix: f32) -> Color32 {
+    let channel = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * mix).round() as u8;
+    Color32::from_rgb(
+        channel(base.r(), foreground.r()),
+        channel(base.g(), foreground.g()),
+        channel(base.b(), foreground.b()),
+    )
 }
