@@ -354,6 +354,13 @@ impl App {
         if let Some(start) = self.timer_started.take() {
             self.timer_elapsed += start.elapsed();
         } else {
+            if self.timer_elapsed.is_zero()
+                && self.page == Page::Notes
+                && self.has_editor
+                && self.editor.id > 0
+            {
+                self.timer_note = Some((self.editor.id, self.editor.title.clone()));
+            }
             self.timer_started = Some(Instant::now());
         }
     }
@@ -367,9 +374,16 @@ impl App {
             self.timer_elapsed += start.elapsed();
         }
         self.session_saving = true;
-        self.send(Command::SaveSession {
-            seconds: seconds.min(86400) as i64,
-            workspace: self.timer_workspace.clone(),
+        let seconds = seconds.min(86400) as i64;
+        let workspace = self.timer_workspace.clone();
+        self.send(if let Some(note) = self.timer_note.clone() {
+            Command::SaveNoteSession {
+                seconds,
+                workspace,
+                note,
+            }
+        } else {
+            Command::SaveSession { seconds, workspace }
         });
     }
 
@@ -481,6 +495,7 @@ impl App {
                 }
                 if !self.session_saving && icon_button(ui, Icon::Reset, "Reset timer").clicked() {
                     self.timer_workspace = None;
+                    self.timer_note = None;
                     self.timer_started = None;
                     self.timer_elapsed = Duration::ZERO;
                 }
@@ -498,7 +513,7 @@ impl App {
                 for deadline in self.workspace.deadlines.clone().into_iter().filter(|d|d.due_at().is_some_and(|at|at>Utc::now()-Days::days(7))).take(50){
                     let delta=deadline.due_at().map(|at|at-Utc::now()).unwrap_or_default();let when=if delta.num_seconds()<0{"Overdue".into()}else if delta.num_hours()<24{format!("Due in {}h",delta.num_hours().max(1))}else{format!("Due in {}d",delta.num_days())};
                     let color=if delta.num_hours()<24{Color32::from_rgb(180,65,45)}else{ui.visuals().text_color()};
-                    if ui.add(egui::Button::new(RichText::new(format!("{}  ·  {}",deadline.title,when)).size(12.).color(color)).frame(false)).clicked(){self.selected_date=Some(deadline.due_at().unwrap().with_timezone(&Local).format("%Y-%m-%d").to_string());}
+                    if ui.add(egui::Button::new(RichText::new(format!("{}  ·  {}",deadline.title,when)).size(12.).color(color)).frame(false)).clicked() && let Some(day) = deadline.due_day() {self.open_activity_day(day.to_string());}
                     ui.label(RichText::new(&deadline.context).size(10.).color(ui.visuals().weak_text_color()));
                 }
             });
@@ -936,7 +951,7 @@ impl App {
                                     )
                                     .on_hover_text(format!("{key}: {minutes} focused minutes"));
                                 if response.clicked() {
-                                    self.selected_date = Some(key);
+                                    self.open_activity_day(key);
                                 }
                             }
                         }
@@ -946,6 +961,12 @@ impl App {
             }
         });
     }
+    fn open_activity_day(&mut self, day: String) {
+        self.day_sessions.clear();
+        self.selected_date = Some(day.clone());
+        self.send(Command::DaySessions(day));
+    }
+
     pub fn dashboard_dialogs(&mut self, ctx: &egui::Context) {
         if self.reminder_open {
             let mut open = true;
@@ -997,6 +1018,9 @@ impl App {
                         .map(|d| d.minutes)
                         .unwrap_or(0);
                     ui.heading(format!("{minutes} focused minutes"));
+                    for session in &self.day_sessions {
+                        ui.label(format!("{} · {} min", session.title, session.minutes));
+                    }
                     let selected = NaiveDate::parse_from_str(&date, "%Y-%m-%d").ok();
                     for d in self
                         .workspace

@@ -1,6 +1,6 @@
 use crate::Command;
 use focusflow_domain::{
-    Folder, GlossaryTerm, Reminder, Task, TaskCategory,
+    Card, Folder, GlossaryTerm, Reminder, Task, TaskCategory,
     study::{Project, Reading},
 };
 
@@ -35,6 +35,7 @@ pub enum Form {
         answer: String,
         note_id: Option<i64>,
     },
+    RecallCard(Card),
     Folder {
         name: String,
         parent: Option<i64>,
@@ -51,7 +52,7 @@ impl Form {
             Self::Reminder(_) => FormKind::Reminder,
             Self::Project(_) => FormKind::Project,
             Self::Reading(_) => FormKind::Reading,
-            Self::Card { .. } => FormKind::Card,
+            Self::Card { .. } | Self::RecallCard(_) => FormKind::Card,
             Self::Folder { .. } => FormKind::Folder,
             Self::EditFolder(_) => FormKind::EditFolder,
             Self::Glossary(_) => FormKind::Glossary,
@@ -78,6 +79,7 @@ impl Form {
                 answer,
                 note_id,
             },
+            Self::RecallCard(card) => Command::SaveCard(card),
             Self::Folder { name, parent } => Command::CreateFolder { name, parent },
             Self::EditFolder(folder) => Command::UpdateFolder(folder),
             Self::Glossary(term) => Command::SaveGlossaryTerm(term),

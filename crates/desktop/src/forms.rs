@@ -52,6 +52,17 @@ impl App {
                 self.question.clear();
                 self.answer.clear();
             }
+            Form::RecallCard(card)
+                if card.id.is_empty()
+                    && self.question == card.question
+                    && self.answer == card.answer =>
+            {
+                self.question.clear();
+                self.answer.clear();
+            }
+            Form::RecallCard(card) if self.learning.card_edit.as_ref() == Some(&card) => {
+                self.learning.card_edit = None;
+            }
             Form::Folder { name, parent } => self.explorer.folder_saved(&name, parent),
             Form::EditFolder(folder) => self.explorer.edit_saved(&folder),
             Form::Glossary(term) if self.glossary.draft == term => {

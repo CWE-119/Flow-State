@@ -11,6 +11,7 @@ mod document;
 mod explorer;
 mod forms;
 mod glossary;
+mod graph;
 mod graphics;
 mod handwriting;
 mod learning;

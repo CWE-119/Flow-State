@@ -57,6 +57,29 @@ impl App {
             ui.ctx().copy_text(self.editor.content.clone());
             ui.close();
         }
+        ui.menu_button("Focus timer", |ui| {
+            if ui
+                .button(if self.timer_started.is_some() {
+                    "Pause"
+                } else {
+                    "Start / resume"
+                })
+                .clicked()
+            {
+                self.toggle_timer();
+                ui.close();
+            }
+            if ui
+                .add_enabled(
+                    self.timer_seconds() > 0,
+                    egui::Button::new("Save focus session"),
+                )
+                .clicked()
+            {
+                self.save_timer();
+                ui.close();
+            }
+        });
         if ui
             .add_enabled(
                 self.editor.id != 0,

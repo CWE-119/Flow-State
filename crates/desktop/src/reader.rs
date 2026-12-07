@@ -17,8 +17,10 @@ pub struct Reader {
     cached: Option<Arc<Document>>,
     pub collapsed: HashSet<usize>,
     jump: Option<usize>,
+    pending_heading: Option<(i64, String)>,
     links_open: bool,
     pub backlinks: Vec<(i64, String)>,
+    pub mentions: Vec<(i64, String)>,
     pub backlinks_for: Option<i64>,
 }
 impl Reader {
@@ -31,6 +33,7 @@ impl Reader {
         self.jump = None;
         self.links_open = false;
         self.backlinks.clear();
+        self.mentions.clear();
         self.backlinks_for = None;
         self.editing = editing;
         self.editing_focus = editing;
@@ -230,7 +233,22 @@ impl App {
         let note_id = self.editor.id;
         self.annotation_tools(ui, note_id);
         ui.separator();
-        let jump = self.reader.jump.take();
+        let jump = self.reader.jump.take().or_else(|| {
+            if self
+                .reader
+                .pending_heading
+                .as_ref()
+                .is_some_and(|(id, _)| *id == note_id)
+            {
+                let (_, anchor) = self.reader.pending_heading.take()?;
+                let anchor = heading_key(&anchor);
+                doc.headings()
+                    .find(|(_, _, title)| heading_key(title) == anchor)
+                    .map(|(index, _, _)| index)
+            } else {
+                None
+            }
+        });
         let mut link = None;
         egui::ScrollArea::vertical()
             .id_salt(("reading-page", self.editor.id))
@@ -289,14 +307,14 @@ impl App {
                         egui::Rect::from_min_size(body, egui::vec2(body_width, body_height)),
                     );
                     ui.add_space(24.);
-                    if self.editor.id != 0 && ui.link("Backlinks").clicked() {
+                    if self.editor.id != 0 && ui.link("References").clicked() {
                         self.show_backlinks();
                     }
                     ui.add_space(24.);
                 });
             });
         if let Some(destination) = link {
-            self.follow_note_link(&destination);
+            self.follow_note_link(&destination, ui.ctx().content_rect().width());
             ui.ctx().request_repaint();
         }
     }
@@ -521,44 +539,77 @@ impl App {
     pub fn show_backlinks(&mut self) {
         self.reader.links_open = true;
         self.reader.backlinks_for = None;
+        self.reader.mentions.clear();
+        let id = self.editor.id;
         let path = self
             .explorer
             .folder_path(self.editor.folder_id)
             .replace(" / ", "/");
-        let full = if path.is_empty() {
+        let full = format!("{path}/{}", self.editor.title);
+        let title = if self
+            .graph
+            .resolve(&self.workspace, &self.explorer, &self.editor.title)
+            == crate::graph::Destination::Note(id)
+        {
             self.editor.title.clone()
         } else {
-            format!("{path}/{}", self.editor.title)
+            String::new()
         };
         self.send(focusflow_application::Command::Backlinks {
-            id: self.editor.id,
-            title: self.editor.title.clone(),
-            full,
+            id,
+            title: title.clone(),
+            full: full.clone(),
         });
+        self.send(focusflow_application::Command::NoteMentions { id, title, full });
     }
+
     fn backlinks_window(&mut self, ctx: &egui::Context) {
+        use crate::graph::Destination;
         if !self.reader.links_open {
             return;
         }
         let mut open = true;
         let mut select = None;
-        egui::Window::new("Backlinks")
+        let mut follow = None;
+        egui::Window::new("Note references")
             .open(&mut open)
-            .default_width(360.)
+            .default_width(400.)
             .show(ctx, |ui| {
-                if self.reader.backlinks_for != Some(self.editor.id) {
-                    ui.spinner();
-                    return;
-                }
-                if self.reader.backlinks.is_empty() {
-                    ui.label("No notes link to this page yet.");
-                }
                 egui::ScrollArea::vertical()
-                    .max_height(420.)
+                    .max_height(430.)
                     .show(ui, |ui| {
-                        for (id, title) in &self.reader.backlinks {
-                            if ui.link(title).clicked() {
-                                select = Some(*id);
+                        ui.strong("Outgoing links");
+                        let targets = focusflow_domain::study::wiki_targets(&self.editor.content);
+                        if targets.is_empty() {
+                            ui.label(RichText::new("No outgoing links").weak());
+                        }
+                        for target in targets {
+                            let destination =
+                                self.graph.resolve(&self.workspace, &self.explorer, &target);
+                            let label = match destination {
+                                Destination::Missing => format!("{target} · Create note"),
+                                Destination::Ambiguous => format!("{target} · Choose a note"),
+                                _ => target.clone(),
+                            };
+                            if ui.link(label).clicked() {
+                                follow = Some(target);
+                            }
+                        }
+                        ui.separator();
+                        for (heading, notes) in [
+                            ("Backlinks", &self.reader.backlinks),
+                            ("Unlinked mentions", &self.reader.mentions),
+                        ] {
+                            ui.strong(heading);
+                            if self.reader.backlinks_for != Some(self.editor.id) {
+                                ui.spinner();
+                            } else if notes.is_empty() {
+                                ui.label(RichText::new("None").weak());
+                            }
+                            for (id, title) in notes {
+                                if ui.link(title).clicked() {
+                                    select = Some(*id);
+                                }
                             }
                         }
                     });
@@ -567,46 +618,71 @@ impl App {
         if let Some(id) = select {
             self.open_note(id);
         }
+        if let Some(target) = follow {
+            self.follow_note_link(&target, ctx.content_rect().width());
+        }
     }
-    fn follow_note_link(&mut self, target: &str) {
-        let title = target.split('#').next().unwrap_or_default().trim();
+
+    fn follow_note_link(&mut self, target: &str, width: f32) {
+        use crate::graph::Destination;
+        let (title, anchor) = target.split_once('#').unwrap_or((target, ""));
+        let title = title.trim();
         if title.is_empty() {
-            let heading = target.trim_start_matches('#');
-            self.reader.jump = self
-                .reader
-                .document(&self.editor.content, &self.glossary.index)
-                .headings()
-                .find(|(_, _, name)| name.eq_ignore_ascii_case(heading))
-                .map(|(i, _, _)| i);
+            self.reader.pending_heading = Some((self.editor.id, anchor.into()));
             return;
         }
-        let matches: Vec<_> = self
-            .workspace
-            .notes
-            .iter()
-            .filter(|note| {
-                if title.contains('/') {
-                    let path = self
-                        .explorer
-                        .folder_path(note.folder_id)
-                        .replace(" / ", "/");
-                    format!("{path}/{}", note.title)
-                        .trim_start_matches('/')
-                        .eq_ignore_ascii_case(title.trim_start_matches('/'))
-                } else {
-                    note.title.eq_ignore_ascii_case(title)
+        match self.graph.resolve(&self.workspace, &self.explorer, title) {
+            Destination::Note(id) => {
+                self.open_note(id);
+                if !anchor.is_empty() {
+                    self.reader.pending_heading = Some((id, anchor.into()));
                 }
-            })
-            .take(2)
-            .map(|n| n.id)
-            .collect();
-        match matches.as_slice() {
-            [id] => self.open_note(*id),
-            [] => self.fail(format!("Note link not found: {title}")),
-            _ => self.find_notes(title),
+            }
+            Destination::Folder(id) => {
+                self.reader.focus_mode = false;
+                self.page = Page::Notes;
+                self.explorer.open_folder(width, id);
+            }
+            Destination::Ambiguous => self.find_notes(title),
+            Destination::Missing => {
+                if !self.can_replace_editor() {
+                    self.save();
+                    self.info("Finish the current save before creating the linked note.");
+                    return;
+                }
+                let (name, folder) = if let Some((parent, name)) = title.rsplit_once('/') {
+                    let folder = self
+                        .graph
+                        .resolve_folder(&self.workspace, &self.explorer, parent);
+                    if folder.is_none() && !parent.is_empty() {
+                        self.fail(format!("Folder link not found: {parent}"));
+                        return;
+                    }
+                    (name, folder)
+                } else {
+                    (title, self.editor.folder_id)
+                };
+                if let Err(error) = focusflow_domain::validate_title(name) {
+                    self.fail(error.to_string());
+                    return;
+                }
+                self.open_note_in_folder(0, folder);
+                self.editor.title = name.to_owned();
+                self.changed();
+            }
         }
     }
 }
+
+fn heading_key(value: &str) -> String {
+    value
+        .split(|ch: char| !ch.is_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .map(str::to_lowercase)
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
 fn reading_column(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     let available = ui.available_width();
     let width = available.min(820.);

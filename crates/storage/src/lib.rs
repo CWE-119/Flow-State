@@ -129,6 +129,7 @@ impl Store {
             CREATE TABLE IF NOT EXISTS native_provider_items(scope TEXT NOT NULL, deadline_id TEXT NOT NULL REFERENCES deadlines(id) ON DELETE CASCADE, PRIMARY KEY(scope,deadline_id));
             CREATE TABLE IF NOT EXISTS native_trash(note_id INTEGER PRIMARY KEY REFERENCES notes(id) ON DELETE CASCADE, deleted_at TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS native_drafts(note_id INTEGER PRIMARY KEY, data TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS native_study_sources(step_id TEXT PRIMARY KEY REFERENCES study_steps(id) ON DELETE CASCADE, deadline_id TEXT NOT NULL);
             CREATE VIRTUAL TABLE IF NOT EXISTS native_notes_fts USING fts5(title, content, tags, content='notes', content_rowid='id');
             CREATE TRIGGER IF NOT EXISTS native_notes_ai AFTER INSERT ON notes BEGIN INSERT INTO native_notes_fts(rowid,title,content,tags) VALUES(new.id,new.title,new.content,new.tags); END;
             CREATE TRIGGER IF NOT EXISTS native_notes_ad AFTER DELETE ON notes BEGIN INSERT INTO native_notes_fts(native_notes_fts,rowid,title,content,tags) VALUES('delete',old.id,old.title,old.content,old.tags); END;
@@ -192,6 +193,32 @@ impl Store {
             }
         }
         Ok(links)
+    }
+
+    pub fn unlinked_mentions(
+        &self,
+        id: i64,
+        title: &str,
+        linked: &[(i64, String)],
+    ) -> Result<Vec<(i64, String)>> {
+        let linked: std::collections::HashSet<_> = linked.iter().map(|(id, _)| *id).collect();
+        let mut stmt = self.db.prepare(
+            "SELECT id,title,COALESCE(content,'') FROM notes WHERE id<>?1 AND id NOT IN (SELECT note_id FROM native_trash) ORDER BY updatedAt DESC",
+        )?;
+        let mut rows = stmt.query([id])?;
+        let mut mentions = Vec::new();
+        while let Some(row) = rows.next()? {
+            let candidate: i64 = row.get(0)?;
+            if !linked.contains(&candidate)
+                && study::mentions_title(&row.get::<_, String>(2)?, title)
+            {
+                mentions.push((candidate, row.get(1)?));
+                if mentions.len() == 100 {
+                    break;
+                }
+            }
+        }
+        Ok(mentions)
     }
     pub fn save_note(&mut self, value: &Note) -> Result<Note> {
         value.validate()?;
@@ -275,15 +302,33 @@ impl Store {
         answer: &str,
         note_id: Option<i64>,
     ) -> Result<()> {
+        self.save_card(&Card {
+            question: question.into(),
+            answer: answer.into(),
+            note_id,
+            ..Default::default()
+        })
+    }
+    pub fn save_card(&mut self, card: &Card) -> Result<()> {
         ensure!(
-            !question.trim().is_empty() && question.len() <= 2000,
+            !card.question.trim().is_empty() && card.question.len() <= 2000,
             "Question needs 1–2000 bytes"
         );
         ensure!(
-            !answer.trim().is_empty() && answer.len() <= 12000,
+            !card.answer.trim().is_empty() && card.answer.len() <= 12000,
             "Answer needs 1–12000 bytes"
         );
-        self.db.execute("INSERT INTO flashcards(id,question,answer,noteId,dueAt,createdAt) VALUES(?1,?2,?3,?4,?5,?5)",params![Uuid::new_v4().to_string(),question,answer,note_id,Utc::now().to_rfc3339()])?;
+        let tx = self.db.transaction()?;
+        let id = if card.id.is_empty() {
+            let id = Uuid::new_v4().to_string();
+            tx.execute("INSERT INTO flashcards(id,question,answer,noteId,workspaceId,glossaryId,dueAt,createdAt) VALUES(?1,?2,?3,?4,?5,?6,?7,?7)",params![id,card.question,card.answer,card.note_id,card.workspace_id,card.glossary_id,Utc::now().to_rfc3339()])?;
+            id
+        } else {
+            ensure!(tx.execute("UPDATE flashcards SET question=?1,answer=?2,noteId=?3,workspaceId=?4,glossaryId=?5,revision=revision+1 WHERE id=?6 AND revision=?7",params![card.question,card.answer,card.note_id,card.workspace_id,card.glossary_id,card.id,card.revision])? == 1, "Card changed; reopen it before editing");
+            card.id.clone()
+        };
+        record(&tx, "card", id, "save")?;
+        tx.commit()?;
         Ok(())
     }
     pub fn review_card(&mut self, id: &str, revision: i64, grade: Grade) -> Result<()> {
@@ -368,13 +413,26 @@ impl Store {
         self.save_project_session(seconds, None)
     }
     pub fn save_project_session(&mut self, seconds: i64, workspace: Option<&str>) -> Result<()> {
+        self.save_focus_session(seconds, workspace, None)
+    }
+
+    pub fn save_focus_session(
+        &mut self,
+        seconds: i64,
+        workspace: Option<&str>,
+        note: Option<(i64, &str)>,
+    ) -> Result<()> {
         ensure!(
             (1..=86400).contains(&seconds),
             "Session duration must be between one second and one day"
         );
         let now = Utc::now();
         let tx = self.db.transaction()?;
-        tx.execute("INSERT INTO history(action,data,date,duration,startTime,endTime) VALUES('focus_session','Native focus session',?1,?2,?3,?4)",params![chrono::Local::now().format("%Y-%m-%d").to_string(),(seconds + 30) / 60,(now-Duration::seconds(seconds)).to_rfc3339(),now.to_rfc3339()])?;
+        let data = match note {
+            Some((id, title)) => serde_json::json!({ "details": format!("Focus session: {title}"), "metadata": { "noteId": id } }).to_string(),
+            None => "Native focus session".into(),
+        };
+        tx.execute("INSERT INTO history(action,data,date,duration,startTime,endTime) VALUES('focus_session',?1,?2,?3,?4,?5)",params![data,chrono::Local::now().format("%Y-%m-%d").to_string(),(seconds + 30) / 60,(now-Duration::seconds(seconds)).to_rfc3339(),now.to_rfc3339()])?;
         let id = tx.last_insert_rowid();
         if let Some(workspace) = workspace {
             tx.execute(
@@ -388,7 +446,7 @@ impl Store {
     }
     pub fn workspace(&self) -> Result<Workspace> {
         let notes = self.notes("")?;
-        let cards = self.db.prepare("SELECT id,question,answer,noteId,dueAt,interval,ease,repetitions,revision FROM flashcards ORDER BY dueAt")?.query_map([], |r|Ok(Card{id:r.get(0)?,question:r.get(1)?,answer:r.get(2)?,note_id:r.get(3)?,due_at:r.get(4)?,interval:r.get(5)?,ease:r.get(6)?,repetitions:r.get(7)?,revision:r.get(8)?}))?.collect::<rusqlite::Result<_>>()?;
+        let cards = self.db.prepare("SELECT id,question,answer,noteId,dueAt,interval,ease,repetitions,revision,workspaceId,glossaryId FROM flashcards ORDER BY dueAt")?.query_map([], |r|Ok(Card{id:r.get(0)?,question:r.get(1)?,answer:r.get(2)?,note_id:r.get(3)?,due_at:r.get(4)?,interval:r.get(5)?,ease:r.get(6)?,repetitions:r.get(7)?,revision:r.get(8)?,workspace_id:r.get(9)?,glossary_id:r.get(10)?}))?.collect::<rusqlite::Result<_>>()?;
         let drawings = self
             .db
             .prepare("SELECT id,title FROM drawings ORDER BY updatedAt DESC, id DESC")?

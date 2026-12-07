@@ -115,12 +115,16 @@ pub struct TaskCategory {
     pub name: String,
     pub color: String,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Card {
     pub id: String,
     pub question: String,
     pub answer: String,
     pub note_id: Option<i64>,
+    #[serde(default)]
+    pub workspace_id: Option<String>,
+    #[serde(default)]
+    pub glossary_id: Option<String>,
     pub due_at: String,
     pub interval: f64,
     pub ease: f64,
@@ -264,6 +268,7 @@ mod tests {
             ease: 2.5,
             repetitions: 0,
             revision: 1,
+            ..Default::default()
         };
         let first = review(&card, Grade::Good, now);
         assert_eq!(first.interval, 1.);

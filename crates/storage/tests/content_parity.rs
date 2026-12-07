@@ -174,3 +174,64 @@ fn react_annotation_documents_keep_geometry_and_reject_stale_saves() {
         true
     );
 }
+
+#[test]
+fn study_links_and_card_edits_keep_underlying_data_and_review_schedule() {
+    use focusflow_domain::{
+        Card,
+        study::{Project, StudyItem, StudyLink},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(&dir.path().join("study.db")).unwrap();
+    store
+        .save_project(&Project {
+            id: "lab".into(),
+            name: "Lab course".into(),
+            kind: "course".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    let note = store
+        .save_note(&Note {
+            title: "Cycles".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    store
+        .set_study_link("lab", &StudyLink::Note(note.id), true)
+        .unwrap();
+    store
+        .save_focus_session(120, None, Some((note.id, &note.title)))
+        .unwrap();
+    let session = store.focus_sessions(None).unwrap().pop().unwrap();
+    assert_eq!(session.title, "Focus session: Cycles");
+    store
+        .set_study_link("lab", &StudyLink::Session(session.id), true)
+        .unwrap();
+    assert_eq!(
+        store.project_resources("lab").unwrap().sessions,
+        [session.id]
+    );
+    store
+        .save_card(&Card {
+            question: "How long?".into(),
+            answer: "One cycle".into(),
+            note_id: Some(note.id),
+            workspace_id: Some("lab".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    let mut card = store.workspace().unwrap().cards.pop().unwrap();
+    let due = card.due_at.clone();
+    card.question = "What is a period?".into();
+    store.save_card(&card).unwrap();
+    assert!(store.save_card(&card).is_err());
+    store
+        .remove_study_item(&StudyItem::Workspace("lab".into()))
+        .unwrap();
+    let snapshot = store.workspace().unwrap();
+    assert_eq!(snapshot.notes[0].id, note.id);
+    assert_eq!(snapshot.sessions, 1);
+    assert_eq!(snapshot.cards[0].due_at, due);
+    assert_eq!(snapshot.cards[0].workspace_id, None);
+}

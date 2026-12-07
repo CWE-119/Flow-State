@@ -27,6 +27,16 @@ pub enum Command {
     },
     SaveProject(study::Project),
     SaveReading(study::Reading),
+    PlanStudyWindow(study::PlanRequest),
+    LinkStudyItem {
+        workspace: String,
+        target: study::StudyLink,
+        linked: bool,
+    },
+    RemoveStudyItem(study::StudyItem),
+    ProjectResources(String),
+    DaySessions(String),
+    SaveCard(Card),
     PlanStudy {
         workspace: String,
         deadline_id: Option<String>,
@@ -46,6 +56,11 @@ pub enum Command {
     ProjectNotes(String),
     Search(String),
     Backlinks {
+        id: i64,
+        title: String,
+        full: String,
+    },
+    NoteMentions {
         id: i64,
         title: String,
         full: String,
@@ -115,6 +130,11 @@ pub enum Command {
         seconds: i64,
         workspace: Option<String>,
     },
+    SaveNoteSession {
+        seconds: i64,
+        workspace: Option<String>,
+        note: (i64, String),
+    },
     Backup(PathBuf),
     ExportBundle {
         ids: Vec<i64>,
@@ -150,7 +170,7 @@ impl Command {
         match self {
             Self::SaveNote(_) => Operation::Note,
             Self::SaveDraft(_) => Operation::Draft,
-            Self::SaveSession { .. } => Operation::Session,
+            Self::SaveSession { .. } | Self::SaveNoteSession { .. } => Operation::Session,
             Self::SaveDrawing { .. } => Operation::Drawing,
             Self::OpenDrawing(_) => Operation::OpenDrawing,
             Self::DeleteNote { .. } | Self::RemoveFolder(_) => Operation::DeleteNote,
@@ -164,6 +184,14 @@ impl Command {
 #[derive(Debug, Clone)]
 pub enum Event {
     Workspace(Workspace),
+    ProjectResources {
+        workspace: String,
+        resources: study::StudyResources,
+    },
+    DaySessions {
+        day: String,
+        sessions: Vec<study::FocusSession>,
+    },
     FormSaved(Form),
     FormFailed {
         form: Form,
@@ -174,6 +202,10 @@ pub enum Event {
         ids: Vec<i64>,
     },
     Backlinks {
+        id: i64,
+        notes: Vec<(i64, String)>,
+    },
+    Mentions {
         id: i64,
         notes: Vec<(i64, String)>,
     },
@@ -262,6 +294,38 @@ impl Service {
             }
             Command::SaveProject(p) => self.store.save_project(&p)?,
             Command::SaveReading(r) => self.store.save_reading(&r)?,
+            Command::PlanStudyWindow(plan) => self.store.plan_study_window(&plan)?,
+            Command::LinkStudyItem {
+                workspace,
+                target,
+                linked,
+            } => {
+                self.store.set_study_link(&workspace, &target, linked)?;
+                events.push(Event::ProjectNotes {
+                    workspace: workspace.clone(),
+                    ids: self.store.project_notes(&workspace)?,
+                });
+                events.push(Event::ProjectResources {
+                    workspace: workspace.clone(),
+                    resources: self.store.project_resources(&workspace)?,
+                });
+            }
+            Command::RemoveStudyItem(item) => self.store.remove_study_item(&item)?,
+            Command::ProjectResources(workspace) => {
+                events.push(Event::ProjectResources {
+                    resources: self.store.project_resources(&workspace)?,
+                    workspace,
+                });
+                refresh = false;
+            }
+            Command::DaySessions(day) => {
+                events.push(Event::DaySessions {
+                    sessions: self.store.focus_sessions(Some(&day))?,
+                    day,
+                });
+                refresh = false;
+            }
+            Command::SaveCard(card) => self.store.save_card(&card)?,
             Command::PlanStudy {
                 workspace,
                 deadline_id,
@@ -293,6 +357,15 @@ impl Service {
                 events.push(Event::Backlinks {
                     id,
                     notes: self.store.backlinks(id, &title, &full)?,
+                });
+                refresh = false;
+            }
+            Command::NoteMentions { id, title, full } => {
+                let linked = self.store.backlinks(id, &title, &full)?;
+                let name = self.store.note(id)?.title;
+                events.push(Event::Mentions {
+                    id,
+                    notes: self.store.unlinked_mentions(id, &name, &linked)?,
                 });
                 refresh = false;
             }
@@ -421,6 +494,18 @@ impl Service {
                     .save_project_session(seconds, workspace.as_deref())?;
                 events.push(Event::SessionSaved);
                 events.push(Event::Info("Focus session saved".into()));
+            }
+            Command::SaveNoteSession {
+                seconds,
+                workspace,
+                note,
+            } => {
+                self.store.save_focus_session(
+                    seconds,
+                    workspace.as_deref(),
+                    Some((note.0, &note.1)),
+                )?;
+                events.push(Event::SessionSaved);
             }
             Command::Backup(path) => {
                 self.store.backup(&path)?;

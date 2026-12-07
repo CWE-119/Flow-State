@@ -1,5 +1,7 @@
 use super::*;
-use focusflow_domain::study::{Project, Reading, StudyStep};
+use focusflow_domain::study::{
+    FocusSession, PlanRequest, Project, Reading, StudyItem, StudyLink, StudyResources, StudyStep,
+};
 impl Store {
     pub fn reminders(&self) -> Result<Vec<Reminder>> {
         Ok(self.db.prepare("SELECT id,title,COALESCE(description,''),COALESCE(dueDate,''),completed FROM reminders ORDER BY completed,dueDate")?.query_map([],|r|Ok(Reminder{id:r.get(0)?,title:r.get(1)?,description:r.get(2)?,due_date:r.get(3)?,completed:r.get(4)?}))?.collect::<rusqlite::Result<_>>()?)
@@ -135,7 +137,7 @@ impl Store {
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
-        let steps=self.db.prepare("SELECT id,workspaceId,deadlineId,title,date,minutes,completed,targetEnd FROM study_steps ORDER BY date")?.query_map([],|r|Ok(StudyStep{id:r.get(0)?,workspace_id:r.get(1)?,deadline_id:r.get(2)?,title:r.get(3)?,date:r.get(4)?,minutes:r.get(5)?,completed:r.get(6)?,target_end:r.get(7)?}))?.collect::<rusqlite::Result<_>>()?;
+        let steps=self.db.prepare("SELECT id,workspaceId,COALESCE(deadlineId,(SELECT deadline_id FROM native_study_sources WHERE step_id=study_steps.id)),title,date,minutes,completed,targetEnd FROM study_steps ORDER BY date")?.query_map([],|r|Ok(StudyStep{id:r.get(0)?,workspace_id:r.get(1)?,deadline_id:r.get(2)?,title:r.get(3)?,date:r.get(4)?,minutes:r.get(5)?,completed:r.get(6)?,target_end:r.get(7)?}))?.collect::<rusqlite::Result<_>>()?;
         let readings = self
             .db
             .prepare(
@@ -192,19 +194,60 @@ impl Store {
         minutes: i64,
         budget: i64,
     ) -> Result<()> {
+        self.plan_study_window(&PlanRequest {
+            workspace: workspace.into(),
+            deadline: deadline_id.map(str::to_owned),
+            title: title.into(),
+            start: None,
+            end: end.into(),
+            minutes,
+            budget,
+        })
+    }
+
+    pub fn plan_study_window(&mut self, plan: &PlanRequest) -> Result<()> {
+        let PlanRequest {
+            workspace,
+            deadline,
+            title,
+            start,
+            end,
+            minutes,
+            budget,
+        } = plan;
         validate_title(title)?;
         let end_date = NaiveDate::parse_from_str(end, "%Y-%m-%d")
             .context("Use YYYY-MM-DD for the study deadline")?;
         let today = chrono::Local::now().date_naive();
+        let start = start
+            .as_deref()
+            .map(|day| NaiveDate::parse_from_str(day, "%Y-%m-%d"))
+            .transpose()
+            .context("Use YYYY-MM-DD for the study start")?
+            .unwrap_or(today);
+        ensure!(start >= today, "Start the study plan today or later");
         let tx = self.db.transaction()?;
-        let existing=tx.prepare("SELECT date,SUM(minutes) FROM study_steps WHERE completed=0 AND date>=?1 GROUP BY date")?.query_map([today.to_string()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let existing=tx.prepare("SELECT date,SUM(minutes) FROM study_steps WHERE completed=0 AND date>=?1 AND date<?2 GROUP BY date")?.query_map(params![start.to_string(), end],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
         let existing = existing
             .into_iter()
             .map(|(d, m)| Ok((NaiveDate::parse_from_str(&d, "%Y-%m-%d")?, m)))
             .collect::<Result<Vec<_>>>()?;
-        let plan = study::plan(today, end_date, minutes, budget, &existing)?;
+        let plan = study::plan(start, end_date, *minutes, *budget, &existing)?;
         for (date, amount) in plan {
-            tx.execute("INSERT INTO study_steps(id,workspaceId,deadlineId,title,date,minutes,targetEnd) VALUES(?1,?2,?3,?4,?5,?6,?7)",params![Uuid::new_v4().to_string(),workspace,deadline_id,title,date.to_string(),amount,end])?;
+            let id = Uuid::new_v4().to_string();
+            tx.execute("INSERT INTO study_steps(id,workspaceId,deadlineId,title,date,minutes,targetEnd) VALUES(?1,?2,?3,?4,?5,?6,?7)",params![id,workspace,deadline,title,date.to_string(),amount,end])?;
+            if let Some(deadline) = deadline {
+                tx.execute(
+                    "INSERT INTO native_study_sources VALUES(?1,?2)",
+                    params![id, deadline],
+                )?;
+            }
+        }
+        if let Some(deadline) = deadline {
+            tx.execute(
+                "INSERT OR IGNORE INTO workspace_deadlines(workspaceId,deadlineId) VALUES(?1,?2)",
+                params![workspace, deadline],
+            )?;
         }
         record(&tx, "study_plan", workspace, "create")?;
         tx.commit()?;
@@ -221,11 +264,7 @@ impl Store {
         Ok(())
     }
     pub fn link_note(&mut self, workspace: &str, note: i64) -> Result<()> {
-        self.db.execute(
-            "INSERT OR IGNORE INTO workspace_notes(workspaceId,noteId) VALUES(?1,?2)",
-            params![workspace, note],
-        )?;
-        Ok(())
+        self.set_study_link(workspace, &StudyLink::Note(note), true)
     }
     pub fn project_notes(&self, workspace: &str) -> Result<Vec<i64>> {
         Ok(self
@@ -233,5 +272,107 @@ impl Store {
             .prepare("SELECT noteId FROM workspace_notes WHERE workspaceId=?1")?
             .query_map([workspace], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn set_study_link(
+        &mut self,
+        workspace: &str,
+        target: &StudyLink,
+        linked: bool,
+    ) -> Result<()> {
+        let (table, column, id) = match target {
+            StudyLink::Note(id) => {
+                if linked {
+                    self.note(*id)?;
+                }
+                (
+                    "workspace_notes",
+                    "noteId",
+                    rusqlite::types::Value::Integer(*id),
+                )
+            }
+            StudyLink::Deadline(id) => (
+                "workspace_deadlines",
+                "deadlineId",
+                rusqlite::types::Value::Text(id.clone()),
+            ),
+            StudyLink::Session(id) => (
+                "workspace_sessions",
+                "historyId",
+                rusqlite::types::Value::Integer(*id),
+            ),
+        };
+        let tx = self.db.transaction()?;
+        let sql = if linked {
+            format!("INSERT OR IGNORE INTO {table}(workspaceId,{column}) VALUES(?1,?2)")
+        } else {
+            format!("DELETE FROM {table} WHERE workspaceId=?1 AND {column}=?2")
+        };
+        if tx.execute(&sql, params![workspace, id])? > 0 {
+            record(
+                &tx,
+                "workspace",
+                workspace,
+                if linked { "link" } else { "unlink" },
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn remove_study_item(&mut self, item: &StudyItem) -> Result<()> {
+        let (table, id, revision) = match item {
+            StudyItem::Workspace(id) => ("workspaces", id, None),
+            StudyItem::Reading(id) => ("readings", id, None),
+            StudyItem::Step(id) => ("study_steps", id, None),
+            StudyItem::Card { id, revision } => ("flashcards", id, Some(*revision)),
+        };
+        let tx = self.db.transaction()?;
+        let changed = if let Some(revision) = revision {
+            tx.execute(
+                "DELETE FROM flashcards WHERE id=?1 AND revision=?2",
+                params![id, revision],
+            )?
+        } else {
+            tx.execute(&format!("DELETE FROM {table} WHERE id=?1"), [id])?
+        };
+        ensure!(changed == 1, "Study item changed or no longer exists");
+        record(&tx, table, id, "delete")?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn project_resources(&self, workspace: &str) -> Result<StudyResources> {
+        let deadlines = self
+            .db
+            .prepare("SELECT deadlineId FROM workspace_deadlines WHERE workspaceId=?1")?
+            .query_map([workspace], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let sessions = self
+            .db
+            .prepare("SELECT historyId FROM workspace_sessions WHERE workspaceId=?1")?
+            .query_map([workspace], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let recent_sessions = self.focus_sessions(None)?;
+        Ok(StudyResources {
+            deadlines,
+            sessions,
+            recent_sessions,
+        })
+    }
+
+    pub fn focus_sessions(&self, date: Option<&str>) -> Result<Vec<FocusSession>> {
+        Ok(self.db.prepare(
+            "SELECT id,COALESCE(date,''),COALESCE(duration,0),COALESCE(data,''),COALESCE(startTime,'')
+             FROM history WHERE action='focus_session' AND (?1 IS NULL OR date=?1) ORDER BY id DESC LIMIT 300"
+        )?.query_map([date], |row| {
+            let raw: String = row.get(3)?;
+            let title = serde_json::from_str::<Value>(&raw).ok()
+                .and_then(|value| value["details"].as_str().map(str::to_owned))
+                .unwrap_or_else(|| if raw.is_empty() { "Focus session".into() } else { raw });
+            Ok(FocusSession {
+                id: row.get(0)?, date: row.get(1)?, minutes: row.get(2)?, title, started_at: row.get(4)?,
+            })
+        })?.collect::<rusqlite::Result<_>>()?)
     }
 }

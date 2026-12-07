@@ -27,12 +27,14 @@ pub struct App {
     pub settings_section: crate::views::SettingsSection,
     pub explorer: crate::explorer::Explorer,
     pub glossary: crate::glossary::GlossaryUi,
+    pub graph: crate::graph::Graph,
     pub annotations: crate::annotations::Annotations,
     pub reader: crate::reader::Reader,
     pub handwriting: crate::handwriting::Handwriting,
     pub focus_title: bool,
     pub activity_year: i32,
     pub selected_date: Option<String>,
+    pub day_sessions: Vec<study::FocusSession>,
     pub audio: crate::audio::Audio,
     pub reminder: Reminder,
     pub reminder_open: bool,
@@ -75,6 +77,7 @@ pub struct App {
     pub timer_started: Option<Instant>,
     pub timer_elapsed: Duration,
     pub timer_workspace: Option<String>,
+    pub timer_note: Option<(i64, String)>,
     pub session_saving: bool,
     pub canvas_ui: crate::canvas::CanvasUi,
     pub board: Board,
@@ -114,12 +117,14 @@ impl App {
             settings_section: Default::default(),
             explorer: Default::default(),
             glossary: Default::default(),
+            graph: Default::default(),
             annotations: Default::default(),
             reader: Default::default(),
             handwriting: Default::default(),
             focus_title: false,
             activity_year: chrono::Datelike::year(&chrono::Local::now()),
             selected_date: None,
+            day_sessions: Vec::new(),
             audio: crate::audio::Audio::default(),
             reminder: Reminder::default(),
             reminder_open: false,
@@ -162,6 +167,7 @@ impl App {
             timer_started: None,
             timer_elapsed: Duration::ZERO,
             timer_workspace: None,
+            timer_note: None,
             session_saving: false,
             canvas_ui: crate::canvas::CanvasUi::default(),
             board: Board {
@@ -307,6 +313,7 @@ impl App {
                 }
                 Event::Workspace(w) => {
                     self.explorer.rebuild(&w);
+                    self.graph.invalidate();
                     if self.workspace.glossary != w.glossary {
                         self.glossary.reindex(&w.glossary);
                         self.reader.invalidate();
@@ -329,6 +336,7 @@ impl App {
                     };
                     if refresh_tree {
                         self.explorer.rebuild(&self.workspace);
+                        self.graph.invalidate();
                         self.explorer.reveal(note.folder_id);
                     }
                     if !self.search.is_empty() {
@@ -389,12 +397,31 @@ impl App {
                 Event::SessionSaved => {
                     self.timer_elapsed = Duration::ZERO;
                     self.timer_workspace = None;
+                    self.timer_note = None;
                     self.session_saving = false;
+                }
+                Event::ProjectResources {
+                    workspace,
+                    resources,
+                } => {
+                    if workspace == self.learning.selected {
+                        self.learning.resources = resources;
+                    }
+                }
+                Event::DaySessions { day, sessions } => {
+                    if self.selected_date.as_ref() == Some(&day) {
+                        self.day_sessions = sessions;
+                    }
                 }
                 Event::Backlinks { id, notes } => {
                     if self.has_editor && self.editor.id == id {
                         self.reader.backlinks_for = Some(id);
                         self.reader.backlinks = notes;
+                    }
+                }
+                Event::Mentions { id, notes } => {
+                    if self.has_editor && self.editor.id == id {
+                        self.reader.mentions = notes;
                     }
                 }
                 Event::Search { query, ids } => {
@@ -707,6 +734,7 @@ impl eframe::App for App {
         self.task_dialogs(ctx);
         self.folder_dialogs(ctx);
         self.glossary_window(ctx);
+        self.study_dialogs(ctx);
         if self.dirty() {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
@@ -788,7 +816,7 @@ mod tests {
             for (page, heading) in [
                 (Page::Home, "SESSION TIMER"),
                 (Page::Notes, "Equivalent circuit"),
-                (Page::Graph, "Connected notes · Click a node to open it"),
+                (Page::Graph, "Connected notes · Double-click to open"),
                 (Page::Diagrams, "ASCII diagrams"),
                 (Page::Tasks, "Finish lab report"),
                 (Page::Learning, "Study & research"),

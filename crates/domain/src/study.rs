@@ -27,6 +27,48 @@ pub struct StudyStep {
     pub completed: bool,
     pub target_end: String,
 }
+
+#[derive(Debug, Clone)]
+pub enum StudyLink {
+    Note(i64),
+    Deadline(String),
+    Session(i64),
+}
+
+#[derive(Debug, Clone)]
+pub enum StudyItem {
+    Workspace(String),
+    Reading(String),
+    Step(String),
+    Card { id: String, revision: i64 },
+}
+
+#[derive(Debug, Clone)]
+pub struct PlanRequest {
+    pub workspace: String,
+    pub deadline: Option<String>,
+    pub title: String,
+    pub start: Option<String>,
+    pub end: String,
+    pub minutes: i64,
+    pub budget: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct FocusSession {
+    pub id: i64,
+    pub date: String,
+    pub minutes: i64,
+    pub title: String,
+    pub started_at: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct StudyResources {
+    pub deadlines: Vec<String>,
+    pub sessions: Vec<i64>,
+    pub recent_sessions: Vec<FocusSession>,
+}
 /// Plan backwards from an exclusive deadline, preserving existing daily workload.
 pub fn plan(
     start: NaiveDate,
@@ -107,6 +149,32 @@ pub fn wiki_targets(content: &str) -> Vec<String> {
             (!target.is_empty() && seen.insert(target.to_lowercase())).then(|| target.to_owned())
         })
         .collect()
+}
+
+pub fn mentions_title(content: &str, title: &str) -> bool {
+    use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+    let title = title.trim().to_lowercase();
+    let word = |ch: char| ch.is_alphanumeric() || ch == '_';
+    let mut excluded = 0usize;
+    !title.is_empty()
+        && Parser::new_ext(content, Options::ENABLE_WIKILINKS).any(|event| match event {
+            Event::Start(Tag::CodeBlock(_) | Tag::Link { .. } | Tag::Image { .. }) => {
+                excluded += 1;
+                false
+            }
+            Event::End(TagEnd::CodeBlock | TagEnd::Link | TagEnd::Image) => {
+                excluded = excluded.saturating_sub(1);
+                false
+            }
+            Event::Text(text) if excluded == 0 => {
+                let text = text.to_lowercase();
+                text.match_indices(&title).any(|(index, _)| {
+                    !text[..index].chars().next_back().is_some_and(word)
+                        && !text[index + title.len()..].chars().next().is_some_and(word)
+                })
+            }
+            _ => false,
+        })
 }
 
 #[cfg(test)]

@@ -233,6 +233,16 @@ impl Explorer {
         }
         self.focus_search = true;
     }
+
+    pub fn open_folder(&mut self, width: f32, id: i64) {
+        if width < COMPACT_WIDTH {
+            self.compact_open = true;
+        } else {
+            self.open = true;
+        }
+        self.reveal(Some(id));
+        self.cursor = Some(Entry::Folder(id));
+    }
     pub fn toggle_panel(&mut self, width: f32) {
         if width < COMPACT_WIDTH {
             self.compact_open = !self.compact_open;

@@ -19,6 +19,22 @@ impl App {
             RichText::new("Practice remembering, not just rereading.")
                 .color(ui.visuals().weak_text_color()),
         );
+        ui.horizontal_wrapped(|ui| {
+            let before = self.learning.recall_workspace.clone();
+            crate::learning::pick_workspace(
+                ui,
+                "recall-filter",
+                &mut self.learning.recall_workspace,
+                &self.workspace.projects,
+                "All workspaces",
+            );
+            if before != self.learning.recall_workspace {
+                self.reveal_card = false;
+            }
+            if ui.button("Manage cards").clicked() {
+                self.learning.manage_cards = true;
+            }
+        });
         let open = std::mem::take(&mut self.open_recall_form).then_some(true);
         egui::CollapsingHeader::new("Create a recall card")
             .open(open)
@@ -42,8 +58,15 @@ impl App {
                         .desired_width(f32::INFINITY)
                         .hint_text("Answer"),
                 );
+                crate::learning::pick_workspace(
+                    ui,
+                    "new-card-workspace",
+                    &mut self.learning.card_workspace,
+                    &self.workspace.projects,
+                    "No workspace",
+                );
                 if ui.button("Create card").clicked() {
-                    self.submit_form(focusflow_application::Form::Card {
+                    self.submit_form(focusflow_application::Form::RecallCard(Card {
                         question: self.question.clone(),
                         answer: self.answer.clone(),
                         note_id: if self.has_editor && self.editor.id != 0 {
@@ -51,7 +74,9 @@ impl App {
                         } else {
                             None
                         },
-                    });
+                        workspace_id: self.learning.card_workspace.clone(),
+                        ..Default::default()
+                    }));
                 }
             });
         ui.add_space(20.);
@@ -60,6 +85,12 @@ impl App {
             .workspace
             .cards
             .iter()
+            .filter(|card| {
+                self.learning
+                    .recall_workspace
+                    .as_ref()
+                    .is_none_or(|workspace| card.workspace_id.as_ref() == Some(workspace))
+            })
             .filter(|c| {
                 chrono::DateTime::parse_from_rfc3339(&c.due_at)
                     .map(|d| d <= now)
