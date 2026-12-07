@@ -33,7 +33,7 @@ Migration uses SQLite backup, validates table counts and database integrity, and
 - Study workspaces, readings, workload-bounded plans, source notes, spaced recall, workspace-attributed focus time.
 - Canvas LMS and Google Calendar import; optional alerts while running. A failed partial fetch does not replace existing deadlines.
 - Configurable OpenAI-compatible, Ollama and Anthropic streaming adapters. Context is explicitly chosen and output can be copied or saved for review.
-- Freehand boards with undo/redo and JSON clipboard; ASCII diagram templates and lossless text/SVG export.
+- Drawing boards with ink, erasing, text, images, undo and redo, and SVG/JSON export. ASCII diagrams have templates and lossless text/SVG export.
 - Selected-note bundles, Markdown export, verified SQLite backup and copy migration.
 - Explicit WebAssembly text-transform plugins with output preview and bounded execution.
 
@@ -47,9 +47,15 @@ Network adapters are covered by fixture/mock tests; those are not proof of succe
 
 Load `examples/plugins/ascii-uppercase/plugin.json` in Plugins. Its WAT module transforms selected input and cannot import host/WASI functions. ABI version 1 exports memory, `alloc(i32) -> i32`, and `transform(ptr, len) -> i64` with output pointer in the high 32 bits and length in the low 32 bits. Manifests declare `selected-text`; the host enforces a 16 MiB memory ceiling, fuel budget, and input/output limits. Results require an explicit copy or save action.
 
+## Drawing canvas
+
+Open **Tools → Canvas** or press Ctrl/Cmd+Shift+B. The canvas opens the most recently saved board on its first visit. Use **Open board** to switch boards. **Draw**, **Erase**, **Text**, and **Select** use the same D, E, T, and V shortcuts as the React canvas. Scroll to zoom and middle-drag or use **Pan** to move the view. Select a text or image object to edit its position, size, or rotation. Use **Copy board** or **Copy object**, then paste onto a canvas. SVG is for sharing and printing, while Board JSON retains editable objects.
+
+Legacy React drawings open as editable copies and keep the original record intact. The first edit autosaves as a new native board. Native copies subsequently save to their own record. PNG and JPEG images render when embedded in the drawing. External image references remain in Board JSON and need a local embedded replacement to export SVG. Legacy strokes use their original sampled points with round joins, so their curves can differ from the original smoothing.
+
 ## Remaining compatibility work
 
-Do not delete the React app yet. Native Markdown rendering does not match the old rich editor in every feature; legacy drawing arrays and all annotation types are preserved in migration but are not fully editable natively. Math/Mermaid, attachments, task categories, GitHub continuity, full ASCII catalog search, cross-device conflict resolution, and realtime sharing still need work. Exported note bundles do not bundle external files. Exact UI parity and accessibility still require workflow and visual review across screen sizes. The native app is not claimed to be faster until benchmarked.
+Do not delete the React app yet. Native Markdown rendering does not match the old rich editor in every feature; annotation records are preserved in migration and still need native editing support. The native canvas exports SVG and JSON. PNG export and pixel-identical legacy rendering remain open. Math/Mermaid, attachments, task categories, GitHub continuity, full ASCII catalog search, cross-device conflict resolution, and realtime sharing still need work. Exported note bundles do not bundle external files. Exact UI parity and accessibility still require workflow and visual review across screen sizes. The native app is not claimed to be faster until benchmarked.
 
 ## Reliability update
 

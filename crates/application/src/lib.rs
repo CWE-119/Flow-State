@@ -62,7 +62,12 @@ pub enum Command {
         revision: i64,
         grade: Grade,
     },
-    SaveDrawing(Drawing),
+    OpenDrawing(i64),
+    SaveDrawing {
+        id: i64,
+        title: String,
+        board: Board,
+    },
     SaveSession {
         seconds: i64,
         workspace: Option<String>,
@@ -91,6 +96,7 @@ pub enum Operation {
     Draft,
     Session,
     Drawing,
+    OpenDrawing,
     DeleteNote,
     Other,
 }
@@ -100,7 +106,8 @@ impl Command {
             Self::SaveNote(_) => Operation::Note,
             Self::SaveDraft(_) => Operation::Draft,
             Self::SaveSession { .. } => Operation::Session,
-            Self::SaveDrawing(_) => Operation::Drawing,
+            Self::SaveDrawing { .. } => Operation::Drawing,
+            Self::OpenDrawing(_) => Operation::OpenDrawing,
             Self::DeleteNote { .. } => Operation::DeleteNote,
             _ => Operation::Other,
         }
@@ -121,7 +128,12 @@ pub enum Event {
     NoteSaved(Note),
     NoteDeleted(i64),
     Trash(Vec<Note>),
-    DrawingSaved(i64),
+    DrawingOpened {
+        summary: DrawingSummary,
+        board: Board,
+        legacy: bool,
+    },
+    DrawingSaved(DrawingSummary),
     Drafts(Vec<Note>),
     Versions {
         id: i64,
@@ -250,8 +262,33 @@ impl Service {
                 revision,
                 grade,
             } => self.store.review_card(&id, revision, grade)?,
-            Command::SaveDrawing(d) => {
-                events.push(Event::DrawingSaved(self.store.save_drawing(&d)?))
+            Command::OpenDrawing(id) => {
+                let drawing = self.store.drawing(id)?;
+                let legacy = drawing.data.trim_start().starts_with('[');
+                let board = Board::parse(&drawing.data)?;
+                events.push(Event::DrawingOpened {
+                    summary: DrawingSummary {
+                        id,
+                        title: drawing.title,
+                    },
+                    board,
+                    legacy,
+                });
+                refresh = false;
+            }
+            Command::SaveDrawing { id, title, board } => {
+                board.validate()?;
+                let drawing = Drawing {
+                    id,
+                    title,
+                    data: serde_json::to_string(&board)?,
+                };
+                let id = self.store.save_drawing(&drawing)?;
+                events.push(Event::DrawingSaved(DrawingSummary {
+                    id,
+                    title: drawing.title,
+                }));
+                refresh = false;
             }
             Command::SaveSession { seconds, workspace } => {
                 self.store

@@ -345,9 +345,25 @@ impl Store {
         tx.commit()?;
         Ok(())
     }
+    pub fn drawing(&self, id: i64) -> Result<Drawing> {
+        Ok(self.db.query_row(
+            "SELECT id,title,data FROM drawings WHERE id=?1",
+            [id],
+            |r| {
+                Ok(Drawing {
+                    id: r.get(0)?,
+                    title: r.get(1)?,
+                    data: r.get(2)?,
+                })
+            },
+        )?)
+    }
     pub fn save_drawing(&mut self, drawing: &Drawing) -> Result<i64> {
         validate_title(&drawing.title)?;
-        ensure!(drawing.data.len() <= MAX_TEXT, "Drawing too large");
+        ensure!(
+            drawing.data.len() <= focusflow_domain::canvas::MAX_BOARD_BYTES,
+            "Drawing too large"
+        );
         let _: Value = serde_json::from_str(&drawing.data)?;
         let tx = self.db.transaction()?;
         let id = if drawing.id == 0 {
@@ -414,12 +430,11 @@ impl Store {
         let cards = self.db.prepare("SELECT id,question,answer,noteId,dueAt,interval,ease,repetitions,revision FROM flashcards ORDER BY dueAt")?.query_map([], |r|Ok(Card{id:r.get(0)?,question:r.get(1)?,answer:r.get(2)?,note_id:r.get(3)?,due_at:r.get(4)?,interval:r.get(5)?,ease:r.get(6)?,repetitions:r.get(7)?,revision:r.get(8)?}))?.collect::<rusqlite::Result<_>>()?;
         let drawings = self
             .db
-            .prepare("SELECT id,title,data FROM drawings ORDER BY updatedAt DESC")?
+            .prepare("SELECT id,title FROM drawings ORDER BY updatedAt DESC, id DESC")?
             .query_map([], |r| {
-                Ok(Drawing {
+                Ok(DrawingSummary {
                     id: r.get(0)?,
                     title: r.get(1)?,
-                    data: r.get(2)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;

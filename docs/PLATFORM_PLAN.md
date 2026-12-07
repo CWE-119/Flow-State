@@ -22,7 +22,7 @@ Do not build separate applications for each audience. Use workspace kinds, templ
 
 - Compare native screenshots and keyboard workflows with the React reference at several sizes. Preserve layout, themes, clipboard behavior, selection, navigation, and focus. Exact parity is an acceptance goal, not a claim about the current prototype.
 - Migrate by verified SQLite copy, including WAL data and unknown tables. Never upgrade the original Electron database in place. Test cancellation, disk-full failure, schema errors, and restore.
-- Finish native coverage of existing annotations, image/text drawings, note attachments, math, Mermaid, categories, and GitHub continuity before making Rust the default distribution.
+- Finish native coverage of existing annotations, canvas PNG export, note attachments, math, Mermaid, categories, and GitHub continuity before making Rust the default distribution.
 - Save acknowledgements must control form resets. Maintain drafts, conflict messages, revisions, and recoverable deletes. Test close-during-save and concurrent edits.
 - Test access with keyboard only, screen readers, high contrast, scaling, and non-Latin input. Font appearance is not accessibility validation.
 
@@ -40,7 +40,7 @@ Do not build separate applications for each audience. Use workspace kinds, templ
 - Templates: lecture notes, worked problems, experiment logs, literature synthesis, design decisions. Keep source URLs/page references adjacent to claims.
 - Source library: DOI and BibTeX/RIS import/export, attachment ownership, citation keys, duplicate detection, PDF page anchors and annotations. Preserve offline access and export metadata.
 - Recall: generate draft questions from selected material, retain source links, require review before adding cards, provide error explanations and topic-level progress.
-- Canvas: image/text objects, connectors, pan/zoom, grouping, undo, accessible object list, clipboard, and SVG export. Existing legacy drawing data must round-trip before replacement.
+- Canvas supports undo and redo, text and images, pan and zoom, clipboard, SVG export, and editable copies of legacy drawings. Add connectors, grouping, an accessible object list, and PNG export.
 - ASCII diagrams: lossless monospace editing, templates, text/SVG export, links to the ASCII Diagrams catalog. A full searchable catalog import is separate work; preserve attribution and inspect its data/license before bundling.
 - AI: explain selections, compare sources, quiz, propose study plans, and suggest edits with previews. Explicit context, provider choice, cancellation, and usage visibility. Source-backed output needs actual references, not plausible-looking citations. Never grant workspace-wide access implicitly.
 

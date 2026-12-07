@@ -73,6 +73,7 @@ pub struct App {
     pub timer_elapsed: Duration,
     pub timer_workspace: Option<String>,
     pub session_saving: bool,
+    pub canvas_ui: crate::canvas::CanvasUi,
     pub board: Board,
     pub drawing_id: i64,
     pub drawing_title: String,
@@ -80,7 +81,7 @@ pub struct App {
     pub board_undo: Vec<Board>,
     pub board_redo: Vec<Board>,
     pub board_dirty: bool,
-    pub board_inflight: Option<Board>,
+    pub board_inflight: Option<u64>,
     pub board_import: String,
     pub selected_shares: std::collections::BTreeSet<i64>,
     pub changes: Vec<Change>,
@@ -162,13 +163,15 @@ impl App {
             timer_elapsed: Duration::ZERO,
             timer_workspace: None,
             session_saving: false,
+            canvas_ui: crate::canvas::CanvasUi::default(),
             board: Board {
-                format: "focusflow-board-v1".into(),
+                format: "focusflow-board-v2".into(),
                 ..Default::default()
             },
             drawing_id: 0,
             drawing_title: "Untitled board".into(),
             current_stroke: Stroke {
+                erase: false,
                 color: [105, 221, 186],
                 width: 3.,
                 ..Default::default()
@@ -349,11 +352,12 @@ impl App {
                         self.versions_open = true;
                     }
                 }
-                Event::DrawingSaved(id) => {
-                    self.drawing_id = id;
-                    self.board_dirty = self.board_inflight.take().as_ref() != Some(&self.board);
-                    self.info("Board saved");
-                }
+                Event::DrawingOpened {
+                    summary,
+                    board,
+                    legacy,
+                } => self.board_opened(summary, board, legacy),
+                Event::DrawingSaved(summary) => self.board_saved(summary),
                 Event::Info(s) => self.info(s),
                 Event::Error(e) => self.fail(e),
                 Event::CommandFailed { operation, message } => {
@@ -367,9 +371,8 @@ impl App {
                         }
                         Operation::Draft => self.autosave_blocked = true,
                         Operation::Session => self.session_saving = false,
-                        Operation::Drawing => {
-                            self.board_inflight = None;
-                        }
+                        Operation::Drawing => self.board_save_failed(),
+                        Operation::OpenDrawing => self.canvas_ui.opening = false,
                         Operation::DeleteNote => self.deleting_note = false,
                         Operation::Other => {}
                     }
@@ -514,6 +517,7 @@ impl App {
                     for (name, page) in [
                         ("New note", Page::Notes),
                         ("ASCII diagrams", Page::Diagrams),
+                        ("Canvas", Page::Canvas),
                         ("Focus timer", Page::Home),
                         ("Tasks", Page::Tasks),
                         ("Share and backups", Page::Sharing),
@@ -550,8 +554,12 @@ impl App {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.events(ctx);
+        self.autosave_board(ctx);
         if ctx.input(|i| i.viewport().close_requested())
-            && (!self.pending_forms.is_empty() || self.session_saving || self.deleting_note)
+            && (!self.pending_forms.is_empty()
+                || self.session_saving
+                || self.deleting_note
+                || self.board_inflight.is_some())
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.info("Waiting for pending saves. Close again when saving finishes.");
@@ -563,7 +571,11 @@ impl eframe::App for App {
             self.want_close = true;
         }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S)) {
-            self.save();
+            if self.page == Page::Canvas {
+                self.save_board();
+            } else {
+                self.save();
+            }
         }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::N)) {
             self.open_note(0);
@@ -586,6 +598,14 @@ impl eframe::App for App {
             i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::N)
         }) {
             self.page = Page::Notes;
+        }
+        if ctx.input_mut(|i| {
+            i.consume_key(
+                egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                egui::Key::B,
+            )
+        }) {
+            self.page = Page::Canvas;
         }
         if ctx.input_mut(|i| {
             i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::T)

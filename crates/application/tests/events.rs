@@ -100,3 +100,60 @@ fn worker_failures_identify_the_operation_without_masking_the_next_save() {
         matches!(worker.events.recv_timeout(Duration::from_secs(5)).unwrap(), Event::NoteSaved(note) if note.title == "Still saving")
     );
 }
+
+#[test]
+fn legacy_board_opens_as_copy_and_native_copy_reopens_for_update() {
+    use focusflow_domain::Drawing;
+    use focusflow_storage::Store;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.db");
+    let mut store = Store::open(&path).unwrap();
+    let original = r##"[{"id":"text-1","type":"text","text":"Lab results","fontSize":20,"fill":"#222222","x":30,"y":70}]"##;
+    let original_id = store
+        .save_drawing(&Drawing {
+            id: 0,
+            title: "Lab board".into(),
+            data: original.into(),
+        })
+        .unwrap();
+    let mut service = Service::open(&path).unwrap();
+    let events = service.execute(Command::OpenDrawing(original_id)).unwrap();
+    let [
+        Event::DrawingOpened {
+            board,
+            legacy: true,
+            ..
+        },
+    ] = events.as_slice()
+    else {
+        panic!("Legacy drawing should open as an editable copy");
+    };
+    let mut board = board.clone();
+    board.objects[0].position = [80., 95.];
+    let events = service
+        .execute(Command::SaveDrawing {
+            id: 0,
+            title: "Lab board (native copy)".into(),
+            board: board.clone(),
+        })
+        .unwrap();
+    let [Event::DrawingSaved(summary)] = events.as_slice() else {
+        panic!("Saving a board should return its summary only");
+    };
+    assert_ne!(summary.id, original_id);
+    assert_eq!(store.drawing(original_id).unwrap().data, original);
+    let events = service.execute(Command::OpenDrawing(summary.id)).unwrap();
+    assert!(
+        matches!(events.as_slice(), [Event::DrawingOpened { board: reopened, legacy: false, .. }] if reopened == &board)
+    );
+    service
+        .execute(Command::SaveDrawing {
+            id: summary.id,
+            title: "Lab board revised".into(),
+            board,
+        })
+        .unwrap();
+    let workspace = store.workspace().unwrap();
+    assert_eq!(workspace.drawings.len(), 2);
+    assert_eq!(workspace.drawings[0].title, "Lab board revised");
+}

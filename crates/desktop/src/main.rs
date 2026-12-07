@@ -1,6 +1,8 @@
 mod app;
 mod assistant;
 mod audio;
+mod canvas;
+mod canvas_render;
 mod connections;
 mod dashboard;
 mod forms;

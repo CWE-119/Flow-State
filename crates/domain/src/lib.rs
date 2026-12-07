@@ -1,4 +1,5 @@
 //! UI-independent workspace models and invariants.
+pub mod canvas;
 pub mod diagrams;
 pub mod study;
 use anyhow::{Result, ensure};
@@ -117,16 +118,27 @@ pub struct Drawing {
     pub title: String,
     pub data: String,
 }
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DrawingSummary {
+    pub id: i64,
+    pub title: String,
+}
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Stroke {
     pub points: Vec<[f32; 2]>,
     pub color: [u8; 3],
     pub width: f32,
+    #[serde(default)]
+    pub erase: bool,
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Board {
     pub format: String,
     pub strokes: Vec<Stroke>,
+    #[serde(default)]
+    pub objects: Vec<canvas::CanvasObject>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legacy_source: Option<serde_json::Value>,
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Workspace {
@@ -134,7 +146,7 @@ pub struct Workspace {
     pub folders: Vec<Folder>,
     pub tasks: Vec<Task>,
     pub cards: Vec<Card>,
-    pub drawings: Vec<Drawing>,
+    pub drawings: Vec<DrawingSummary>,
     pub focus_minutes: i64,
     pub sessions: i64,
     pub reminders: Vec<Reminder>,
