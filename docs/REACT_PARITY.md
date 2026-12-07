@@ -17,6 +17,8 @@ The Rust app covers daily focus, tasks, reminders, notes, drawing, study and enc
 
 ## Notes and drawing
 
+The native notes pane uses the same Edit and Preview toggle as the web editor. The native dashboard keeps the web dashboard’s two-column structure on wide screens. Typography, spacing, toolbar density, and narrow-screen behavior still need side-by-side visual review.
+
 | React workflow | Rust coverage and remaining work |
 | --- | --- |
 | Folder management | Native nested Explorer supports creation, expansion, rename, colors, parent changes, sibling ordering and dragging notes into folders. Removing a folder moves its notes to Trash. Restored notes return to the workspace root. |

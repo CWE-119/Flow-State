@@ -171,7 +171,7 @@ impl App {
                 return;
             }
             if self.page == Page::Notes && self.reader.editing {
-                self.reader.editing = false;
+                self.toggle_note_editing();
             } else if self.page == Page::Notes && self.reader.focus_mode {
                 self.reader.focus_mode = false;
             } else if self.page == Page::Home && !self.reminder_open {
@@ -200,7 +200,7 @@ impl App {
             }
             Action::Save if self.page == Page::Canvas => self.save_board(),
             Action::Save => self.save(),
-            Action::Edit => self.start_editing(),
+            Action::Edit => self.toggle_note_editing(),
             Action::Explorer if matches!(self.page, Page::Notes | Page::Graph) => {
                 let width = ctx.content_rect().width();
                 if self.page == Page::Notes && std::mem::take(&mut self.reader.focus_mode) {

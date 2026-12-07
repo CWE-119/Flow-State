@@ -1145,7 +1145,10 @@ fn dashboard_column(ui: &mut egui::Ui, id: &str, top: egui::Pos2, width: f32) ->
             .max_rect(region)
             .layout(egui::Layout::top_down(egui::Align::Min)),
     );
-    column.set_clip_rect(ui.clip_rect().intersect(region));
+    column.set_clip_rect(ui.clip_rect().intersect(egui::Rect::from_min_max(
+        egui::pos2(region.left(), ui.clip_rect().top()),
+        egui::pos2(region.right(), ui.clip_rect().bottom()),
+    )));
     column.set_width(width);
     column
 }
