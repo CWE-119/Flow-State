@@ -1,5 +1,7 @@
 //! Read-only Canvas LMS / Google Calendar imports. A batch is applied only after every page succeeds.
+pub mod catalog;
 pub mod github;
+pub mod releases;
 use anyhow::{Context, Result, bail, ensure};
 use chrono::{Duration, NaiveDate, Utc};
 use focusflow_domain::Deadline;
@@ -411,4 +413,29 @@ pub fn fetch(
         }
     }
     Ok(result.into_values().collect())
+}
+/// Fetch a user-selected note image without cookies or cross-host redirects.
+pub fn fetch_note_image(source: &str) -> anyhow::Result<Vec<u8>> {
+    use std::io::Read;
+    const LIMIT: u64 = 8 * 1024 * 1024;
+    let url = reqwest::Url::parse(source)?;
+    anyhow::ensure!(
+        url.scheme() == "https" && url.username().is_empty() && url.password().is_none(),
+        "Image preview requires an HTTPS URL without credentials"
+    );
+    let response = reqwest::blocking::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(15))
+        .build()?
+        .get(url)
+        .send()?
+        .error_for_status()?;
+    anyhow::ensure!(
+        response.status().is_success(),
+        "Image URL redirected; open the original in a browser"
+    );
+    let mut bytes = Vec::new();
+    response.take(LIMIT + 1).read_to_end(&mut bytes)?;
+    anyhow::ensure!(bytes.len() as u64 <= LIMIT, "Image exceeds 8 MiB");
+    Ok(bytes)
 }

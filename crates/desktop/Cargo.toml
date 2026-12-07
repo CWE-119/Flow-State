@@ -36,6 +36,7 @@ zeroize = "1"
 resvg = { version = "0.50", default-features = false, features = ["text", "raster-images"] }
 mermaid-rs-renderer = { version = "0.3.1", default-features = false }
 dbml-rs = "1.0.1"
+syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "default-themes", "regex-fancy"] }
 ratex-parser = "0.1"
 ratex-layout = "0.1"
 ratex-types = "0.1"

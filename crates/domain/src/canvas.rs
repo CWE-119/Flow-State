@@ -8,6 +8,51 @@ use std::collections::HashSet;
 pub const MAX_BOARD_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_POINTS: usize = 100_000;
 pub const MAX_NODES: usize = 10_000;
+pub const MAX_COORDINATE: f32 = 100_000.;
+
+pub enum InkSegment {
+    Line([f32; 2]),
+    Quad([f32; 2], [f32; 2]),
+    Cubic([f32; 2], [f32; 2], [f32; 2]),
+}
+
+impl Stroke {
+    /// Open spline with chord-length-weighted control points and the React board's 0.5 tension.
+    pub fn segments(&self) -> impl Iterator<Item = InkSegment> + '_ {
+        let interior = self.points.windows(3).filter_map(|points| {
+            let [a, b, c] = <[[f32; 2]; 3]>::try_from(points).ok()?;
+            let left = (a[0] - b[0]).hypot(a[1] - b[1]);
+            let right = (c[0] - b[0]).hypot(c[1] - b[1]);
+            let span = left + right;
+            if span == 0. {
+                return None;
+            }
+            let tangent = [(c[0] - a[0]) * 0.5 / span, (c[1] - a[1]) * 0.5 / span];
+            let before = [b[0] - tangent[0] * left, b[1] - tangent[1] * left];
+            let after = [b[0] + tangent[0] * right, b[1] + tangent[1] * right];
+            Some([before, b, after])
+        });
+        let mut prior = None;
+        let last = self
+            .points
+            .last()
+            .copied()
+            .filter(|_| self.points.len() > 1);
+        interior
+            .map(Some)
+            .chain(std::iter::once(None))
+            .filter_map(move |node| match node {
+                Some([before, point, after]) => Some(match prior.replace(after) {
+                    Some(previous) => InkSegment::Cubic(previous, before, point),
+                    None => InkSegment::Quad(before, point),
+                }),
+                None => last.map(|point| match prior {
+                    Some(previous) => InkSegment::Quad(previous, point),
+                    None => InkSegment::Line(point),
+                }),
+            })
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct CanvasObject {
@@ -186,7 +231,7 @@ impl Board {
     }
 }
 fn coordinate(value: f32) -> bool {
-    value.is_finite() && value.abs() <= 100_000.
+    value.is_finite() && value.abs() <= MAX_COORDINATE
 }
 fn string<'a>(value: &'a Value, field: &str) -> Result<&'a str> {
     value[field]
@@ -303,9 +348,23 @@ impl Board {
             bounds[3] = bounds[3].max(y);
         };
         for stroke in &self.strokes {
-            for [x, y] in &stroke.points {
+            let mut include_ink = |[x, y]: [f32; 2]| {
                 include(x - stroke.width, y - stroke.width);
                 include(x + stroke.width, y + stroke.width);
+            };
+            if let Some(start) = stroke.points.first() {
+                include_ink(*start);
+            }
+            for segment in stroke.segments() {
+                match segment {
+                    InkSegment::Line(end) => include_ink(end),
+                    InkSegment::Quad(control, end) => {
+                        [control, end].into_iter().for_each(&mut include_ink)
+                    }
+                    InkSegment::Cubic(a, b, end) => {
+                        [a, b, end].into_iter().for_each(&mut include_ink)
+                    }
+                }
             }
         }
         for object in &self.objects {
@@ -403,6 +462,10 @@ fn hex(color: [u8; 3]) -> String {
     format!("#{:02x}{:02x}{:02x}", color[0], color[1], color[2])
 }
 fn stroke_svg(stroke: &Stroke, color: &str) -> String {
+    use std::fmt::Write;
+    let Some(&[x, y]) = stroke.points.first() else {
+        return String::new();
+    };
     if stroke.points.len() == 1 {
         return format!(
             "<circle cx=\"{}\" cy=\"{}\" r=\"{}\" fill=\"{color}\"/>",
@@ -411,14 +474,16 @@ fn stroke_svg(stroke: &Stroke, color: &str) -> String {
             stroke.width / 2.
         );
     }
-    let points = stroke
-        .points
-        .iter()
-        .map(|p| format!("{},{}", p[0], p[1]))
-        .collect::<Vec<_>>()
-        .join(" ");
+    let mut path = format!("M{x} {y}");
+    for segment in stroke.segments() {
+        let _ = match segment {
+            InkSegment::Line([x, y]) => write!(path, "L{x} {y}"),
+            InkSegment::Quad([a, b], [x, y]) => write!(path, "Q{a} {b} {x} {y}"),
+            InkSegment::Cubic([a, b], [c, d], [x, y]) => write!(path, "C{a} {b} {c} {d} {x} {y}"),
+        };
+    }
     format!(
-        "<polyline points=\"{points}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"{}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
+        "<path d=\"{path}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"{}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
         stroke.width
     )
 }
@@ -426,6 +491,25 @@ fn stroke_svg(stroke: &Stroke, color: &str) -> String {
 #[cfg(test)]
 mod export_tests {
     use super::*;
+    #[test]
+    fn board_smooths_ink_with_react_tension_and_stays_finite_for_duplicate_points() {
+        let stroke = Stroke {
+            points: vec![[0., 0.], [10., 10.], [20., 0.]],
+            width: 2.,
+            ..Default::default()
+        };
+        assert!(stroke_svg(&stroke, "black").contains("M0 0Q5 10 10 10Q15 10 20 0"));
+        assert!(
+            stroke_svg(
+                &Stroke {
+                    points: vec![[1., 1.]; 4],
+                    ..stroke
+                },
+                "black"
+            )
+            .contains("M1 1L1 1")
+        );
+    }
     #[test]
     fn svg_erasers_preserve_future_ink_and_escape_text() {
         let stroke = Stroke {
@@ -460,7 +544,7 @@ mod export_tests {
         };
         let svg = board.svg().unwrap();
         assert!(svg.contains("mask=\"url(#erase1)\""));
-        assert!(svg.contains("</g><polyline"));
+        assert!(svg.contains("</g><path"));
         assert!(svg.contains("&lt;script&gt;&amp;"));
         assert!(svg.contains("  Keep spaces"));
         assert!(svg.contains("rotate(45)"));

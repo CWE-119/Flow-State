@@ -4,7 +4,7 @@ use eframe::egui::{self, Color32, Pos2, Vec2};
 use focusflow_application::Command;
 use focusflow_domain::{
     Board, DrawingSummary,
-    canvas::{CanvasObject, CanvasObjectKind},
+    canvas::{CanvasObject, CanvasObjectKind, MAX_COORDINATE},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -34,7 +34,8 @@ enum Loaded {
 }
 pub struct CanvasUi {
     tool: Tool,
-    selected: Option<String>,
+    selected: HashSet<String>,
+    moving_selection: bool,
     zoom: f32,
     pan: Vec2,
     raster_key: u64,
@@ -59,7 +60,8 @@ impl Default for CanvasUi {
         let (tx, rx) = mpsc::channel();
         Self {
             tool: Tool::Select,
-            selected: None,
+            selected: HashSet::new(),
+            moving_selection: false,
             zoom: 1.,
             pan: Vec2::ZERO,
             raster_key: 0,
@@ -219,7 +221,7 @@ impl App {
             self.board = previous;
             self.canvas_ui.image_keys.clear();
             self.board_changed(true);
-            self.canvas_ui.selected = None;
+            self.canvas_ui.selected.clear();
         }
     }
     fn redo_board(&mut self) {
@@ -228,7 +230,7 @@ impl App {
             self.board = next;
             self.canvas_ui.image_keys.clear();
             self.board_changed(true);
-            self.canvas_ui.selected = None;
+            self.canvas_ui.selected.clear();
         }
     }
     fn add_canvas_object(&mut self, object: CanvasObject) {
@@ -241,7 +243,7 @@ impl App {
         self.push_board_history();
         self.board = candidate;
         self.board_changed(false);
-        self.canvas_ui.selected = Some(object.id);
+        self.canvas_ui.selected = HashSet::from([object.id]);
     }
     fn poll_canvas(&mut self, ctx: &egui::Context) {
         while let Ok(result) = self.canvas_ui.rx.try_recv() {
@@ -525,7 +527,7 @@ impl App {
                 self.push_board_history();
                 self.board.strokes.clear();
                 self.board.objects.clear();
-                self.canvas_ui.selected = None;
+                self.canvas_ui.selected.clear();
                 self.board_changed(true);
             }
             ui.add(egui::Slider::new(&mut self.canvas_ui.zoom, 0.25..=4.).text("Zoom"));
@@ -547,9 +549,9 @@ impl App {
                 }
             }
         });
-        if self.canvas_ui.selected.is_some() {
+        if !self.canvas_ui.selected.is_empty() {
             let mut open = true;
-            egui::Window::new("Canvas object")
+            egui::Window::new("Canvas selection")
                 .default_pos(egui::pos2(
                     (ui.max_rect().right() - 400.).max(0.),
                     ui.cursor().top() + 24.,
@@ -558,10 +560,10 @@ impl App {
                 .open(&mut open)
                 .show(ui.ctx(), |ui| self.canvas_inspector(ui));
             if !open {
-                self.canvas_ui.selected = None;
+                self.canvas_ui.selected.clear();
             }
         }
-        ui.small("Scroll to zoom · Middle-drag to pan · Select text/images to move or edit · Eraser affects ink only");
+        ui.small("Scroll to zoom · Middle-drag to pan · Shift-click to select several objects");
         if !ui.ctx().wants_keyboard_input() {
             self.canvas_shortcuts(ui);
         }
@@ -738,7 +740,7 @@ impl App {
                     size
                 }
             };
-            if self.canvas_ui.selected.as_deref() == Some(&object.id) {
+            if self.canvas_ui.selected.contains(&object.id) {
                 let corners = [
                     Vec2::ZERO,
                     egui::vec2(size.x, 0.),
@@ -760,25 +762,38 @@ impl App {
         }
         if !panning {
             if self.canvas_ui.tool == Tool::Select {
-                if response.clicked() || response.drag_started_by(egui::PointerButton::Primary) {
-                    self.canvas_ui.selected = hit;
-                    if response.drag_started_by(egui::PointerButton::Primary)
-                        && self.canvas_ui.selected.is_some()
-                    {
+                let shift = ui.input(|i| i.modifiers.shift);
+                if response.clicked() {
+                    if let Some(id) = hit {
+                        if !shift {
+                            self.canvas_ui.selected.clear();
+                        }
+                        if !shift || !self.canvas_ui.selected.remove(&id) {
+                            self.canvas_ui.selected.insert(id);
+                        }
+                    } else if !shift {
+                        self.canvas_ui.selected.clear();
+                    }
+                    ui.ctx().request_repaint();
+                } else if response.drag_started_by(egui::PointerButton::Primary) {
+                    self.canvas_ui.moving_selection = hit.is_some();
+                    if let Some(id) = hit {
+                        if !shift && !self.canvas_ui.selected.contains(&id) {
+                            self.canvas_ui.selected.clear();
+                        }
+                        self.canvas_ui.selected.insert(id);
                         self.push_board_history();
                     }
                 }
                 if response.dragged_by(egui::PointerButton::Primary)
-                    && let Some(object) = self
-                        .board
-                        .objects
-                        .iter_mut()
-                        .find(|o| Some(&o.id) == self.canvas_ui.selected.as_ref())
+                    && self.canvas_ui.moving_selection
+                    && !self.canvas_ui.selected.is_empty()
                 {
                     let delta = ui.input(|i| i.pointer.delta()) / zoom;
-                    object.position[0] = (object.position[0] + delta.x).clamp(-90_000., 90_000.);
-                    object.position[1] = (object.position[1] + delta.y).clamp(-90_000., 90_000.);
-                    self.board_changed(false);
+                    self.move_canvas_selection(delta);
+                }
+                if response.drag_stopped() {
+                    self.canvas_ui.moving_selection = false;
                 }
             } else if self.canvas_ui.tool == Tool::Text
                 && response.clicked()
@@ -857,12 +872,132 @@ impl App {
             ));
         }
     }
+    fn move_canvas_selection(&mut self, mut delta: Vec2) {
+        let selected = &self.canvas_ui.selected;
+        for object in self
+            .board
+            .objects
+            .iter()
+            .filter(|o| selected.contains(&o.id))
+        {
+            delta.x = delta.x.clamp(
+                -MAX_COORDINATE - object.position[0],
+                MAX_COORDINATE - object.position[0],
+            );
+            delta.y = delta.y.clamp(
+                -MAX_COORDINATE - object.position[1],
+                MAX_COORDINATE - object.position[1],
+            );
+        }
+        if delta != Vec2::ZERO {
+            for object in self
+                .board
+                .objects
+                .iter_mut()
+                .filter(|o| selected.contains(&o.id))
+            {
+                object.position[0] += delta.x;
+                object.position[1] += delta.y;
+            }
+            self.board_changed(false);
+        }
+    }
+
+    fn copy_canvas_selection(&self, ctx: &egui::Context) {
+        let objects: Vec<_> = self
+            .board
+            .objects
+            .iter()
+            .filter(|o| self.canvas_ui.selected.contains(&o.id))
+            .cloned()
+            .collect();
+        if !objects.is_empty()
+            && let Ok(json) = serde_json::to_string(&Board {
+                objects,
+                ..empty_board()
+            })
+        {
+            ctx.copy_text(json);
+        }
+    }
+
+    fn delete_canvas_selection(&mut self) {
+        if !self.canvas_ui.selected.is_empty() {
+            self.push_board_history();
+            self.board
+                .objects
+                .retain(|o| !self.canvas_ui.selected.contains(&o.id));
+            self.canvas_ui.selected.clear();
+            self.board_changed(false);
+        }
+    }
+
+    fn transform_canvas_selection(&mut self, angle: f32, scale: f32) {
+        let mut board = self.board.clone();
+        let mut group: Vec<_> = board
+            .objects
+            .iter_mut()
+            .filter(|o| self.canvas_ui.selected.contains(&o.id))
+            .collect();
+        let sum = group
+            .iter()
+            .map(|o| Vec2::from(o.position))
+            .fold(Vec2::ZERO, std::ops::Add::add);
+        let center = sum / group.len() as f32;
+        for object in &mut group {
+            let position = center + rotate(Vec2::from(object.position) - center, angle) * scale;
+            object.position = [position.x, position.y];
+            object.rotation = (object.rotation + angle) % 360.;
+            match &mut object.kind {
+                CanvasObjectKind::Text { size, .. } => *size *= scale,
+                CanvasObjectKind::Image { size, .. } => {
+                    size[0] *= scale;
+                    size[1] *= scale;
+                }
+            }
+        }
+        if let Err(error) = board.validate() {
+            self.fail(error.to_string());
+        } else {
+            self.push_board_history();
+            self.board = board;
+            self.board_changed(false);
+        }
+    }
+
     fn canvas_inspector(&mut self, ui: &mut egui::Ui) {
+        if self.canvas_ui.selected.len() > 1 {
+            ui.label(format!(
+                "{} objects selected",
+                self.canvas_ui.selected.len()
+            ));
+            ui.horizontal_wrapped(|ui| {
+                for (label, angle, scale) in [
+                    ("Rotate left", -15., 1.),
+                    ("Rotate right", 15., 1.),
+                    ("Shrink", 0., 0.9),
+                    ("Enlarge", 0., 1.1),
+                ] {
+                    if ui.small_button(label).clicked() {
+                        self.transform_canvas_selection(angle, scale);
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                if ui.button("Copy selection").clicked() {
+                    self.copy_canvas_selection(ui.ctx());
+                }
+                if ui.button("Delete selected").clicked() {
+                    self.delete_canvas_selection();
+                }
+            });
+            return;
+        }
         let Some(index) = self
             .board
             .objects
             .iter()
-            .position(|o| Some(&o.id) == self.canvas_ui.selected.as_ref())
+            .position(|o| self.canvas_ui.selected.contains(&o.id))
         else {
             return;
         };
@@ -939,22 +1074,13 @@ impl App {
                 }
             }
             if ui.button("Copy object").clicked() {
-                let board = Board {
-                    objects: vec![self.board.objects[index].clone()],
-                    ..empty_board()
-                };
-                if let Ok(json) = serde_json::to_string(&board) {
-                    ui.ctx().copy_text(json);
-                }
+                self.copy_canvas_selection(ui.ctx());
             }
             if ui.button("Delete selected").clicked() {
-                self.push_board_history();
-                self.board.objects.remove(index);
-                self.canvas_ui.selected = None;
-                self.board_changed(false);
+                self.delete_canvas_selection();
             }
         });
-        if changed && self.canvas_ui.selected.is_some() {
+        if changed && !self.canvas_ui.selected.is_empty() {
             let mut candidate = self.board.clone();
             candidate.objects[index] = object;
             if let Err(e) = candidate.validate() {
@@ -967,9 +1093,6 @@ impl App {
         }
     }
     fn canvas_shortcuts(&mut self, ui: &egui::Ui) {
-        if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z)) {
-            self.undo_board();
-        }
         if ui.input_mut(|i| {
             i.consume_key(egui::Modifiers::COMMAND, egui::Key::Y)
                 || i.consume_key(
@@ -978,6 +1101,8 @@ impl App {
                 )
         }) {
             self.redo_board();
+        } else if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z)) {
+            self.undo_board();
         }
         for (key, tool) in [
             (egui::Key::V, Tool::Select),
@@ -989,17 +1114,11 @@ impl App {
                 self.canvas_ui.tool = tool;
             }
         }
-        if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Delete))
-            && let Some(index) = self
-                .board
-                .objects
-                .iter()
-                .position(|o| Some(&o.id) == self.canvas_ui.selected.as_ref())
-        {
-            self.push_board_history();
-            self.board.objects.remove(index);
-            self.canvas_ui.selected = None;
-            self.board_changed(false);
+        if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Delete)) {
+            self.delete_canvas_selection();
+        }
+        if ui.input(|i| i.events.contains(&egui::Event::Copy)) {
+            self.copy_canvas_selection(ui.ctx());
         }
         let pastes: Vec<_> = ui.input(|i| {
             i.events

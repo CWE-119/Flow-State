@@ -10,6 +10,7 @@ pub enum SettingsSection {
     Ai,
     Calendars,
     Audio,
+    Updates,
 }
 
 impl App {
@@ -408,6 +409,7 @@ impl App {
                 (SettingsSection::Ai, "AI connections"),
                 (SettingsSection::Calendars, "Calendars"),
                 (SettingsSection::Audio, "Audio"),
+                (SettingsSection::Updates, "Updates"),
             ] {
                 ui.selectable_value(&mut self.settings_section, section, label);
             }
@@ -435,6 +437,7 @@ impl App {
                 }
                 SettingsSection::Ai => self.provider_settings(ui),
                 SettingsSection::Calendars => self.connection_settings(ui),
+                SettingsSection::Updates => self.update_settings(ui),
                 SettingsSection::Audio => {
                     ui.heading("Audio input");
                     if ui.button("Find audio devices").clicked() { self.audio.refresh(); }

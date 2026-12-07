@@ -8,7 +8,10 @@ use chrono::{Datelike, Duration as Days, Local, NaiveDate, Utc};
 use eframe::egui::{self, Color32, RichText};
 use focusflow_application::{Command, Form, FormKind};
 use focusflow_domain::Reminder;
-use std::time::{Duration, Instant};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum PlanningCard {
@@ -23,6 +26,7 @@ pub struct Dashboard {
     focus_task: bool,
     scroll_to_card: bool,
     delete_reminder: Option<i64>,
+    reminders_all: bool,
 }
 
 enum ReminderAction {
@@ -160,6 +164,13 @@ impl App {
         }
         if ui.button("Glossary").clicked() {
             self.glossary.open = true;
+            ui.close();
+        }
+        if ui
+            .add(egui::Button::new("Help").shortcut_text(shortcuts::hint(ui.ctx(), Action::Help)))
+            .clicked()
+        {
+            self.help_open = true;
             ui.close();
         }
         if ui.button("Daily note").clicked() {
@@ -677,27 +688,39 @@ impl App {
                 theme::tracking(ui, "REMINDERS", 12., 1.2);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     self.planning_toggle(ui, PlanningCard::Reminders);
-                    ui.label(
-                        RichText::new(format!(
-                            "{}/{}",
-                            self.workspace
-                                .reminders
-                                .iter()
-                                .filter(|r| r.completed)
-                                .count(),
-                            self.workspace.reminders.len()
-                        ))
-                        .size(12.)
-                        .color(ui.visuals().weak_text_color()),
-                    );
+                    let filter = if self.dashboard.reminders_all {
+                        "All dates"
+                    } else {
+                        "Next 7 days"
+                    };
+                    if ui
+                        .small_button(filter)
+                        .on_hover_text("Switch reminder date filter")
+                        .clicked()
+                    {
+                        self.dashboard.reminders_all = !self.dashboard.reminders_all;
+                    }
                 });
             });
+            let today = Local::now().date_naive();
+            let through = today + Days::days(6);
+            let reminders: Vec<_> = self
+                .workspace
+                .reminders
+                .iter()
+                .filter(|reminder| {
+                    self.dashboard.reminders_all
+                        || reminder.due_day().is_some_and(|day| {
+                            day <= through && (!reminder.completed || day >= today)
+                        })
+                })
+                .collect();
             egui::ScrollArea::vertical()
                 .id_salt("dashboard_reminders")
                 .max_height(height - 126.)
                 .show(ui, |ui| {
                     ui.set_min_height(height - 126.);
-                    if self.workspace.reminders.is_empty() {
+                    if reminders.is_empty() {
                         ui.add_space(32.);
                         ui.vertical_centered(|ui| {
                             ui.label(
@@ -706,7 +729,7 @@ impl App {
                             );
                         });
                     }
-                    for reminder in &self.workspace.reminders {
+                    for reminder in reminders {
                         self.reminder_row(ui, reminder, &mut action);
                     }
                 });
@@ -880,6 +903,30 @@ impl App {
         });
     }
     fn activity_grid(&mut self, ui: &mut egui::Ui) {
+        let mut markers: HashMap<_, (usize, usize)> = HashMap::new();
+        for day in self
+            .workspace
+            .deadlines
+            .iter()
+            .filter_map(|item| item.due_day())
+        {
+            markers.entry(day).or_default().0 += 1;
+        }
+        for day in self
+            .workspace
+            .reminders
+            .iter()
+            .filter(|item| !item.completed)
+            .filter_map(|item| item.due_day())
+        {
+            markers.entry(day).or_default().1 += 1;
+        }
+        let activity: HashMap<_, _> = self
+            .workspace
+            .activity
+            .iter()
+            .map(|day| (day.date.clone(), day.minutes))
+            .collect();
         theme::card(ui, 24).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
@@ -917,13 +964,7 @@ impl App {
                                 let x = offset / 7;
                                 let y = offset % 7;
                                 let key = date.to_string();
-                                let minutes = self
-                                    .workspace
-                                    .activity
-                                    .iter()
-                                    .find(|d| d.date == key)
-                                    .map(|d| d.minutes)
-                                    .unwrap_or(0);
+                                let minutes = activity.get(&key).copied().unwrap_or(0);
                                 let palette = self.appearance.palette();
                                 let color = if minutes == 0 {
                                     palette.muted
@@ -943,13 +984,20 @@ impl App {
                                     egui::vec2(12., 8.),
                                 );
                                 col.painter().rect_filled(cell, 0., color);
+                                let (deadlines, reminders) = markers.get(&date).copied().unwrap_or_default();
+                                if deadlines > 0 {
+                                    col.painter().circle_filled(cell.left_center() + egui::vec2(3., 0.), 1.5, col.visuals().warn_fg_color);
+                                }
+                                if reminders > 0 {
+                                    col.painter().circle_filled(cell.right_center() - egui::vec2(3., 0.), 1.5, col.visuals().hyperlink_color);
+                                }
                                 let response = col
                                     .interact(
                                         cell,
                                         egui::Id::new(("day", &key)),
                                         egui::Sense::click(),
                                     )
-                                    .on_hover_text(format!("{key}: {minutes} focused minutes"));
+                                    .on_hover_text(format!("{key}\n{minutes} focused minutes · {deadlines} deadlines · {reminders} open reminders"));
                                 if response.clicked() {
                                     self.open_activity_day(key);
                                 }

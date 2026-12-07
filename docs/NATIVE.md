@@ -34,13 +34,13 @@ Migration uses SQLite backup, validates table counts and database integrity, and
 - Study workspaces, readings, workload-bounded plans, source notes, spaced recall, workspace-attributed focus time.
 - Canvas LMS and Google Calendar import; optional alerts while running. A failed partial fetch does not replace existing deadlines.
 - Configurable OpenAI-compatible, Ollama and Anthropic streaming adapters. Context is explicitly chosen and output can be copied or saved for review.
-- Drawing boards with ink, erasing, text, images, undo and redo, and SVG/JSON export. ASCII diagrams have templates and lossless text/SVG export.
+- Drawing boards with ink, erasing, text, images, multi-object transforms, undo and redo, and PNG/SVG/JSON export. ASCII diagrams have templates, lossless text/SVG export and in-app catalog search.
 - Selected-note bundles, Markdown export, verified SQLite backup and copy migration.
 - Explicit WebAssembly text-transform plugins with output preview and bounded execution.
 
 ## Connections
 
-Use Connections in the clock card or Settings. Profiles store configuration, not secret values. Supply credentials for the session or name an environment variable. Do not paste credentials into shared notes or commit them. Canvas uses a token; Google supports an access token, a configured refresh-token flow, or API keys for public calendars. The application does not yet implement a complete interactive OAuth authorization wizard.
+Use Connections in the clock card or Settings. Supply a credential for the session, name an environment variable, or enable **Remember this credential on this device** to encrypt it with a local key. Portable workspace backups exclude connection credentials. Canvas uses a token. Google supports an access token, a configured refresh-token flow, or API keys for public calendars. Set up OAuth credentials in Google before adding a private calendar.
 
 Network adapters are covered by fixture/mock tests; those are not proof of successful access to your institution or account. Local notes, plans, timer and recall work without any connection. Notifications require the app to be running; there is no background system scheduler yet.
 
@@ -54,7 +54,7 @@ Click a folder to expand or collapse its branch. Right-click a folder to create 
 
 Notes always open as rendered pages. **Edit** or Ctrl/Cmd+E opens a separate source window and updates the reading view as you type. In that window, **Insert** formats your selection or adds Markdown for a link, equation, table, or other block. **Outline** jumps to sections. Use `[[Note title]]` for a link, `[[Folder/Note title|label]]` to disambiguate titles, and **Backlinks** to see notes that link to the page. **Note** holds properties, history, recall card creation, capture, copying, and Trash. **Note → Reading focus** hides the workspace chrome. Press Escape or use **Exit focus** to return.
 
-Inline `$…$` and display `$$…$$` math render using RaTeX. Long or unsupported formulas retain copyable source. Tables, tasks, code blocks, quotes, and external HTTP(S) links render in the note. The reader caches parsed documents and renders bounded equation textures off the GUI thread. [RaTeX documentation](https://github.com/erweixin/RaTeX)
+Inline `$…$` and display `$$…$$` math render using RaTeX. The reader also supports highlighted code, Markdown callouts, Mermaid and DBML diagrams. Use **Note → Paper** to choose lined, grid or dot paper. Embedded PNG/JPEG images render locally. HTTPS images have a **Load preview** control, and video links open in the browser. [RaTeX documentation](https://github.com/erweixin/RaTeX)
 
 ### Study templates
 
@@ -78,7 +78,7 @@ The app sends just the prepared image and transcription prompt to the loopback e
 
 ## Keyboard and appearance
 
-Open **More → Commands & shortcuts**, press F1, or press Ctrl/Cmd+K. Search by command, shortcut, or note title. Use ↑ and ↓ to select a result and Enter to run it. Ctrl/Cmd+P searches note titles alone.
+Open **More → Commands & shortcuts**, press F1, or press Ctrl/Cmd+K. Search by command, shortcut, or note title. Use ↑ and ↓ to select a result and Enter to run it. Ctrl/Cmd+P searches note titles alone. Use **More → Help** or Alt+0 for the workflow guide.
 
 | Shortcut | Action |
 | --- | --- |
@@ -95,9 +95,11 @@ Choose **More → Appearance** to use a bundled workspace palette, follow the sy
 
 ## Drawing canvas
 
-Open **Canvas** or press Ctrl/Cmd+Shift+B. The canvas opens the most recently saved board on its first visit. Use **Open board** to switch boards. **Draw**, **Erase**, **Text**, and **Select** use the same D, E, T, and V shortcuts as the React canvas. Scroll to zoom and middle-drag or use **Pan** to move the view. Select a text or image object to edit its position, size, or rotation. Use **Copy board** or **Copy object**, then paste onto a canvas. SVG is for sharing and printing, while Board JSON retains editable objects.
+Open **Canvas** or press Ctrl/Cmd+Shift+B. The canvas opens the most recently saved board on its first visit. Use **Open board** to switch boards. **Draw**, **Erase**, **Text**, and **Select** use the same D, E, T, and V shortcuts as the React canvas. Scroll to zoom and middle-drag or use **Pan** to move the view. Shift-click text and images to select several objects. Drag to move them or use the selection window to rotate, resize, copy or delete them. Export PNG or SVG for sharing or use Board JSON to keep objects editable.
 
-Legacy React drawings open as editable copies and keep the original record intact. The first edit autosaves as a new native board. Native copies subsequently save to their own record. PNG and JPEG images render when embedded in the drawing. External image references remain in Board JSON and need a local embedded replacement to export SVG. Legacy strokes use their original sampled points with round joins, so their curves can differ from the original smoothing.
+Legacy React drawings open as editable copies. The first edit autosaves as a new native board. Embedded PNG and JPEG images render directly. Replace external board images with embedded files before PNG or SVG export. Saved ink and exports apply the original tension to legacy stroke samples.
+
+Use **More → ASCII diagrams → Browse ASCII Diagrams** to search the external catalog, copy the original text or create a note with the source link. [ASCII Diagrams catalog](https://asciidiagrams.github.io/)
 
 ## Remaining compatibility work
 
@@ -109,7 +111,11 @@ Open **Share & backups → Encrypted backups & sync**. Daily local snapshots can
 
 A restore preview shows counts for the local workspace and the backup. Confirm before restoring. FocusFlow verifies the local snapshot still matches the preview and writes an encrypted recovery copy before replacing workspace data.
 
-For private GitHub sync, enter an owner, repository, token and backup passphrase, then choose **Compare native workspace**. Upload or restore after reviewing the difference. Native sync writes `focusflow/workspace.native.enc.json`. **Preview React backup** reads the original React file. The GitHub token and passphrase are supplied for the current session. [GitHub repository contents API](https://docs.github.com/en/rest/repos/contents?apiVersion=2026-03-10)
+For private GitHub sync, enter an owner, repository, token and backup passphrase, then choose **Compare native workspace**. Upload or restore after reviewing the difference. Optional periodic sync uploads changes only when GitHub still has the last verified version. Remote changes bring up a comparison for review. Native sync writes `focusflow/workspace.native.enc.json`. **Preview React backup** reads the original React file. The GitHub token and passphrase stay in memory for the current session. [GitHub repository contents API](https://docs.github.com/en/rest/repos/contents?apiVersion=2026-03-10)
+
+## Native packages and updates
+
+The **Native desktop packages** workflow builds Linux x64, Windows x64 and Apple Silicon packages. Workflow dispatch produces artifacts for testing. A stable `native-v` tag matching the Cargo workspace version produces release downloads with a SHA-256 checksum file. **Settings → Updates** checks the native release channel and links to the matching package. Open the downloaded package to install it. Windows installer and macOS bundle checks need their host platforms. [Native packaging workflow](../.github/workflows/native-release.yml)
 
 ## Reliability update
 

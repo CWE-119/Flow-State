@@ -29,10 +29,18 @@ struct Preview {
     remote: Option<Remote>,
 }
 
+#[derive(Clone)]
+struct SyncAnchor {
+    repo: Repository,
+    sha: String,
+    hash: String,
+}
+
 enum ResultEvent {
     Preview(Preview),
     Saved(String),
-    Restored(PathBuf),
+    Synchronized(SyncAnchor, Option<&'static str>),
+    Restored(PathBuf, Option<SyncAnchor>),
 }
 
 #[derive(Default)]
@@ -49,6 +57,9 @@ pub struct Continuity {
     confirm: bool,
     snapshots: Option<Vec<PathBuf>>,
     last_backup: Option<Instant>,
+    auto_sync: bool,
+    last_sync: Option<Instant>,
+    anchor: Option<SyncAnchor>,
     rx: Option<mpsc::Receiver<Result<ResultEvent>>>,
 }
 
@@ -147,13 +158,66 @@ fn preview(
         store.validate_snapshot(snapshot)?;
     }
     let local = store.snapshot()?;
+    let local_hash = local.fingerprint()?;
+    if let (Some(remote), Some(snapshot)) = (&remote, &snapshot)
+        && !remote.react
+        && let Some(sha) = &remote.sha
+        && snapshot.fingerprint()? == local_hash
+    {
+        return Ok(ResultEvent::Synchronized(
+            SyncAnchor {
+                repo: remote.repo.clone(),
+                sha: sha.clone(),
+                hash: local_hash,
+            },
+            Some("Local and GitHub workspaces match"),
+        ));
+    }
     Ok(ResultEvent::Preview(Preview {
         source: title,
-        local_hash: local.fingerprint()?,
+        local_hash,
         local_counts: local.counts(),
         snapshot: snapshot.map(Arc::new),
         remote,
     }))
+}
+
+fn background_sync(db: &Path, anchor: SyncAnchor, token: &str, key: &str) -> Result<ResultEvent> {
+    let store = Store::open(db)?;
+    let backup = anchor.repo.download(token, false)?;
+    let sha = backup.as_ref().map(|backup| backup.sha.clone());
+    let remote = backup
+        .map(|backup| Snapshot::open(&backup.bytes, key))
+        .transpose()?;
+    let remote_hash = remote.as_ref().map(Snapshot::fingerprint).transpose()?;
+    if sha.as_ref() != Some(&anchor.sha) || remote_hash.as_ref() != Some(&anchor.hash) {
+        return preview(
+            &store,
+            "GitHub changed · review before syncing".into(),
+            remote,
+            Some(Remote {
+                repo: anchor.repo,
+                sha,
+                react: false,
+            }),
+        );
+    }
+    let local = store.snapshot()?;
+    let hash = local.fingerprint()?;
+    if hash == anchor.hash {
+        return Ok(ResultEvent::Synchronized(anchor, None));
+    }
+    let sha = anchor
+        .repo
+        .upload(token, Some(&anchor.sha), &local.seal(key)?)?;
+    Ok(ResultEvent::Synchronized(
+        SyncAnchor {
+            repo: anchor.repo,
+            sha,
+            hash,
+        },
+        Some("Encrypted workspace synced to GitHub"),
+    ))
 }
 
 impl App {
@@ -172,6 +236,9 @@ impl App {
                 self.continuity.replacing = false;
                 match result {
                     Ok(ResultEvent::Preview(preview)) => {
+                        if self.continuity.auto_sync && !self.continuity.open {
+                            self.info("GitHub workspace needs review in Encrypted backups & sync");
+                        }
                         self.continuity.preview = Some(preview);
                         self.continuity.confirm = false;
                     }
@@ -179,7 +246,15 @@ impl App {
                         self.continuity.snapshots = None;
                         self.info(message);
                     }
-                    Ok(ResultEvent::Restored(backup)) => {
+                    Ok(ResultEvent::Synchronized(anchor, message)) => {
+                        self.continuity.anchor = Some(anchor);
+                        self.continuity.preview = None;
+                        if let Some(message) = message {
+                            self.info(message);
+                        }
+                    }
+                    Ok(ResultEvent::Restored(backup, anchor)) => {
+                        self.continuity.anchor = anchor;
                         self.continuity.preview = None;
                         self.continuity.snapshots = None;
                         self.editor = Default::default();
@@ -266,6 +341,27 @@ impl App {
                 Ok(ResultEvent::Saved("Encrypted local backup saved".into()))
             });
         }
+        if self.ready
+            && self.continuity.auto_sync
+            && !self.continuity.running
+            && self.continuity.preview.is_none()
+            && self
+                .continuity
+                .last_sync
+                .is_none_or(|last| last.elapsed() >= Duration::from_secs(900))
+            && let Some(anchor) = self.continuity.anchor.clone()
+            && Repository::new(&self.continuity.owner, &self.continuity.repo)
+                .is_ok_and(|repo| repo == anchor.repo)
+            && !self.continuity.token.is_empty()
+            && !self.continuity.passphrase.is_empty()
+        {
+            self.continuity.last_sync = Some(Instant::now());
+            let db = self.path.clone();
+            let token = self.continuity.token.clone();
+            let key = self.continuity.passphrase.clone();
+            self.continuity
+                .run(ctx, move || background_sync(&db, anchor, &token, &key));
+        }
     }
 
     pub fn continuity_window(&mut self, ctx: &egui::Context) {
@@ -293,7 +389,7 @@ impl App {
                     });
             });
         self.continuity.open = open;
-        if !open {
+        if !open && !self.continuity.auto_sync {
             self.continuity.passphrase.zeroize();
             self.continuity.token.zeroize();
             self.continuity.preview = None;
@@ -412,7 +508,15 @@ impl App {
                 .hint_text("GitHub token")
                 .desired_width(f32::INFINITY),
         );
-        ui.label(RichText::new("The same backup passphrase is required on each device. Credentials are kept for this window only.").weak().small());
+        ui.label(
+            RichText::new(
+                "Use the same backup passphrase on each device. Credentials are kept in memory.",
+            )
+            .weak()
+            .small(),
+        );
+        ui.checkbox(&mut self.continuity.auto_sync, "Sync every 15 minutes after the first successful comparison")
+            .on_hover_text("While FocusFlow is open, unchanged remote backups can accept newer local work. Changes from another device wait for review.");
         ui.horizontal_wrapped(|ui| {
             for (label, react) in [
                 ("Compare native workspace", false),
@@ -430,6 +534,7 @@ impl App {
                     let token = self.continuity.token.clone();
                     let key = self.continuity.passphrase.clone();
                     let db = self.path.clone();
+                    self.continuity.last_sync = Some(Instant::now());
                     self.continuity.run(ui.ctx(), move || {
                         let store = Store::open(&db)?;
                         let remote = repo.download(&token, react)?;
@@ -464,6 +569,15 @@ impl App {
         };
         ui.separator();
         ui.heading(&preview.source);
+        let mut matches_repository = true;
+        if let Some(remote) = &preview.remote {
+            ui.label(remote.repo.display_name());
+            matches_repository = Repository::new(&self.continuity.owner, &self.continuity.repo)
+                .is_ok_and(|repo| repo == remote.repo);
+            if !matches_repository {
+                ui.label("Compare the current repository before uploading or restoring.");
+            }
+        }
         if let Some(snapshot) = &preview.snapshot {
             ui.label(format!("Created {}", snapshot.created_at));
             let remote = snapshot.counts();
@@ -502,7 +616,12 @@ impl App {
             && self.timer_elapsed.is_zero()
             && !self.annotations.dirty();
         if let Some(remote) = preview.remote.clone().filter(|remote| !remote.react)
-            && ui.button("Upload my current workspace").clicked()
+            && ui
+                .add_enabled(
+                    matches_repository,
+                    egui::Button::new("Upload my current workspace"),
+                )
+                .clicked()
         {
             let db = self.path.clone();
             let token = self.continuity.token.clone();
@@ -519,11 +638,17 @@ impl App {
                     let copy = backup_file(&db, "before-upload");
                     write_new_file(&copy, &old.seal(&local_key(&db)?)?)?;
                 }
-                remote
-                    .repo
-                    .upload(&token, remote.sha.as_deref(), &snapshot.seal(&key)?)?;
-                Ok(ResultEvent::Saved(
-                    "Encrypted native workspace uploaded".into(),
+                let sha =
+                    remote
+                        .repo
+                        .upload(&token, remote.sha.as_deref(), &snapshot.seal(&key)?)?;
+                Ok(ResultEvent::Synchronized(
+                    SyncAnchor {
+                        repo: remote.repo,
+                        sha,
+                        hash: expected,
+                    },
+                    Some("Encrypted native workspace uploaded"),
                 ))
             });
             self.continuity.preview = None;
@@ -537,7 +662,10 @@ impl App {
         }
         if ui
             .add_enabled(
-                can_restore && self.continuity.confirm && preview.snapshot.is_some(),
+                can_restore
+                    && matches_repository
+                    && self.continuity.confirm
+                    && preview.snapshot.is_some(),
                 egui::Button::new("Restore previewed workspace"),
             )
             .clicked()
@@ -547,12 +675,22 @@ impl App {
             let db = self.path.clone();
             let token = self.continuity.token.clone();
             self.continuity.run(ui.ctx(), move || {
+                let mut anchor = None;
                 if let Some(remote) = preview.remote {
                     let current = remote.repo.download(&token, remote.react)?;
                     ensure!(
                         current.as_ref().map(|backup| &backup.sha) == remote.sha.as_ref(),
                         "GitHub changed since preview. Compare it again."
                     );
+                    if !remote.react
+                        && let Some(sha) = remote.sha
+                    {
+                        anchor = Some(SyncAnchor {
+                            repo: remote.repo,
+                            sha,
+                            hash: snapshot.fingerprint()?,
+                        });
+                    }
                 }
                 let mut store = Store::open(&db)?;
                 let backup = backup_file(&db, "before-restore");
@@ -562,7 +700,7 @@ impl App {
                     &backup,
                     &local_key(&db)?,
                 )?;
-                Ok(ResultEvent::Restored(backup))
+                Ok(ResultEvent::Restored(backup, anchor))
             });
         }
     }

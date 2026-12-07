@@ -290,6 +290,10 @@ impl Reminder {
     pub fn due_day(&self) -> Option<chrono::NaiveDate> {
         local_day(&self.due_date)
     }
+
+    pub fn due_at(&self) -> Option<DateTime<Utc>> {
+        local_due_at(&self.due_date)
+    }
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Deadline {
@@ -308,18 +312,22 @@ impl Deadline {
 
     /// All-day due dates expire at the end of that day in the user's local timezone.
     pub fn due_at(&self) -> Option<DateTime<Utc>> {
-        use chrono::TimeZone;
-        DateTime::parse_from_rfc3339(&self.end)
-            .ok()
-            .map(|d| d.with_timezone(&Utc))
-            .or_else(|| {
-                let date = chrono::NaiveDate::parse_from_str(&self.end, "%Y-%m-%d").ok()?;
-                chrono::Local
-                    .from_local_datetime(&date.and_hms_opt(23, 59, 59)?)
-                    .latest()
-                    .map(|d| d.with_timezone(&Utc))
-            })
+        local_due_at(&self.end)
     }
+}
+
+fn local_due_at(value: &str) -> Option<DateTime<Utc>> {
+    use chrono::TimeZone;
+    DateTime::parse_from_rfc3339(value)
+        .ok()
+        .map(|d| d.with_timezone(&Utc))
+        .or_else(|| {
+            let date = chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d").ok()?;
+            chrono::Local
+                .from_local_datetime(&date.and_hms_opt(23, 59, 59)?)
+                .latest()
+                .map(|d| d.with_timezone(&Utc))
+        })
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FocusDay {

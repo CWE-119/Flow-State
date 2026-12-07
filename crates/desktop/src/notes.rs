@@ -57,6 +57,20 @@ impl App {
             ui.ctx().copy_text(self.editor.content.clone());
             ui.close();
         }
+        ui.menu_button("Paper", |ui| {
+            for (paper, label, key) in crate::reader::Paper::ALL {
+                if ui
+                    .selectable_value(&mut self.reader.paper, paper, label)
+                    .changed()
+                {
+                    self.send(Command::SetSetting {
+                        key: "ui.note.paper".into(),
+                        value: key.into(),
+                    });
+                    ui.close();
+                }
+            }
+        });
         ui.menu_button("Focus timer", |ui| {
             if ui
                 .button(if self.timer_started.is_some() {
@@ -195,10 +209,9 @@ impl App {
                     }
                 }
             }
-            ui.hyperlink_to(
-                "Browse ASCII Diagrams ↗",
-                "https://asciidiagrams.github.io/",
-            );
+            if ui.button("Browse ASCII Diagrams").clicked() {
+                self.catalog.open = true;
+            }
         });
         if !self.has_editor {
             ui.add_space(30.);

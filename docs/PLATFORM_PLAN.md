@@ -22,7 +22,7 @@ Do not build separate applications for each audience. Use workspace kinds, templ
 
 - Compare native screenshots and keyboard workflows with the React reference at several sizes. Preserve layout, themes, clipboard behavior, selection, navigation, and focus. Exact parity is an acceptance goal, not a claim about the current prototype.
 - Migrate by verified SQLite copy, including WAL data and unknown tables. Never upgrade the original Electron database in place. Test cancellation, disk-full failure, schema errors, and restore.
-- Finish native coverage of existing annotations, canvas PNG export, note attachments, Mermaid and GitHub continuity before making Rust the default distribution. See the [React parity audit](REACT_PARITY.md).
+- Validate installed native packages and exercise real accounts before making Rust the default distribution. The parity audit records the implemented annotations, canvas PNG export, Mermaid and GitHub continuity workflows. [React parity audit](REACT_PARITY.md)
 - Save acknowledgements must control form resets. Maintain drafts, conflict messages, revisions, and recoverable deletes. Test close-during-save and concurrent edits.
 - Test access with keyboard only, screen readers, high contrast, scaling, and non-Latin input. Font appearance is not accessibility validation.
 
@@ -43,8 +43,8 @@ Do not build separate applications for each audience. Use workspace kinds, templ
 - Capture selected photos or canvas ink for local handwriting transcription. Review the editable output before inserting it. Validation with real vision models and diverse handwriting remains a separate task.
 - Source library: DOI and BibTeX/RIS import/export, attachment ownership, citation keys, duplicate detection, PDF page anchors and annotations. Preserve offline access and export metadata.
 - Recall: generate draft questions from selected material, retain source links, require review before adding cards, provide error explanations and topic-level progress.
-- Canvas supports undo and redo, text and images, pan and zoom, clipboard, SVG export, and editable copies of legacy drawings. Add connectors, grouping, an accessible object list, and PNG export.
-- ASCII diagrams: lossless monospace editing, templates, text/SVG export, links to the ASCII Diagrams catalog. A full searchable catalog import is separate work; preserve attribution and inspect its data/license before bundling.
+- Canvas supports multi-object transforms, clipboard, PNG and SVG export, and editable copies of legacy boards. Connectors and an accessible object list remain opportunities.
+- ASCII diagrams support lossless editing and text/SVG export. The in-app catalog fetches data on demand and preserves source attribution in imported notes.
 - AI: explain selections, compare sources, quiz, propose study plans, and suggest edits with previews. Explicit context, provider choice, cancellation, and usage visibility. Source-backed output needs actual references, not plausible-looking citations. Never grant workspace-wide access implicitly.
 
 ### P3 — Collaboration and extensibility
@@ -75,7 +75,7 @@ Implemented so far:
 - Save acknowledgements retain form input on failure and preserve typing during requests; operation-specific failures and selection checks protect concurrent UI work.
 - Recoverable Trash preserves note relationships, and independent calendar profile identities prevent account collisions.
 - Note saves emit a changed-note event rather than reloading all workspace tables.
-- Graph links are parsed once per displayed note rather than compared against every target's body. The view is bounded to 200 nodes; search still covers the library.
+- Graph links are parsed once per displayed note. The view is bounded to 250 nodes and search covers the library.
 - Audio FFT plans are reused rather than rebuilt per frame. Audio is opt-in.
 - Storage runs on a worker, network requests run separately, and plugin execution has memory/fuel limits.
 

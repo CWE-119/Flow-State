@@ -1,0 +1,120 @@
+name: Native desktop packages
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['native-v*.*.*']
+
+permissions:
+  contents: read
+
+env:
+  FOCUSFLOW_RELEASE_REPOSITORY: ${{ github.repository }}
+
+concurrency:
+  group: native-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, platform: linux-x64 }
+          - { os: macos-15, platform: macos-arm64 }
+          - { os: windows-2025, platform: windows-x64 }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libxkbcommon-dev libwayland-dev libx11-dev libxi-dev libgl1-mesa-dev
+      - name: Set package version
+        run: |
+          package=$(cargo pkgid -p focusflow-desktop --locked)
+          version=${package##*@}
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]
+          if [[ $GITHUB_REF == refs/tags/* && $GITHUB_REF_NAME != "native-v$version" ]]; then
+            echo "Native tag must match workspace version $version" >&2
+            exit 1
+          fi
+          if [[ $GITHUB_REF == refs/tags/* && $version == *-* ]]; then
+            echo "Use workflow dispatch to package development versions" >&2
+            exit 1
+          fi
+          echo "FOCUSFLOW_VERSION=$version" >> "$GITHUB_ENV"
+      - run: cargo test --workspace --locked
+      - run: cargo build -p focusflow-desktop --release --locked
+      - name: Smoke-test built binary
+        run: |
+          if [[ $RUNNER_OS == Windows ]]; then
+            target/release/focusflow.exe smoke
+          else
+            target/release/focusflow smoke
+          fi
+      - name: Package Linux
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p packages staging/FocusFlow
+          install -m755 target/release/focusflow staging/FocusFlow/focusflow
+          install -m644 packaging/linux/focusflow.desktop staging/FocusFlow/focusflow.desktop
+          tar -czf "packages/FocusFlow-$FOCUSFLOW_VERSION-linux-x64.tar.gz" -C staging FocusFlow
+      - name: Package macOS
+        if: runner.os == 'macOS'
+        run: |
+          test "$(uname -m)" = arm64
+          mkdir -p packages staging/FocusFlow.app/Contents/MacOS
+          install -m755 target/release/focusflow staging/FocusFlow.app/Contents/MacOS/focusflow
+          install -m644 packaging/macos/Info.plist staging/FocusFlow.app/Contents/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${FOCUSFLOW_VERSION%%-*}" staging/FocusFlow.app/Contents/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${FOCUSFLOW_VERSION%%-*}" staging/FocusFlow.app/Contents/Info.plist
+          codesign --sign - --force staging/FocusFlow.app
+          ditto -c -k --keepParent staging/FocusFlow.app "packages/FocusFlow-$FOCUSFLOW_VERSION-macos-arm64.zip"
+      - name: Set up .NET for WiX
+        if: runner.os == 'Windows'
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Package Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          DOTNET_ROLL_FORWARD: Major
+        run: |
+          $version = $env:FOCUSFLOW_VERSION
+          $msiVersion = $version.Split('-')[0]
+          New-Item -ItemType Directory -Path packages | Out-Null
+          Compress-Archive -Path target/release/focusflow.exe -DestinationPath "packages/FocusFlow-$version-windows-x64.zip"
+          dotnet tool install wix --tool-path "$env:RUNNER_TEMP/wix" --version 5.0.2
+          & "$env:RUNNER_TEMP/wix/wix.exe" build -arch x64 -d "AppVersion=$msiVersion" -o "packages/FocusFlow-$version-windows-x64.msi" packaging/windows/FocusFlow.wxs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: focusflow-${{ matrix.platform }}
+          path: packages/*
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/native-v')
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: focusflow-*
+          path: packages
+          merge-multiple: true
+      - name: Publish native packages without changing the Electron release channel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd packages
+          sha256sum FocusFlow-* > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" FocusFlow-* SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --latest=false --title "FocusFlow Native ${GITHUB_REF_NAME#native-v}"

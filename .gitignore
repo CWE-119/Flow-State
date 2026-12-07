@@ -42,6 +42,8 @@ backend/*.sqlite-wal
 backend/*.sqlite3-shm
 backend/*.sqlite3-wal
 *.integrations.key
+*.calendar.key
+*.native-backups/
 *.db.backups/
 *.sqlite.backups/
 *.sqlite3.backups/

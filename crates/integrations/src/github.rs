@@ -31,6 +31,10 @@ struct Metadata {
 }
 
 impl Repository {
+    pub fn display_name(&self) -> String {
+        format!("{}/{}", self.owner, self.name)
+    }
+
     pub fn new(owner: &str, name: &str) -> Result<Self> {
         let owner = owner.trim();
         let name = name.trim();
@@ -134,7 +138,7 @@ impl Repository {
     }
 
     /// GitHub's expected blob SHA provides optimistic concurrency for overwrites.
-    pub fn upload(&self, token: &str, expected: Option<&str>, sealed: &[u8]) -> Result<()> {
+    pub fn upload(&self, token: &str, expected: Option<&str>, sealed: &[u8]) -> Result<String> {
         ensure!(
             !sealed.is_empty() && sealed.len() <= LIMIT,
             "Encrypted backup exceeds the GitHub sync limit"
@@ -152,8 +156,23 @@ impl Repository {
             token,
         )
         .json(&body);
-        response(builder, 4 * 1024 * 1024, false)?;
-        Ok(())
+        #[derive(Deserialize)]
+        struct CommitResult {
+            content: Content,
+        }
+        #[derive(Deserialize)]
+        struct Content {
+            sha: String,
+        }
+        let reply = response(builder, 4 * 1024 * 1024, false)?
+            .context("GitHub did not return the saved version")?;
+        let result: CommitResult =
+            serde_json::from_slice(&reply).context("Could not read the saved GitHub version")?;
+        ensure!(
+            valid_sha(&result.content.sha),
+            "GitHub returned an invalid saved version"
+        );
+        Ok(result.content.sha)
     }
 }
 

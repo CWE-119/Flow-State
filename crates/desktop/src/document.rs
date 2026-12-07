@@ -1,7 +1,7 @@
 //! Parse Markdown once per document revision and render it without a webview.
 use eframe::egui::{self, Color32, RichText};
-use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
-use std::sync::Arc;
+use pulldown_cmark::{BlockQuoteKind, Event, LinkType, Options, Parser, Tag, TagEnd};
+use std::sync::{Arc, OnceLock};
 
 #[derive(Clone, Debug)]
 enum Ink {
@@ -39,7 +39,8 @@ enum Block {
     },
     Math(String),
     Table(Vec<Vec<Vec<Ink>>>),
-    Quote(Vec<Ink>),
+    Quote(Option<BlockQuoteKind>, Vec<Ink>),
+    Video(String),
     Rule,
 }
 #[derive(Default, Debug)]
@@ -59,9 +60,10 @@ struct Build {
     emph: usize,
     strong: usize,
     strike: usize,
-    quotes: usize,
+    quotes: Vec<Option<BlockQuoteKind>>,
     lists: Vec<Option<u64>>,
     image: Option<(String, String)>,
+    video_tag_open: bool,
 }
 impl Build {
     fn text(&mut self, value: &str, code: bool) {
@@ -85,11 +87,13 @@ impl Build {
             return;
         }
         let line = std::mem::take(&mut self.line);
-        self.document.blocks.push(if self.quotes > 0 {
-            Block::Quote(line)
-        } else {
-            Block::Paragraph(line)
-        });
+        self.document
+            .blocks
+            .push(if let Some(kind) = self.quotes.last_mut() {
+                Block::Quote(kind.take(), line)
+            } else {
+                Block::Paragraph(line)
+            });
     }
     fn consume(&mut self, event: Event<'_>) {
         match event {
@@ -109,9 +113,9 @@ impl Build {
                 Tag::Emphasis => self.emph += 1,
                 Tag::Strong => self.strong += 1,
                 Tag::Strikethrough => self.strike += 1,
-                Tag::BlockQuote(_) => {
+                Tag::BlockQuote(kind) => {
                     self.paragraph();
-                    self.quotes += 1;
+                    self.quotes.push(kind);
                 }
                 Tag::List(start) => self.lists.push(start),
                 Tag::Item => {
@@ -179,7 +183,7 @@ impl Build {
                 }
                 TagEnd::BlockQuote(_) => {
                     self.paragraph();
-                    self.quotes = self.quotes.saturating_sub(1);
+                    self.quotes.pop();
                 }
                 TagEnd::Emphasis => self.emph = self.emph.saturating_sub(1),
                 TagEnd::Strong => self.strong = self.strong.saturating_sub(1),
@@ -208,9 +212,18 @@ impl Build {
                 }
                 _ => {}
             },
-            Event::Text(value) | Event::Html(value) | Event::InlineHtml(value) => {
-                self.text(&value, false)
+            Event::Html(value) | Event::InlineHtml(value) => {
+                if let Some(source) = video_source(&value) {
+                    self.paragraph();
+                    self.document.blocks.push(Block::Video(source.to_owned()));
+                    self.video_tag_open = !value.to_ascii_lowercase().contains("</video>");
+                } else if self.video_tag_open && value.trim().eq_ignore_ascii_case("</video>") {
+                    self.video_tag_open = false;
+                } else {
+                    self.text(&value, false);
+                }
             }
+            Event::Text(value) => self.text(&value, false),
             Event::Code(value) => self.text(&value, true),
             Event::InlineMath(value) => self.line.push(Ink::Math(value.into_string())),
             Event::DisplayMath(value) => {
@@ -234,6 +247,19 @@ impl Build {
             Event::FootnoteReference(value) => self.text(&format!("[{value}]"), false),
         }
     }
+}
+
+fn video_source(html: &str) -> Option<&str> {
+    static VIDEO: OnceLock<regex::Regex> = OnceLock::new();
+    let regex = VIDEO.get_or_init(|| {
+        regex::Regex::new(r#"(?i)^\s*<video\s+(?:[^>]*?\s)?src\s*=\s*(?:"(https?://[^"\s]+)"|'(https?://[^'\s]+)')[^>]*>(?:\s*</video>)?\s*$"#)
+            .expect("video markup pattern")
+    });
+    let matches = regex.captures(html)?;
+    matches
+        .get(1)
+        .or_else(|| matches.get(2))
+        .map(|url| url.as_str())
 }
 
 pub fn band(
@@ -308,7 +334,8 @@ impl Document {
                 | Options::ENABLE_STRIKETHROUGH
                 | Options::ENABLE_MATH
                 | Options::ENABLE_WIKILINKS
-                | Options::ENABLE_FOOTNOTES,
+                | Options::ENABLE_FOOTNOTES
+                | Options::ENABLE_GFM,
         ) {
             builder.consume(event);
         }
@@ -374,7 +401,7 @@ impl Document {
         }
         for block in &mut self.blocks {
             match block {
-                Block::Paragraph(line) | Block::Quote(line) => annotate(line, glossary),
+                Block::Paragraph(line) | Block::Quote(_, line) => annotate(line, glossary),
                 Block::Table(rows) => rows
                     .iter_mut()
                     .flatten()
@@ -438,12 +465,32 @@ impl Document {
                     }
                 }
                 Block::Paragraph(line) => inline(ui, line, &mut target),
-                Block::Quote(line) => {
+                Block::Quote(kind, line) => {
                     egui::Frame::new()
                         .inner_margin(12)
                         .fill(ui.visuals().faint_bg_color)
                         .corner_radius(4)
-                        .show(ui, |ui| inline(ui, line, &mut target));
+                        .show(ui, |ui| {
+                            if let Some(kind) = kind {
+                                let title = match kind {
+                                    BlockQuoteKind::Note => "Note",
+                                    BlockQuoteKind::Tip => "Tip",
+                                    BlockQuoteKind::Important => "Important",
+                                    BlockQuoteKind::Warning => "Warning",
+                                    BlockQuoteKind::Caution => "Caution",
+                                };
+                                ui.set_width(ui.available_width());
+                                ui.label(
+                                    RichText::new(title)
+                                        .strong()
+                                        .color(ui.visuals().hyperlink_color),
+                                );
+                            }
+                            inline(ui, line, &mut target);
+                        });
+                }
+                Block::Video(source) => {
+                    ui.hyperlink_to("Play video in browser", source);
                 }
                 Block::Code { language, text } => {
                     let kind = match language.as_str() {
@@ -472,7 +519,7 @@ impl Document {
                                 .id_salt(("reading-code", index))
                                 .show(ui, |ui| {
                                     ui.add(
-                                        egui::Label::new(RichText::new(text).monospace())
+                                        egui::Label::new(crate::syntax::job(ui, language, text))
                                             .extend()
                                             .selectable(true),
                                     );
@@ -575,7 +622,15 @@ fn inline(ui: &mut egui::Ui, line: &[Ink], target: &mut Option<String>) {
                     {
                         crate::graphics::show(ui, crate::graphics::Kind::EmbeddedImage, source);
                     } else if source.starts_with("https://") || source.starts_with("http://") {
-                        ui.hyperlink_to(if alt.is_empty() { "Open image" } else { alt }, source);
+                        ui.vertical(|ui| {
+                            ui.hyperlink_to(
+                                if alt.is_empty() { "Open image" } else { alt },
+                                source,
+                            );
+                            if source.starts_with("https://") {
+                                crate::graphics::show_remote_image(ui, source);
+                            }
+                        });
                     } else {
                         ui.label(
                             RichText::new(if alt.is_empty() {
@@ -642,6 +697,19 @@ fn inline(ui: &mut egui::Ui, line: &[Ink], target: &mut Option<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn callout_and_legacy_video_render_without_enabling_raw_html() {
+        let document = Document::parse(
+            "> [!TIP]\n> Show your work.\n\n<video src=\"https://example.com/lab.mp4\" controls></video>\n",
+        );
+        assert!(
+            matches!(document.blocks.as_slice(), [Block::Quote(Some(BlockQuoteKind::Tip), _), Block::Video(url)] if url == "https://example.com/lab.mp4"),
+            "{:?}",
+            document.blocks
+        );
+        assert!(video_source("<video src='file:///tmp/private'></video>").is_none());
+    }
 
     #[test]
     fn table_keeps_measurement_labels_and_values_on_a_single_line() {

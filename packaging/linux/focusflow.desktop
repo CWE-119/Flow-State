@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=FocusFlow
+Comment=Notes, study planning, and focus sessions
+Exec=focusflow
+Terminal=false
+Categories=Education;

@@ -1,6 +1,7 @@
 //! SQLite boundary. All mutations are transactional and independent of the UI.
 mod annotations;
 mod continuity;
+mod device_settings;
 mod folders;
 mod glossary;
 mod learning;
@@ -11,6 +12,7 @@ mod vault;
 use anyhow::{Context, Result, bail, ensure};
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 pub use continuity::{MAX_ENCRYPTED_BYTES, Snapshot};
+pub use device_settings::CalendarSettings;
 use focusflow_domain::*;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::Value;

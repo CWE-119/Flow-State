@@ -75,6 +75,7 @@ pub enum Kind {
     Mermaid,
     Dbml,
     EmbeddedImage,
+    RemoteImage,
 }
 
 #[derive(Default)]
@@ -87,6 +88,10 @@ fn render(kind: Kind, source: &str) -> Result<ColorImage> {
     if kind == Kind::EmbeddedImage {
         return crate::canvas_render::decode_image(source);
     }
+    if kind == Kind::RemoteImage {
+        let bytes = focusflow_integrations::fetch_note_image(source)?;
+        return crate::canvas_render::decode_image_bytes(&bytes);
+    }
     ensure!(
         source.len() <= 64 * 1024 && source.lines().count() <= 500,
         "The diagram exceeds the preview limit"
@@ -94,13 +99,17 @@ fn render(kind: Kind, source: &str) -> Result<ColorImage> {
     let svg = match kind {
         Kind::Mermaid => mermaid_rs_renderer::render(source)?,
         Kind::Dbml => dbml_svg(source)?,
-        Kind::EmbeddedImage => unreachable!(),
+        Kind::EmbeddedImage | Kind::RemoteImage => unreachable!(),
     };
     let pixels = raster(&svg, 2048)?;
     Ok(ColorImage::from_rgba_premultiplied(
         [pixels.width() as usize, pixels.height() as usize],
         pixels.data(),
     ))
+}
+
+pub fn show_remote_image(ui: &mut egui::Ui, source: &str) {
+    show(ui, Kind::RemoteImage, source);
 }
 
 pub fn show(ui: &mut egui::Ui, kind: Kind, source: &str) {
@@ -119,16 +128,36 @@ pub fn show(ui: &mut egui::Ui, kind: Kind, source: &str) {
             .clone()
     });
     let key = (kind, Arc::from(source));
+    let requested = if kind == Kind::RemoteImage {
+        let (ready, capacity) = {
+            let state = cache.lock().expect("graphics cache");
+            (
+                state.entries.contains_key(&key) || state.queue.contains(&key),
+                state.queue.len() < 2,
+            )
+        };
+        if ready {
+            false
+        } else if ui
+            .add_enabled(capacity, egui::Button::new("Load preview").small())
+            .clicked()
+        {
+            true
+        } else {
+            return;
+        }
+    } else {
+        ui.clip_rect()
+            .expand(80.)
+            .y_range()
+            .contains(ui.cursor().top())
+    };
     let (output, start) = {
         let mut state = cache.lock().expect("graphics cache");
         let output = state.entries.get(&key).cloned();
         let start = output.is_none()
             && state.queue.len() < 2
-            && ui
-                .clip_rect()
-                .expand(80.)
-                .y_range()
-                .contains(ui.cursor().top())
+            && requested
             && state.queue.insert(key.clone());
         (output, start)
     };

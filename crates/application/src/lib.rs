@@ -3,7 +3,7 @@ pub use forms::{Form, FormKind};
 // Shared command boundary used by the desktop and CLI. Storage stays on its worker thread.
 use anyhow::{Context, Result, ensure};
 use focusflow_domain::*;
-use focusflow_storage::{Store, write_new_file};
+use focusflow_storage::{CalendarSettings, Store, write_new_file};
 use std::{
     path::PathBuf,
     sync::mpsc::{self, Receiver, Sender},
@@ -153,6 +153,8 @@ pub enum Command {
         value: String,
     },
     GetSetting(String),
+    LoadCalendarSettings,
+    SaveCalendarSettings(CalendarSettings),
     Changes,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -164,6 +166,7 @@ pub enum Operation {
     OpenDrawing,
     DeleteNote,
     Annotation(i64),
+    CalendarSettings,
     Other,
 }
 impl Command {
@@ -177,6 +180,9 @@ impl Command {
             Self::DeleteNote { .. } | Self::RemoveFolder(_) => Operation::DeleteNote,
             Self::SaveAnnotations { id, .. } | Self::LoadAnnotations(id) => {
                 Operation::Annotation(*id)
+            }
+            Self::LoadCalendarSettings | Self::SaveCalendarSettings(_) => {
+                Operation::CalendarSettings
             }
             _ => Operation::Other,
         }
@@ -242,6 +248,8 @@ pub enum Event {
         key: String,
         value: Option<String>,
     },
+    CalendarSettingsLoaded(CalendarSettings),
+    CalendarSettingsSaved,
     Changes(Vec<Change>),
     Info(String),
     Error(String),
@@ -572,6 +580,17 @@ impl Service {
             Command::GetSetting(key) => {
                 let value = self.store.setting(&key)?;
                 events.push(Event::Setting { key, value });
+                refresh = false;
+            }
+            Command::LoadCalendarSettings => {
+                events.push(Event::CalendarSettingsLoaded(
+                    self.store.calendar_settings()?,
+                ));
+                refresh = false;
+            }
+            Command::SaveCalendarSettings(settings) => {
+                self.store.save_calendar_settings(&settings)?;
+                events.push(Event::CalendarSettingsSaved);
                 refresh = false;
             }
             Command::Changes => {

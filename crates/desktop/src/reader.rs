@@ -12,6 +12,7 @@ use std::{collections::HashSet, sync::Arc};
 pub struct Reader {
     pub editing: bool,
     pub focus_mode: bool,
+    pub paper: Paper,
     pub templates: bool,
     editing_focus: bool,
     cached: Option<Arc<Document>>,
@@ -22,6 +23,73 @@ pub struct Reader {
     pub backlinks: Vec<(i64, String)>,
     pub mentions: Vec<(i64, String)>,
     pub backlinks_for: Option<i64>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum Paper {
+    #[default]
+    Plain,
+    Lined,
+    Grid,
+    Dots,
+}
+
+impl Paper {
+    pub const ALL: [(Self, &'static str, &'static str); 4] = [
+        (Self::Plain, "Plain", "plain"),
+        (Self::Lined, "Lined", "lined"),
+        (Self::Grid, "Grid", "grid"),
+        (Self::Dots, "Dots", "dots"),
+    ];
+
+    pub fn from_key(key: &str) -> Self {
+        Self::ALL
+            .iter()
+            .find(|(_, _, name)| *name == key)
+            .map(|(paper, _, _)| *paper)
+            .unwrap_or_default()
+    }
+
+    fn paint(self, rect: egui::Rect, clip: egui::Rect, color: egui::Color32) -> egui::Shape {
+        if self == Self::Plain {
+            return egui::Shape::Noop;
+        }
+        let visible = clip.intersect(rect);
+        let spacing = 22.;
+        let indexes = |start: f32, end: f32, origin: f32| {
+            (((start - origin) / spacing).ceil() as i32)
+                ..=(((end - origin) / spacing).floor() as i32)
+        };
+        let stroke = egui::Stroke::new(1.0_f32, color);
+        let mut shapes = Vec::new();
+        for y in indexes(visible.min.y, visible.max.y, rect.min.y).take(300) {
+            let y = rect.min.y + y as f32 * spacing;
+            if self == Self::Dots {
+                for x in indexes(visible.min.x, visible.max.x, rect.min.x).take(80) {
+                    shapes.push(egui::Shape::circle_filled(
+                        egui::pos2(rect.min.x + x as f32 * spacing, y),
+                        0.9,
+                        color,
+                    ));
+                }
+            } else {
+                shapes.push(egui::Shape::line_segment(
+                    [egui::pos2(visible.min.x, y), egui::pos2(visible.max.x, y)],
+                    stroke,
+                ));
+            }
+        }
+        if self == Self::Grid {
+            for x in indexes(visible.min.x, visible.max.x, rect.min.x).take(80) {
+                let x = rect.min.x + x as f32 * spacing;
+                shapes.push(egui::Shape::line_segment(
+                    [egui::pos2(x, visible.min.y), egui::pos2(x, visible.max.y)],
+                    stroke,
+                ));
+            }
+        }
+        egui::Shape::Vec(shapes)
+    }
 }
 impl Reader {
     pub fn invalidate(&mut self) {
@@ -88,6 +156,13 @@ const MARKDOWN_INSERTS: &[(&str, &str, &str, &str)] = &[
     ("Heading", "\n\n## ", "Section title", "\n"),
     ("Note link", "[[", "Note title", "]]"),
     ("Web link", "[", "link text", "](https://example.com)"),
+    (
+        "Image",
+        "![",
+        "Image description",
+        "](https://example.com/image.png)",
+    ),
+    ("Callout", "\n\n> [!NOTE]\n> ", "Note text", "\n\n"),
     ("Task", "\n- [ ] ", "Task", "\n"),
     ("Equation", "\n\n$$\n", "E = mc^2", "\n$$\n\n"),
     ("Code block", "\n\n```\n", "code", "\n```\n\n"),
@@ -289,6 +364,7 @@ impl App {
                     ui.add_space(14.);
                     let body = ui.next_widget_position();
                     let body_width = ui.available_width();
+                    let paper = ui.painter().add(egui::Shape::Noop);
                     if self.editor.content.trim().is_empty() {
                         if ui.link("Start writing").clicked() {
                             self.start_editing();
@@ -301,11 +377,14 @@ impl App {
                     }
                     let body_height =
                         (ui.cursor().top().max(ui.min_rect().bottom()) - body.y).max(30.);
-                    self.annotation_overlay(
-                        ui,
-                        note_id,
-                        egui::Rect::from_min_size(body, egui::vec2(body_width, body_height)),
+                    let rect = egui::Rect::from_min_size(body, egui::vec2(body_width, body_height));
+                    let paper_ink =
+                        theme::surface(ui.visuals().panel_fill, ui.visuals().text_color(), 0.08);
+                    ui.painter().set(
+                        paper,
+                        self.reader.paper.paint(rect, ui.clip_rect(), paper_ink),
                     );
+                    self.annotation_overlay(ui, note_id, rect);
                     ui.add_space(24.);
                     if self.editor.id != 0 && ui.link("References").clicked() {
                         self.show_backlinks();

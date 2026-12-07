@@ -25,11 +25,14 @@ pub enum Page {
 pub struct App {
     pub appearance: crate::appearance::Appearance,
     pub continuity: crate::continuity::Continuity,
+    pub updates: crate::updates::Updates,
+    pub help_open: bool,
     pub settings_section: crate::views::SettingsSection,
     pub explorer: crate::explorer::Explorer,
     pub glossary: crate::glossary::GlossaryUi,
     pub graph: crate::graph::Graph,
     pub annotations: crate::annotations::Annotations,
+    pub catalog: crate::catalog::Catalog,
     pub reader: crate::reader::Reader,
     pub handwriting: crate::handwriting::Handwriting,
     pub focus_title: bool,
@@ -116,11 +119,14 @@ impl App {
         let app = Self {
             appearance: crate::appearance::Appearance::new(&ctx),
             continuity: Default::default(),
+            updates: Default::default(),
+            help_open: false,
             settings_section: Default::default(),
             explorer: Default::default(),
             glossary: Default::default(),
             graph: Default::default(),
             annotations: Default::default(),
+            catalog: Default::default(),
             reader: Default::default(),
             handwriting: Default::default(),
             focus_title: false,
@@ -205,8 +211,10 @@ impl App {
         app.send(Command::GetSetting("plugin.paths".into()));
         app.send(Command::GetSetting("ui.theme".into()));
         app.send(Command::GetSetting("ui.theme.source".into()));
-        app.send(Command::GetSetting("calendar.connections".into()));
+        app.send(Command::LoadCalendarSettings);
         app.send(Command::GetSetting("continuity.auto".into()));
+        app.send(Command::GetSetting("ui.note.paper".into()));
+        app.send(Command::GetSetting("ui.updates.auto".into()));
         app
     }
     pub fn send(&self, command: Command) {
@@ -477,6 +485,7 @@ impl App {
                         Operation::OpenDrawing => self.canvas_ui.opening = false,
                         Operation::DeleteNote => self.deleting_note = false,
                         Operation::Annotation(id) => self.annotations.failed(id),
+                        Operation::CalendarSettings => self.calendar.settings_busy = false,
                         Operation::Other => {}
                     }
                     self.fail(message);
@@ -497,10 +506,11 @@ impl App {
                         if key == "continuity.auto" {
                             self.continuity.auto_backup = value == "true";
                         }
-                        if key == "calendar.connections"
-                            && let Ok(connections) = serde_json::from_str(&value)
-                        {
-                            self.calendar.saved = connections;
+                        if key == "ui.note.paper" {
+                            self.reader.paper = crate::reader::Paper::from_key(&value);
+                        }
+                        if key == "ui.updates.auto" {
+                            self.updates.automatic = value == "true";
                         }
                         if key == "ai.providers" {
                             match serde_json::from_str(&value) {
@@ -515,6 +525,11 @@ impl App {
                             self.reload_plugins();
                         }
                     }
+                }
+                Event::CalendarSettingsLoaded(settings) => self.restore_calendar_settings(settings),
+                Event::CalendarSettingsSaved => {
+                    self.calendar.settings_busy = false;
+                    self.info("Calendar settings saved");
                 }
             }
         }
@@ -715,6 +730,8 @@ impl eframe::App for App {
             self.workspace_header(ctx);
         }
         self.poll_connections(ctx);
+        self.poll_updates(ctx);
+        self.help_window(ctx);
         if !reading_focus && self.assistant.open {
             self.assistant_panel(ctx);
         }
@@ -751,6 +768,7 @@ impl eframe::App for App {
         self.glossary_window(ctx);
         self.study_dialogs(ctx);
         self.continuity_window(ctx);
+        self.ascii_catalog_window(ctx);
         if self.dirty() {
             ctx.request_repaint_after(Duration::from_millis(250));
         }

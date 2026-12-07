@@ -19,6 +19,7 @@ pub enum Action {
     SaveTimer,
     Theme,
     AiConnections,
+    Help,
 }
 
 #[derive(Clone, Copy)]
@@ -64,6 +65,7 @@ const COMMANDS: &[Command] = &[
     command(Action::Assistant, "Toggle AI assistant", CMD, Key::J),
     command(Action::Theme, "Cycle workspace palette", SHIFT, Key::T),
     command(Action::Commands, "Commands and shortcuts", CMD, Key::K),
+    command(Action::Help, "Help", Modifiers::ALT, Key::Num0),
     menu(Action::Page(Page::Learning), "Study workspaces"),
     menu(Action::Page(Page::Study), "Active recall"),
     menu(Action::Page(Page::Graph), "Note graph"),
@@ -223,6 +225,7 @@ impl App {
                 self.page = Page::Settings;
                 self.settings_section = crate::views::SettingsSection::Ai;
             }
+            Action::Help => self.help_open = true,
         }
     }
 

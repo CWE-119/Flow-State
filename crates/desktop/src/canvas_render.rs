@@ -67,8 +67,13 @@ pub fn raster_strokes(
         }
         let mut path = tiny_skia::PathBuilder::new();
         path.move_to(stroke.points[0][0], stroke.points[0][1]);
-        for point in &stroke.points[1..] {
-            path.line_to(point[0], point[1]);
+        use focusflow_domain::canvas::InkSegment;
+        for segment in stroke.segments() {
+            match segment {
+                InkSegment::Line([x, y]) => path.line_to(x, y),
+                InkSegment::Quad([a, b], [x, y]) => path.quad_to(a, b, x, y),
+                InkSegment::Cubic([a, b], [c, d], [x, y]) => path.cubic_to(a, b, c, d, x, y),
+            }
         }
         if let Some(path) = path.finish() {
             pixmap.stroke_path(
@@ -132,6 +137,10 @@ fn color_image(image: DynamicImage) -> ColorImage {
         [rgba.width() as usize, rgba.height() as usize],
         rgba.as_raw(),
     )
+}
+
+pub fn decode_image_bytes(bytes: &[u8]) -> Result<ColorImage> {
+    Ok(color_image(read_image(bytes, None)?))
 }
 
 /// Decode only embedded data URLs. External URLs remain preserved in documents but are never fetched.
