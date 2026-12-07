@@ -101,7 +101,15 @@ Legacy React drawings open as editable copies and keep the original record intac
 
 ## Remaining compatibility work
 
-See the [feature-by-feature React parity audit](REACT_PARITY.md). Major gaps include note annotations, rich embeds and Mermaid/DBML diagrams, Markdown vault imports, canvas PNG export, the glossary and encrypted workspace continuity.
+See the [feature-by-feature React parity audit](REACT_PARITY.md) for the remaining differences and validation scope.
+
+## Encrypted workspace recovery
+
+Open **Share & backups → Encrypted backups & sync**. Daily local snapshots can use the device key next to the backup directory. Keep that key with local recovery copies. Portable backups use your passphrase and can be restored on another device. Native FocusFlow can open a portable encrypted backup from React.
+
+A restore preview shows counts for the local workspace and the backup. Confirm before restoring. FocusFlow verifies the local snapshot still matches the preview and writes an encrypted recovery copy before replacing workspace data.
+
+For private GitHub sync, enter an owner, repository, token and backup passphrase, then choose **Compare native workspace**. Upload or restore after reviewing the difference. Native sync writes `focusflow/workspace.native.enc.json`. **Preview React backup** reads the original React file. The GitHub token and passphrase are supplied for the current session. [GitHub repository contents API](https://docs.github.com/en/rest/repos/contents?apiVersion=2026-03-10)
 
 ## Reliability update
 

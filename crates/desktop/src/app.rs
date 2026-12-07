@@ -24,6 +24,7 @@ pub enum Page {
 }
 pub struct App {
     pub appearance: crate::appearance::Appearance,
+    pub continuity: crate::continuity::Continuity,
     pub settings_section: crate::views::SettingsSection,
     pub explorer: crate::explorer::Explorer,
     pub glossary: crate::glossary::GlossaryUi,
@@ -114,6 +115,7 @@ impl App {
         let (background_tx, background_rx) = mpsc::channel();
         let app = Self {
             appearance: crate::appearance::Appearance::new(&ctx),
+            continuity: Default::default(),
             settings_section: Default::default(),
             explorer: Default::default(),
             glossary: Default::default(),
@@ -204,6 +206,7 @@ impl App {
         app.send(Command::GetSetting("ui.theme".into()));
         app.send(Command::GetSetting("ui.theme.source".into()));
         app.send(Command::GetSetting("calendar.connections".into()));
+        app.send(Command::GetSetting("continuity.auto".into()));
         app
     }
     pub fn send(&self, command: Command) {
@@ -491,6 +494,9 @@ impl App {
                 Event::Setting { key, value } => {
                     if let Some(value) = value {
                         self.appearance.restore(&key, &value);
+                        if key == "continuity.auto" {
+                            self.continuity.auto_backup = value == "true";
+                        }
                         if key == "calendar.connections"
                             && let Ok(connections) = serde_json::from_str(&value)
                         {
@@ -611,12 +617,21 @@ impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.events(ctx);
         self.appearance.refresh(ctx);
+        self.poll_continuity(ctx);
+        if self.continuity.replacing {
+            if ctx.input(|input| input.viewport().close_requested()) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            }
+            self.continuity_window(ctx);
+            return;
+        }
         self.autosave_board(ctx);
         if ctx.input(|i| i.viewport().close_requested())
             && (!self.pending_forms.is_empty()
                 || self.session_saving
                 || self.deleting_note
                 || self.annotations.pending()
+                || self.continuity.busy()
                 || self.board_inflight.is_some())
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -735,6 +750,7 @@ impl eframe::App for App {
         self.folder_dialogs(ctx);
         self.glossary_window(ctx);
         self.study_dialogs(ctx);
+        self.continuity_window(ctx);
         if self.dirty() {
             ctx.request_repaint_after(Duration::from_millis(250));
         }

@@ -13,6 +13,7 @@ use std::{
 #[derive(Debug, Clone)]
 pub enum Command {
     Refresh,
+    Reload,
     SubmitForm(Form),
     SaveReminder(Reminder),
     EditReminder(Reminder),
@@ -269,6 +270,13 @@ impl Service {
         let mut refresh = true;
         match command {
             Command::Refresh => {}
+            Command::Reload => {
+                events.push(Event::Workspace(self.store.workspace()?));
+                events.push(Event::Drafts(self.store.drafts()?));
+                events.push(Event::Trash(self.store.trashed_notes()?));
+                events.push(Event::Ready);
+                refresh = false;
+            }
             Command::SubmitForm(form) => {
                 // A failed form is acknowledged without clearing unrelated pending saves.
                 return Ok(match self.execute(form.command()) {

@@ -231,6 +231,9 @@ impl App {
         ui.separator();
         ui.heading("Protect your workspace");
         ui.label("Full database backups preserve all tables, including data from the existing app. Keep backups private.");
+        if ui.button("Encrypted backups & sync").clicked() {
+            self.continuity.open = true;
+        }
         ui.horizontal_wrapped(|ui| {
             if ui.button("Create verified backup").clicked()
                 && let Some(path) = rfd::FileDialog::new()

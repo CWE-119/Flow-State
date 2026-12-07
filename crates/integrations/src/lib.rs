@@ -1,4 +1,5 @@
 //! Read-only Canvas LMS / Google Calendar imports. A batch is applied only after every page succeeds.
+pub mod github;
 use anyhow::{Context, Result, bail, ensure};
 use chrono::{Duration, NaiveDate, Utc};
 use focusflow_domain::Deadline;

@@ -1,6 +1,6 @@
 # React to Rust parity audit
 
-The Rust app covers daily focus, tasks, reminders, notes, drawing and study. Some React workflows still need native equivalents, including video embeds and encrypted continuity.
+The Rust app covers daily focus, tasks, reminders, notes, drawing, study and encrypted continuity. This audit records feature differences that still affect migration.
 
 ## Planning and dashboard
 
@@ -39,7 +39,7 @@ The Rust app covers daily focus, tasks, reminders, notes, drawing and study. Som
 | Recall | Native card creation, source-note links, workspace assignment and filtering, library editing, answer reveal and four grades are available. Editing a card keeps its review schedule. |
 | Glossary | The native glossary supports finding and editing terms, inline definition tooltips in notes, and glossary-linked recall cards. |
 | Data migration, local backup and note sharing | Native SQLite backup and copy migration validate results and protect existing destinations. Native note bundles support selected sharing. This covers a different scope from a whole-workspace continuity export. |
-| Encrypted continuity | React has scheduled encrypted snapshots, passphrase export/import, restore preview and private GitHub sync with explicit conflict resolution. Those workflows still need a native implementation. |
+| Encrypted continuity | Native daily local snapshots, passphrase export, React backup import, restore previews and manual private GitHub sync are available. Restore and conflict operations check versions and keep an encrypted recovery copy. Native sync uses a separate repository file and supports read-only previews of the React file. GitHub credentials are supplied per session. |
 | Distribution | The native binary builds and runs from source. The original Windows installer and portable release workflow and Electron auto-update still need native counterparts. |
 
 ## Verification

@@ -6,6 +6,7 @@ mod audio;
 mod canvas;
 mod canvas_render;
 mod connections;
+mod continuity;
 mod dashboard;
 mod document;
 mod explorer;
