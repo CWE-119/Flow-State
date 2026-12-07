@@ -46,6 +46,8 @@ pub struct App {
     pub baseline: Note,
     pub has_editor: bool,
     pub saving: bool,
+    pub deleting_note: bool,
+    pub pending_forms: std::collections::BTreeSet<focusflow_application::FormKind>,
     pub autosave_blocked: bool,
     pub last_edit: Instant,
     pub last_draft: Instant,
@@ -56,6 +58,8 @@ pub struct App {
     pub versions: Vec<Note>,
     pub versions_open: bool,
     pub drafts: Vec<Note>,
+    pub trash: Vec<Note>,
+    pub trash_open: bool,
     pub want_close: bool,
     pub close_after_save: bool,
     pub allow_close: bool,
@@ -127,6 +131,8 @@ impl App {
             baseline: Note::default(),
             has_editor: false,
             saving: false,
+            deleting_note: false,
+            pending_forms: Default::default(),
             autosave_blocked: false,
             last_edit: Instant::now(),
             last_draft: Instant::now(),
@@ -137,6 +143,8 @@ impl App {
             versions: vec![],
             versions_open: false,
             drafts: vec![],
+            trash: vec![],
+            trash_open: false,
             want_close: false,
             close_after_save: false,
             allow_close: false,
@@ -194,6 +202,9 @@ impl App {
     pub fn dirty(&self) -> bool {
         self.has_editor && self.editor != self.baseline
     }
+    pub fn can_replace_editor(&self) -> bool {
+        !self.dirty() && !self.saving && !self.deleting_note
+    }
     pub fn changed(&mut self) {
         self.last_edit = Instant::now();
         self.autosave_blocked = false;
@@ -207,7 +218,7 @@ impl App {
         self.error = true;
     }
     pub fn save(&mut self) {
-        if self.saving || !self.has_editor {
+        if self.saving || self.deleting_note || !self.has_editor {
             return;
         }
         if let Err(e) = self.editor.validate() {
@@ -218,6 +229,9 @@ impl App {
         self.send(Command::SaveNote(self.editor.clone()));
     }
     pub fn open_note(&mut self, id: i64) {
+        if self.deleting_note {
+            return;
+        }
         if self.dirty() || self.saving {
             self.next_note = Some(id);
             self.save();
@@ -240,11 +254,40 @@ impl App {
         self.focus_title = id == 0;
         self.page = Page::Notes;
         self.versions.clear();
+        self.versions_open = false;
+        self.changed();
+    }
+    pub fn recover_draft(&mut self, mut draft: Note) {
+        if !self.can_replace_editor() {
+            self.fail("Save your current note before recovering another draft");
+            return;
+        }
+        self.baseline = self
+            .workspace
+            .notes
+            .iter()
+            .find(|n| n.id == draft.id)
+            .cloned()
+            .unwrap_or_default();
+        // Recovery is an explicit edit of the current saved revision; its previous content stays in history.
+        draft.revision = self.baseline.revision;
+        draft.updated_at = self.baseline.updated_at.clone();
+        self.editor = draft;
+        self.has_editor = true;
+        self.assistant.selection.clear();
+        self.versions.clear();
+        self.versions_open = false;
+        self.drafts.retain(|n| n.id != self.editor.id);
         self.changed();
     }
     fn events(&mut self, ctx: &egui::Context) {
         while let Ok(event) = self.worker.events.try_recv() {
             match event {
+                Event::FormSaved(form) => self.form_saved(form),
+                Event::FormFailed { form, message } => {
+                    self.pending_forms.remove(&form.kind());
+                    self.fail(message);
+                }
                 Event::Workspace(w) => {
                     self.workspace = w;
                 }
@@ -259,6 +302,7 @@ impl App {
                     if !self.search.is_empty() {
                         self.send(Command::Search(self.search.clone()));
                     }
+                    self.drafts.retain(|draft| draft.id != self.editor.id);
                     // Keep typing performed while the worker saved an older draft.
                     let unchanged = self.editor.title == note.title
                         && self.editor.content == note.content
@@ -281,11 +325,29 @@ impl App {
                     self.timer_workspace = None;
                     self.session_saving = false;
                 }
-                Event::Search(notes) => self.results = Some(notes),
+                Event::Search { query, notes } => {
+                    if query == self.search {
+                        self.results = Some(notes);
+                    }
+                }
                 Event::Drafts(d) => self.drafts = d,
-                Event::Versions(v) => {
-                    self.versions = v;
-                    self.versions_open = true;
+                Event::Trash(notes) => self.trash = notes,
+                Event::NoteDeleted(id) => {
+                    self.deleting_note = false;
+                    if self.editor.id == id {
+                        self.editor = Note::default();
+                        self.baseline = Note::default();
+                        self.has_editor = false;
+                    }
+                    self.selected_shares.remove(&id);
+                    self.results = None;
+                    self.send(Command::Search(self.search.clone()));
+                }
+                Event::Versions { id, notes } => {
+                    if self.has_editor && self.editor.id == id {
+                        self.versions = notes;
+                        self.versions_open = true;
+                    }
                 }
                 Event::DrawingSaved(id) => {
                     self.drawing_id = id;
@@ -293,20 +355,36 @@ impl App {
                     self.info("Board saved");
                 }
                 Event::Info(s) => self.info(s),
-                Event::Error(e) => {
-                    self.session_saving = false;
-                    self.saving = false;
-                    self.autosave_blocked = true;
-                    self.next_note = None;
-                    self.close_after_save = false;
-                    self.fail(e);
+                Event::Error(e) => self.fail(e),
+                Event::CommandFailed { operation, message } => {
+                    use focusflow_application::Operation;
+                    match operation {
+                        Operation::Note => {
+                            self.saving = false;
+                            self.autosave_blocked = true;
+                            self.next_note = None;
+                            self.close_after_save = false;
+                        }
+                        Operation::Draft => self.autosave_blocked = true,
+                        Operation::Session => self.session_saving = false,
+                        Operation::Drawing => {
+                            self.board_inflight = None;
+                        }
+                        Operation::DeleteNote => self.deleting_note = false,
+                        Operation::Other => {}
+                    }
+                    self.fail(message);
                 }
                 Event::Ready => {
                     self.ready = true;
                     self.info("Local workspace ready");
                 }
                 Event::Changes(c) => self.changes = c,
-                Event::ProjectNotes(ids) => self.learning.note_ids = ids,
+                Event::ProjectNotes { workspace, ids } => {
+                    if workspace == self.learning.selected {
+                        self.learning.note_ids = ids;
+                    }
+                }
                 Event::Setting { key, value } => {
                     if let Some(value) = value {
                         if key == "ui.theme"
@@ -404,6 +482,27 @@ impl App {
                     });
                 });
         }
+        if self.trash_open {
+            let mut open = true;
+            egui::Window::new("Trash").open(&mut open).show(ctx, |ui| {
+                ui.label("Notes stay here with their annotations, revisions and workspace links.");
+                if self.trash.is_empty() {
+                    ui.label("Trash is empty");
+                }
+                for note in self.trash.clone() {
+                    ui.horizontal(|ui| {
+                        ui.label(&note.title);
+                        if ui.button("Restore").clicked() {
+                            self.send(Command::RestoreNote {
+                                id: note.id,
+                                revision: note.revision,
+                            });
+                        }
+                    });
+                }
+            });
+            self.trash_open = open;
+        }
         if self.palette {
             egui::Window::new("Commands")
                 .collapsible(false)
@@ -452,6 +551,11 @@ impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.events(ctx);
         if ctx.input(|i| i.viewport().close_requested())
+            && (!self.pending_forms.is_empty() || self.session_saving || self.deleting_note)
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.info("Waiting for pending saves. Close again when saving finishes.");
+        } else if ctx.input(|i| i.viewport().close_requested())
             && !self.allow_close
             && (self.dirty() || self.saving || self.board_dirty)
         {
@@ -491,7 +595,12 @@ impl eframe::App for App {
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.palette = false;
         }
-        if self.dirty() && !self.saving && self.last_draft.elapsed() > Duration::from_millis(750) {
+        if self.dirty()
+            && !self.saving
+            && !self.deleting_note
+            && !self.autosave_blocked
+            && self.last_draft.elapsed() > Duration::from_millis(750)
+        {
             self.send(Command::SaveDraft(self.editor.clone()));
             self.last_draft = Instant::now();
         }

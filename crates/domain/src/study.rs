@@ -1,14 +1,14 @@
 use anyhow::{Result, ensure};
 use chrono::{Duration, NaiveDate};
 use serde::{Deserialize, Serialize};
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Project {
     pub id: String,
     pub name: String,
     pub kind: String,
     pub description: String,
 }
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Reading {
     pub id: String,
     pub workspace_id: String,

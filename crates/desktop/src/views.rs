@@ -44,12 +44,7 @@ impl App {
                 })
                 .clicked()
             {
-                self.send(Command::SaveTask(self.task.clone()));
-                self.task = Task {
-                    priority: "medium".into(),
-                    repeat_type: "none".into(),
-                    ..Default::default()
-                };
+                self.submit_form(focusflow_application::Form::Task(self.task.clone()));
             }
         });
         ui.separator();
@@ -109,7 +104,7 @@ impl App {
                     .hint_text("Answer"),
             );
             if ui.button("Create card").clicked() {
-                self.send(Command::CreateCard {
+                self.submit_form(focusflow_application::Form::Card {
                     question: self.question.clone(),
                     answer: self.answer.clone(),
                     note_id: if self.has_editor && self.editor.id != 0 {
@@ -118,8 +113,6 @@ impl App {
                         None
                     },
                 });
-                self.question.clear();
-                self.answer.clear();
             }
         });
         ui.add_space(20.);
@@ -525,7 +518,7 @@ impl App {
                 }
                 if ui
                     .add_enabled(
-                        !self.dirty() && !self.saving,
+                        self.can_replace_editor() && !self.saving,
                         egui::Button::new("Create note from output"),
                     )
                     .clicked()

@@ -3,6 +3,7 @@ mod assistant;
 mod audio;
 mod connections;
 mod dashboard;
+mod forms;
 mod learning;
 mod notes;
 mod theme;

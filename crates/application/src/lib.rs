@@ -1,4 +1,6 @@
-//! Shared command boundary used by the desktop and CLI. Storage stays on its worker thread.
+mod forms;
+pub use forms::{Form, FormKind};
+// Shared command boundary used by the desktop and CLI. Storage stays on its worker thread.
 use anyhow::{Context, Result, ensure};
 use focusflow_domain::*;
 use focusflow_storage::{Store, write_new_file};
@@ -11,6 +13,7 @@ use std::{
 #[derive(Debug, Clone)]
 pub enum Command {
     Refresh,
+    SubmitForm(Form),
     SaveReminder(Reminder),
     ImportDeadlines {
         scope: String,
@@ -38,6 +41,11 @@ pub enum Command {
     Search(String),
     SaveNote(Note),
     DeleteNote {
+        id: i64,
+        revision: i64,
+    },
+    Trash,
+    RestoreNote {
         id: i64,
         revision: i64,
     },
@@ -77,21 +85,65 @@ pub enum Command {
     GetSetting(String),
     Changes,
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Operation {
+    Note,
+    Draft,
+    Session,
+    Drawing,
+    DeleteNote,
+    Other,
+}
+impl Command {
+    fn operation(&self) -> Operation {
+        match self {
+            Self::SaveNote(_) => Operation::Note,
+            Self::SaveDraft(_) => Operation::Draft,
+            Self::SaveSession { .. } => Operation::Session,
+            Self::SaveDrawing(_) => Operation::Drawing,
+            Self::DeleteNote { .. } => Operation::DeleteNote,
+            _ => Operation::Other,
+        }
+    }
+}
 #[derive(Debug, Clone)]
 pub enum Event {
     Workspace(Workspace),
-    Search(Vec<Note>),
+    FormSaved(Form),
+    FormFailed {
+        form: Form,
+        message: String,
+    },
+    Search {
+        query: String,
+        notes: Vec<Note>,
+    },
     NoteSaved(Note),
+    NoteDeleted(i64),
+    Trash(Vec<Note>),
     DrawingSaved(i64),
     Drafts(Vec<Note>),
-    Versions(Vec<Note>),
-    Setting { key: String, value: Option<String> },
+    Versions {
+        id: i64,
+        notes: Vec<Note>,
+    },
+    Setting {
+        key: String,
+        value: Option<String>,
+    },
     Changes(Vec<Change>),
     Info(String),
     Error(String),
+    CommandFailed {
+        operation: Operation,
+        message: String,
+    },
     Ready,
     SessionSaved,
-    ProjectNotes(Vec<i64>),
+    ProjectNotes {
+        workspace: String,
+        ids: Vec<i64>,
+    },
 }
 pub struct Service {
     store: Store,
@@ -107,6 +159,19 @@ impl Service {
         let mut refresh = true;
         match command {
             Command::Refresh => {}
+            Command::SubmitForm(form) => {
+                // A failed form is acknowledged without clearing unrelated pending saves.
+                return Ok(match self.execute(form.command()) {
+                    Ok(mut events) => {
+                        events.push(Event::FormSaved(form));
+                        events
+                    }
+                    Err(error) => vec![Event::FormFailed {
+                        form,
+                        message: format!("{error:#}"),
+                    }],
+                });
+            }
             Command::SaveReminder(r) => self.store.save_reminder(&r)?,
             Command::ImportDeadlines { scope, items } => {
                 self.store.import_deadlines(&scope, &items)?;
@@ -137,11 +202,13 @@ impl Service {
             Command::CompleteStep { id, completed } => self.store.complete_step(&id, completed)?,
             Command::LinkNote { workspace, note } => self.store.link_note(&workspace, note)?,
             Command::ProjectNotes(workspace) => {
-                events.push(Event::ProjectNotes(self.store.project_notes(&workspace)?));
+                let ids = self.store.project_notes(&workspace)?;
+                events.push(Event::ProjectNotes { workspace, ids });
                 refresh = false;
             }
             Command::Search(q) => {
-                events.push(Event::Search(self.store.notes(&q)?));
+                let notes = self.store.notes(&q)?;
+                events.push(Event::Search { query: q, notes });
                 refresh = false;
             }
             Command::SaveNote(n) => {
@@ -150,10 +217,22 @@ impl Service {
             }
             Command::DeleteNote { id, revision } => {
                 self.store.delete_note(id, revision)?;
+                events.push(Event::NoteDeleted(id));
+                events.push(Event::Drafts(self.store.drafts()?));
+                events.push(Event::Trash(self.store.trashed_notes()?));
                 events.push(Event::Info(
-                    "Note moved to recovery storage; full backups preserve its related records"
-                        .into(),
+                    "Moved to Trash. Related records are preserved.".into(),
                 ));
+            }
+            Command::Trash => {
+                events.push(Event::Trash(self.store.trashed_notes()?));
+                refresh = false;
+            }
+            Command::RestoreNote { id, revision } => {
+                self.store.restore_note(id, revision)?;
+                events.push(Event::Trash(self.store.trashed_notes()?));
+                events.push(Event::Drafts(self.store.drafts()?));
+                events.push(Event::Info("Note restored with its related records".into()));
             }
             Command::SaveDraft(n) => {
                 self.store.save_draft(&n)?;
@@ -216,7 +295,10 @@ impl Service {
                 refresh = false;
             }
             Command::Versions(id) => {
-                events.push(Event::Versions(self.store.versions(id)?));
+                events.push(Event::Versions {
+                    id,
+                    notes: self.store.versions(id)?,
+                });
                 refresh = false;
             }
             Command::SetSetting { key, value } => {
@@ -246,7 +328,7 @@ pub struct Worker {
 }
 impl Worker {
     pub fn spawn(path: PathBuf, wake: impl Fn() + Send + 'static) -> Self {
-        let (commands, rx) = mpsc::channel();
+        let (commands, rx) = mpsc::channel::<Command>();
         let (tx, events) = mpsc::channel();
         thread::spawn(move || {
             let mut service = match Service::open(&path) {
@@ -270,6 +352,7 @@ impl Worker {
             }
             wake();
             while let Ok(command) = rx.recv() {
+                let operation = command.operation();
                 match service.execute(command) {
                     Ok(events) => {
                         for event in events {
@@ -279,7 +362,13 @@ impl Worker {
                         }
                     }
                     Err(e) => {
-                        if tx.send(Event::Error(format!("{e:#}"))).is_err() {
+                        if tx
+                            .send(Event::CommandFailed {
+                                operation,
+                                message: format!("{e:#}"),
+                            })
+                            .is_err()
+                        {
                             return;
                         }
                     }

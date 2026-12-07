@@ -107,7 +107,7 @@ impl App {
             if !self.assistant.output.is_empty(){
                 ui.horizontal_wrapped(|ui|{
                     if ui.button("Copy response").clicked(){ctx.copy_text(self.assistant.output.clone());}
-                    if ui.add_enabled(!self.assistant.running&&!self.dirty()&&!self.saving,egui::Button::new("Save as new note")).clicked(){self.open_note(0);self.editor.title="AI response".into();self.editor.content=self.assistant.output.clone();self.changed();}
+                    if ui.add_enabled(!self.assistant.running&&self.can_replace_editor()&&!self.saving,egui::Button::new("Save as new note")).clicked(){self.open_note(0);self.editor.title="AI response".into();self.editor.content=self.assistant.output.clone();self.changed();}
                 });
                 ui.label(RichText::new("Review generated content before using it.").small().color(ui.visuals().weak_text_color()));
                 egui::ScrollArea::vertical().id_salt("ai_response").show(ui,|ui|{crate::notes::markdown(ui,&self.assistant.output);});

@@ -98,3 +98,62 @@ fn credentials_are_not_in_serialized_settings() {
     assert!(text.contains("CALENDAR_TOKEN"));
     assert!(!text.contains("access_token"));
 }
+
+#[test]
+fn accounts_with_same_calendar_or_school_have_distinct_stable_ids() {
+    for provider in [Provider::Google, Provider::Canvas] {
+        let a = Connection {
+            provider,
+            base_url: "https://school.instructure.com".into(),
+            ..Default::default()
+        };
+        let b = Connection {
+            provider,
+            base_url: a.base_url.clone(),
+            ..Default::default()
+        };
+        assert_ne!(a.scope(), b.scope());
+        let persisted: Connection =
+            serde_json::from_str(&serde_json::to_string(&a).unwrap()).unwrap();
+        assert_eq!(a.scope(), persisted.scope());
+        let data = if provider == Provider::Google {
+            json!({"items":[{"id":"same","summary":"Exam","end":{"date":"2026-12-12"}}]})
+        } else {
+            json!([{"plannable_type":"assignment","plannable_id":7,"plannable_date":"2026-12-12T12:00:00Z","plannable":{"title":"Exam"}}])
+        };
+        let events = |c: &Connection| {
+            fetch(
+                c,
+                "fixture",
+                &mut fixture(vec![Page {
+                    data: data.clone(),
+                    link: None,
+                }]),
+            )
+            .unwrap()
+        };
+        assert_ne!(events(&a)[0].id, events(&b)[0].id);
+        assert_eq!(events(&a)[0].id, events(&persisted)[0].id);
+    }
+}
+#[test]
+fn legacy_profiles_keep_identity_and_canvas_requests_only_incomplete_items() {
+    let mut value = serde_json::to_value(Connection {
+        provider: Provider::Google,
+        ..Default::default()
+    })
+    .unwrap();
+    value.as_object_mut().unwrap().remove("profile_id");
+    let legacy: Connection = serde_json::from_value(value).unwrap();
+    assert_eq!(legacy.scope(), "google:primary");
+    let canvas = Connection {
+        base_url: "https://school.instructure.com".into(),
+        ..Default::default()
+    };
+    let mut t = fixture(vec![Page {
+        data: json!([{"plannable_type":"assignment","plannable_id":1,"planner_override":{"marked_complete":true},"plannable_date":"2026-12-12T12:00:00Z","plannable":{"title":"Already done"}}]),
+        link: None,
+    }]);
+    assert!(fetch(&canvas, "fixture", &mut t).unwrap().is_empty());
+    assert!(t.urls[0].contains("filter=incomplete_items"));
+}

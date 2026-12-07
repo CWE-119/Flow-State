@@ -223,3 +223,26 @@ fn focus_sessions_are_attributed_atomically_and_measured_separately_from_plans()
     assert_eq!(workspace.project_minutes["physics"], 25);
     assert!(workspace.study_steps.is_empty());
 }
+
+#[test]
+fn removing_one_calendar_scope_preserves_a_shared_legacy_event() {
+    let d = tempfile::tempdir().unwrap();
+    let mut store = Store::open(&d.path().join("workspace.db")).unwrap();
+    let item = Deadline {
+        id: "shared".into(),
+        title: "Exam".into(),
+        source: "google".into(),
+        end: "2026-12-12".into(),
+        ..Default::default()
+    };
+    store
+        .import_deadlines("old-account", std::slice::from_ref(&item))
+        .unwrap();
+    store
+        .import_deadlines("other-account", std::slice::from_ref(&item))
+        .unwrap();
+    store.import_deadlines("old-account", &[]).unwrap();
+    assert_eq!(store.deadlines().unwrap().len(), 1);
+    store.import_deadlines("other-account", &[]).unwrap();
+    assert!(store.deadlines().unwrap().is_empty());
+}

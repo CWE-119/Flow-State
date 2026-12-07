@@ -163,6 +163,7 @@ impl App {
                         self.calendar.saved.push(value);
                     }
                     self.save_connections();
+                    self.calendar.editing = Connection::default();
                     self.info("Connection saved. Sync to import deadlines.");
                 }
                 Err(e) => self.fail(e.to_string()),

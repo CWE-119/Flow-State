@@ -41,7 +41,7 @@ pub struct Folder {
     pub name: String,
     pub parent_id: Option<i64>,
 }
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Task {
     pub id: i64,
     pub title: String,
@@ -193,7 +193,7 @@ mod tests {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Reminder {
     pub id: i64,
     pub title: String,

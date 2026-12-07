@@ -6,7 +6,6 @@ use crate::{
 use chrono::{Datelike, Duration as Days, Local, NaiveDate, Utc};
 use eframe::egui::{self, Color32, RichText};
 use focusflow_application::Command;
-use focusflow_domain::*;
 use std::time::{Duration, Instant};
 impl App {
     pub fn cycle_theme(&mut self, ctx: &egui::Context) {
@@ -101,7 +100,7 @@ impl App {
             let title = format!("Daily {}", Local::now().format("%Y-%m-%d"));
             if let Some(n) = self.workspace.notes.iter().find(|n| n.title == title) {
                 self.open_note(n.id);
-            } else if !self.dirty() {
+            } else if self.can_replace_editor() {
                 self.open_note(0);
                 self.editor.title = title;
                 self.editor.content = "## Focus\n- \n\n## Notes\n\n## Tasks\n- [ ] ".into();
@@ -399,8 +398,7 @@ if icon_button(ui,Icon::Theme,"Cycle theme").clicked(){self.cycle_theme(ui.ctx()
                 if icon_button(ui, Icon::Plus, "Add task").clicked()
                     || (response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
                 {
-                    self.send(Command::SaveTask(self.task.clone()));
-                    self.task.title.clear();
+                    self.submit_form(focusflow_application::Form::Task(self.task.clone()));
                 }
                 if icon_button(ui, Icon::Settings, "Task options").clicked() {
                     self.page = Page::Tasks;
@@ -625,9 +623,9 @@ if icon_button(ui,Icon::Theme,"Cycle theme").clicked(){self.cycle_theme(ui.ctx()
                             .hint_text("Details"),
                     );
                     if ui.button("Save reminder").clicked() {
-                        self.send(Command::SaveReminder(self.reminder.clone()));
-                        self.reminder = Reminder::default();
-                        self.reminder_open = false;
+                        self.submit_form(focusflow_application::Form::Reminder(
+                            self.reminder.clone(),
+                        ));
                     }
                 });
             if !open {

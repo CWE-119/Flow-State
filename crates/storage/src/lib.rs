@@ -1,5 +1,6 @@
 //! SQLite boundary. All mutations are transactional and independent of the UI.
 mod learning;
+mod recovery;
 mod transfer;
 use anyhow::{Context, Result, bail, ensure};
 use chrono::{DateTime, Duration, NaiveDate, Utc};
@@ -58,7 +59,7 @@ impl Store {
                 )
                 .optional()?;
             ensure!(
-                version.as_deref() == Some("1"),
+                matches!(version.as_deref(), Some("1" | "2")),
                 "Unsupported native schema version; use a compatible app version"
             );
         }
@@ -103,6 +104,7 @@ impl Store {
         tx.execute_batch("CREATE TABLE IF NOT EXISTS native_settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS native_changes(sequence INTEGER PRIMARY KEY AUTOINCREMENT, entity TEXT NOT NULL, entity_id TEXT NOT NULL, action TEXT NOT NULL, at TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS native_provider_items(scope TEXT NOT NULL, deadline_id TEXT NOT NULL REFERENCES deadlines(id) ON DELETE CASCADE, PRIMARY KEY(scope,deadline_id));
+            CREATE TABLE IF NOT EXISTS native_trash(note_id INTEGER PRIMARY KEY REFERENCES notes(id) ON DELETE CASCADE, deleted_at TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS native_drafts(note_id INTEGER PRIMARY KEY, data TEXT NOT NULL);
             CREATE VIRTUAL TABLE IF NOT EXISTS native_notes_fts USING fts5(title, content, tags, content='notes', content_rowid='id');
             CREATE TRIGGER IF NOT EXISTS native_notes_ai AFTER INSERT ON notes BEGIN INSERT INTO native_notes_fts(rowid,title,content,tags) VALUES(new.id,new.title,new.content,new.tags); END;
@@ -123,7 +125,7 @@ impl Store {
             tx.execute("INSERT INTO native_settings VALUES('fts_ready','true')", [])?;
         }
         tx.execute(
-            "INSERT OR IGNORE INTO native_settings VALUES('schema_version','1')",
+            "INSERT OR REPLACE INTO native_settings VALUES('schema_version','2')",
             [],
         )?;
         tx.commit()?;
@@ -134,13 +136,13 @@ impl Store {
     }
     pub fn note(&self, id: i64) -> Result<Note> {
         Ok(self.db.query_row(
-            &format!("SELECT {NOTE_COLUMNS} FROM notes WHERE id=?1"),
+            &format!("SELECT {NOTE_COLUMNS} FROM notes WHERE id=?1 AND id NOT IN (SELECT note_id FROM native_trash)"),
             [id],
             note,
         )?)
     }
     pub fn notes(&self, query: &str) -> Result<Vec<Note>> {
-        let mut stmt = self.db.prepare(&format!("SELECT {NOTE_COLUMNS} FROM notes WHERE ?1='' OR id IN (SELECT rowid FROM native_notes_fts WHERE native_notes_fts MATCH ?2) ORDER BY pinned DESC, updatedAt DESC, id DESC"))?;
+        let mut stmt = self.db.prepare(&format!("SELECT {NOTE_COLUMNS} FROM notes WHERE id NOT IN (SELECT note_id FROM native_trash) AND (?1='' OR id IN (SELECT rowid FROM native_notes_fts WHERE native_notes_fts MATCH ?2)) ORDER BY pinned DESC, updatedAt DESC, id DESC"))?;
         let terms = query
             .split_whitespace()
             .map(|t| format!("\"{}\"*", t.replace('"', "\"\"")))
@@ -174,7 +176,7 @@ impl Store {
             tx.last_insert_rowid()
         } else {
             let current: i64 =
-                tx.query_row("SELECT revision FROM notes WHERE id=?1", [value.id], |r| {
+                tx.query_row("SELECT revision FROM notes WHERE id=?1 AND id NOT IN (SELECT note_id FROM native_trash)", [value.id], |r| {
                     r.get(0)
                 })?;
             ensure!(
@@ -190,31 +192,6 @@ impl Store {
         tx.commit()?;
         self.note(id)
     }
-    pub fn delete_note(&mut self, id: i64, revision: i64) -> Result<()> {
-        let tx = self.db.transaction()?;
-        ensure!(
-            tx.query_row("SELECT revision FROM notes WHERE id=?1", [id], |r| r
-                .get::<_, i64>(0))?
-                == revision,
-            "Note changed; reload before deleting"
-        );
-        // Keep a recoverable full note in the trash, not just a tombstone.
-        let value = tx.query_row(
-            &format!("SELECT {NOTE_COLUMNS} FROM notes WHERE id=?1"),
-            [id],
-            note,
-        )?;
-        tx.execute(
-            "INSERT OR REPLACE INTO native_settings(key,value) VALUES(?1,?2)",
-            params![format!("trash.note.{id}"), serde_json::to_string(&value)?],
-        )?;
-        tx.execute("DELETE FROM annotations WHERE noteId=?1", [id.to_string()])?;
-        tx.execute("DELETE FROM notes WHERE id=?1", [id])?;
-        tx.execute("DELETE FROM native_drafts WHERE note_id=?1", [id])?;
-        record(&tx, "note", id, "delete")?;
-        tx.commit()?;
-        Ok(())
-    }
     pub fn versions(&self, id: i64) -> Result<Vec<Note>> {
         let mut stmt = self.db.prepare("SELECT noteId,title,COALESCE(content,''),folderId,COALESCE(revision,1),0,'',savedAt FROM note_versions WHERE noteId=?1 ORDER BY id DESC LIMIT 100")?;
         Ok(stmt
@@ -223,6 +200,9 @@ impl Store {
     }
     pub fn save_draft(&self, value: &Note) -> Result<()> {
         ensure!(value.content.len() <= MAX_TEXT, "Draft too large");
+        if value.id != 0 {
+            self.note(value.id)?;
+        }
         self.db.execute(
             "INSERT OR REPLACE INTO native_drafts VALUES(?1,?2)",
             params![value.id, serde_json::to_string(value)?],
@@ -230,7 +210,7 @@ impl Store {
         Ok(())
     }
     pub fn drafts(&self) -> Result<Vec<Note>> {
-        let mut stmt = self.db.prepare("SELECT data FROM native_drafts")?;
+        let mut stmt = self.db.prepare("SELECT data FROM native_drafts WHERE note_id NOT IN (SELECT note_id FROM native_trash)")?;
         stmt.query_map([], |r| r.get::<_, String>(0))?
             .map(|v| Ok(serde_json::from_str(&v?)?))
             .collect()

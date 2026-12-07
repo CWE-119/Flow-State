@@ -67,8 +67,10 @@ Keep these boundaries small. Do not split every screen into a service, add a ser
 
 ## Performance plan
 
-Implemented in this pass:
+Implemented so far:
 
+- Save acknowledgements retain form input on failure and preserve typing during requests; operation-specific failures and selection checks protect concurrent UI work.
+- Recoverable Trash preserves note relationships, and independent calendar profile identities prevent account collisions.
 - Note saves emit a changed-note event rather than reloading all workspace tables.
 - Graph links are parsed once per displayed note rather than compared against every target's body. The view is bounded to 200 nodes; search still covers the library.
 - Audio FFT plans are reused rather than rebuilt per frame. Audio is opt-in.

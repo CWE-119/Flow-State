@@ -56,7 +56,11 @@ impl Store {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         for id in previous {
             if !ids.contains(&id) {
-                tx.execute("DELETE FROM deadlines WHERE id=?1", [id])?;
+                tx.execute(
+                    "DELETE FROM native_provider_items WHERE scope=?1 AND deadline_id=?2",
+                    params![scope, id],
+                )?;
+                tx.execute("DELETE FROM deadlines WHERE id=?1 AND NOT EXISTS(SELECT 1 FROM native_provider_items WHERE deadline_id=?1)", [id])?;
             }
         }
         for item in items {

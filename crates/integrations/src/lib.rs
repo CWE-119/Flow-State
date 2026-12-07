@@ -26,6 +26,8 @@ pub enum GoogleAuth {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Connection {
+    #[serde(default)]
+    pub profile_id: String,
     pub name: String,
     pub provider: Provider,
     pub base_url: String,
@@ -38,6 +40,7 @@ pub struct Connection {
 impl Default for Connection {
     fn default() -> Self {
         Self {
+            profile_id: uuid::Uuid::new_v4().to_string(),
             name: "Canvas LMS".into(),
             provider: Provider::Canvas,
             base_url: String::new(),
@@ -51,12 +54,31 @@ impl Default for Connection {
 }
 impl Connection {
     pub fn scope(&self) -> String {
-        match self.provider {
+        let origin = match self.provider {
             Provider::Canvas => format!("canvas:{}", self.base_url.trim_end_matches('/')),
             Provider::Google => format!("google:{}", self.calendar_id),
+        };
+        if self.profile_id.is_empty() {
+            origin
+        } else {
+            format!("{origin}:profile:{}", self.profile_id)
+        }
+    }
+    fn event_account(&self) -> String {
+        if self.profile_id.is_empty() {
+            match self.provider {
+                Provider::Canvas => self.base_url.trim_end_matches('/').to_owned(),
+                Provider::Google => self.calendar_id.clone(),
+            }
+        } else {
+            self.scope()
         }
     }
     pub fn validate(&self) -> Result<()> {
+        ensure!(
+            self.profile_id.is_empty() || uuid::Uuid::parse_str(&self.profile_id).is_ok(),
+            "Invalid connection identifier"
+        );
         ensure!(
             !self.name.trim().is_empty() && self.name.len() <= 120,
             "Name your connection"
@@ -236,6 +258,7 @@ pub fn fetch(
                 ("start_date", from.as_str()),
                 ("end_date", until.as_str()),
                 ("per_page", "100"),
+                ("filter", "incomplete_items"),
             ]);
             url
         }
@@ -283,6 +306,7 @@ pub fn fetch(
                     if !["assignment", "quiz", "discussion_topic", "calendar_event"].contains(&kind)
                         || item["plannable_id"].is_null()
                         || item["plannable"]["workflow_state"] == "deleted"
+                        || item["planner_override"]["marked_complete"] == true
                     {
                         continue;
                     }
@@ -294,7 +318,7 @@ pub fn fetch(
                     };
                     let id = format!("{}:{kind}:{}", item["course_id"], item["plannable_id"]);
                     Deadline {
-                        id: external_id("canvas", connection.base_url.trim_end_matches('/'), &id),
+                        id: external_id("canvas", &connection.event_account(), &id),
                         source: "canvas".into(),
                         title: limited(
                             item["plannable"]["title"]
@@ -329,7 +353,7 @@ pub fn fetch(
                         continue;
                     };
                     Deadline {
-                        id: external_id("google", &connection.calendar_id, id),
+                        id: external_id("google", &connection.event_account(), id),
                         source: "google".into(),
                         title: limited(item["summary"].as_str().unwrap_or("Untitled event"), 160),
                         context: limited(
