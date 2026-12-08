@@ -423,6 +423,15 @@ impl App {
                     self.timer_workspace = None;
                     self.timer_note = None;
                     self.session_saving = false;
+                    if self.close_after_save
+                        && !self.dirty()
+                        && !self.saving
+                        && !self.board_dirty
+                        && !self.annotations.dirty()
+                    {
+                        self.allow_close = true;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
                 }
                 Event::ProjectResources {
                     workspace,
@@ -491,7 +500,11 @@ impl App {
                             self.close_after_save = false;
                         }
                         Operation::Draft => self.autosave_blocked = true,
-                        Operation::Session => self.session_saving = false,
+                        Operation::Session => {
+                            self.session_saving = false;
+                            // Keep the exit dialog open so the session is not silently dropped.
+                            self.close_after_save = false;
+                        }
                         Operation::Drawing => self.board_save_failed(),
                         Operation::OpenDrawing => self.canvas_ui.opening = false,
                         Operation::DeleteNote => self.deleting_note = false,
@@ -591,15 +604,25 @@ impl App {
                     if self.annotations.dirty() {
                         ui.label("An annotation layer has unsaved changes. Open its note to retry the save or copy the layer.");
                     }
+                    let timer = self.timer_seconds();
+                    if timer > 0 {
+                        ui.label(format!(
+                            "The focus timer has {} min {} s that are not in your history yet.",
+                            timer / 60,
+                            timer % 60
+                        ));
+                    }
                     ui.horizontal(|ui| {
                         if ui
-                            .add_enabled(!self.board_dirty && !self.annotations.dirty(), egui::Button::new("Save note and exit"))
+                            .add_enabled(!self.board_dirty && !self.annotations.dirty(), egui::Button::new("Save and exit"))
                             .clicked()
                         {
                             self.close_after_save = true;
+                            // Sent before the note so its result arrives first; the worker is FIFO.
+                            self.save_timer();
                             if self.dirty() {
                                 self.save();
-                            } else if !self.saving {
+                            } else if !self.saving && !self.session_saving {
                                 self.allow_close = true;
                                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                             }
@@ -664,7 +687,11 @@ impl eframe::App for App {
             self.info("Waiting for pending saves. Close again when saving finishes.");
         } else if ctx.input(|i| i.viewport().close_requested())
             && !self.allow_close
-            && (self.dirty() || self.saving || self.board_dirty || self.annotations.dirty())
+            && (self.dirty()
+                || self.saving
+                || self.board_dirty
+                || self.annotations.dirty()
+                || self.timer_seconds() > 0)
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.want_close = true;
@@ -945,5 +972,63 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(5));
             }
         }
+    }
+
+    #[test]
+    fn closing_with_an_unsaved_focus_timer_asks_and_saves_the_session_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut app = App::new(
+            &eframe::CreationContext::_new_kittest(ctx.clone()),
+            dir.path().join("timer-close.db"),
+        );
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut render = |app: &mut App, close: bool| {
+            let mut input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280., 880.),
+                )),
+                ..Default::default()
+            };
+            if close {
+                input
+                    .viewports
+                    .entry(egui::ViewportId::ROOT)
+                    .or_default()
+                    .events
+                    .push(egui::ViewportEvent::Close);
+            }
+            ctx.run(input, |ctx| app.update(ctx, &mut frame))
+                .viewport_output
+                .remove(&egui::ViewportId::ROOT)
+                .map(|viewport| viewport.commands)
+                .unwrap_or_default()
+        };
+        let started = Instant::now();
+        while !app.ready {
+            assert!(started.elapsed() < Duration::from_secs(5));
+            let _ = render(&mut app, false);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        app.timer_elapsed = Duration::from_secs(25 * 60);
+        let commands = render(&mut app, true);
+        assert!(commands.contains(&egui::ViewportCommand::CancelClose));
+        assert!(app.want_close && !app.allow_close);
+
+        // Equivalent to choosing "Save and exit" with no note open.
+        app.close_after_save = true;
+        app.save_timer();
+        let started = Instant::now();
+        let mut closed = false;
+        while !closed {
+            assert!(started.elapsed() < Duration::from_secs(5));
+            closed = render(&mut app, false).contains(&egui::ViewportCommand::Close);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(app.allow_close && app.timer_elapsed.is_zero());
+        let store = focusflow_storage::Store::open(&dir.path().join("timer-close.db")).unwrap();
+        assert_eq!(store.workspace().unwrap().focus_minutes, 25);
     }
 }
