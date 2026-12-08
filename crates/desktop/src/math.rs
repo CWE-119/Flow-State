@@ -70,6 +70,17 @@ fn render(formula: &Formula) -> anyhow::Result<ColorImage> {
 }
 
 pub fn show(ui: &mut egui::Ui, source: &str, display: bool) {
+    show_fitted(ui, source, display, None);
+}
+
+/// Renders an equation scaled down to fit `max` (default: the available width).
+/// Returns the LaTeX error when the source cannot be rendered.
+pub fn show_fitted(
+    ui: &mut egui::Ui,
+    source: &str,
+    display: bool,
+    max: Option<egui::Vec2>,
+) -> Option<String> {
     let formula = Formula {
         source: source.into(),
         display,
@@ -92,7 +103,7 @@ pub fn show(ui: &mut egui::Ui, source: &str, display: bool) {
                 .clip_rect()
                 .expand(80.)
                 .y_range()
-                .contains(ui.cursor().top())
+                .contains(ui.next_widget_position().y)
         {
             state.active.insert(formula.clone());
             state.in_flight += 1;
@@ -141,7 +152,8 @@ pub fn show(ui: &mut egui::Ui, source: &str, display: bool) {
     match cached {
         Some(Ok(texture)) => {
             let size = texture.size_vec2() / 2.;
-            let fit = (ui.available_width().max(40.) / size.x).min(1.);
+            let max = max.unwrap_or(egui::vec2(ui.available_width().max(40.), f32::INFINITY));
+            let fit = (max.x / size.x).min(max.y / size.y).min(1.);
             let response = ui.add(
                 egui::Image::new(&texture)
                     .fit_to_exact_size(size * fit)
@@ -154,12 +166,18 @@ pub fn show(ui: &mut egui::Ui, source: &str, display: bool) {
                     ui.close();
                 }
             });
+            None
         }
         Some(Err(error)) => {
-            ui.monospace(source).on_hover_text(error);
+            // Like KaTeX, keep the source visible in the error color.
+            let color = ui.visuals().error_fg_color;
+            ui.label(egui::RichText::new(source).monospace().color(color))
+                .on_hover_text(&error);
+            Some(error)
         }
         None => {
             ui.monospace(source);
+            None
         }
     }
 }
@@ -177,5 +195,19 @@ mod tests {
         assert!(image.size[0] > 50 && image.size[1] > 30);
         assert!(image.pixels.iter().any(|p| p.a() > 0));
         assert_eq!(image.pixels[0].a(), 0);
+    }
+
+    #[test]
+    fn every_latex_template_renders_inline_and_as_a_block() {
+        for template in crate::latex::TEMPLATES {
+            for display in [false, true] {
+                super::render(&super::Formula {
+                    source: template.source.into(),
+                    display,
+                    color: super::Color32::BLACK,
+                })
+                .unwrap_or_else(|error| panic!("{} failed: {error}", template.name));
+            }
+        }
     }
 }

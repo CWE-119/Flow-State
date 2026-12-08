@@ -82,6 +82,14 @@ Click a folder to expand or collapse its branch. Right-click a folder to create 
 
 Notes always open as rendered pages. Use **Edit** and **Preview** or Ctrl/Cmd+E to switch modes in the same pane. While editing, the formatting toolbar applies bold, italic, strikethrough, inline code, headings, lists, task lists, quotes, rules, wiki links, links, tables, equations and code blocks to the selection. **Insert** at the end of the toolbar lists every block.
 
+### Equations
+
+Write inline math as `$x^2$` and display math as a `$$` block. Preview renders KaTeX-compatible LaTeX, including matrices, `cases`, `aligned`, `\text`, and `\mathbb`. A formula that cannot be rendered appears in red; hover over it to see the error. Right-click a rendered equation to copy its LaTeX.
+
+**∑** in the Edit toolbar opens the LaTeX template gallery. It includes all of the web editor's templates plus piecewise functions, aligned equations, vectors, and other notation. Search by name or command. Click inserts inline math, while Shift+click or **Insert as block** inserts a `$$` block. Press Enter to insert the first match. Inside an existing equation, a template adds only its command. The first short argument is selected so you can type over it. Typing `/frac` or another template name on a blank line also finds templates.
+
+While the cursor is inside an equation in Edit, a rendered preview appears beside it, and any LaTeX error is shown there. **Outline** jumps to sections. Use `[[Note title]]` for a link, `[[Folder/Note title|label]]` to disambiguate titles, and **Backlinks** to see notes that link to the page. **Note** holds properties, history, recall card creation, capture, copying, and Trash. **Note → Reading focus** hides the workspace chrome. Press Escape or use **Exit focus** to return.
+
 Inline `$…$` and display `$$…$$` math render using RaTeX. The reader also supports highlighted code, Markdown callouts, Mermaid and DBML diagrams. Use **Note → Paper** to choose lined, grid or dot paper. Embedded PNG/JPEG images render locally. HTTPS images have a **Load preview** control, and video links open in the browser. [RaTeX documentation](https://github.com/erweixin/RaTeX)
 
 ### Study templates

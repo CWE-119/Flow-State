@@ -85,6 +85,30 @@ fn capture_pages() {
             capture(&mut harness, &directory, &format!("note{suffix}"));
             harness.state_mut().start_editing();
             capture(&mut harness, &directory, &format!("note-edit{suffix}"));
+
+            let pane = egui::Id::new("note-pane");
+            egui::Popup::open_id(&harness.ctx, pane.with("latex-popup"));
+            capture(&mut harness, &directory, &format!("latex-gallery{suffix}"));
+            egui::Popup::close_id(&harness.ctx, pane.with("latex-popup"));
+
+            // Put the cursor inside the first equation to show the live preview.
+            let content = harness.state().editor.content.clone();
+            if let Some(byte) = content.find('$') {
+                let cursor = content[..byte].chars().count() + 2;
+                let source = pane.with("source");
+                let mut state =
+                    egui::TextEdit::load_state(&harness.ctx, source).unwrap_or_default();
+                state
+                    .cursor
+                    .set_char_range(Some(egui::text::CCursorRange::one(
+                        egui::text::CCursor::new(cursor),
+                    )));
+                state.store(&harness.ctx, source);
+                harness
+                    .ctx
+                    .memory_mut(|memory| memory.request_focus(source));
+                capture(&mut harness, &directory, &format!("latex-preview{suffix}"));
+            }
             harness.state_mut().toggle_note_editing();
         }
     }

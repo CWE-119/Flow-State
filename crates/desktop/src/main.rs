@@ -17,6 +17,7 @@ mod graph;
 mod graphics;
 mod handwriting;
 mod help;
+mod latex;
 mod learning;
 mod math;
 mod notes;

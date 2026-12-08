@@ -23,6 +23,9 @@ pub struct Reader {
     block_query: String,
     block_choice: usize,
     block_trigger: Option<(CCursorRange, String)>,
+    latex_query: String,
+    /// Gallery templates go in a `$$` block instead of inline `$…$`.
+    pub latex_block: bool,
     cached: Option<Arc<Document>>,
     pub collapsed: HashSet<usize>,
     jump: Option<usize>,
@@ -121,7 +124,9 @@ impl Reader {
         self.block_query.clear();
         self.block_choice = 0;
         self.block_trigger = None;
+        self.latex_query.clear();
         egui::Popup::close_id(&self.ctx, pane_id().with("insert-popup"));
+        egui::Popup::close_id(&self.ctx, pane_id().with("latex-popup"));
         let fields = [pane_id().with("title"), pane_id().with("source")];
         let scrolls = [self.edit_scroll.take(), self.preview_scroll.take()];
         self.ctx.data_mut(|data| {
@@ -213,6 +218,7 @@ const MARKDOWN_INSERTS: &[(&str, &str, &str, &str)] = &[
     ("Callout", "\n\n> [!NOTE]\n> ", "Note text", "\n\n"),
     ("Task", "\n- [ ] ", "Task", "\n"),
     ("Equation", "\n\n$$\n", "E = mc^2", "\n$$\n\n"),
+    ("Inline equation", "$", "x^2", "$"),
     ("Code block", "\n\n```\n", "code", "\n```\n\n"),
     (
         "Mermaid diagram",
@@ -233,6 +239,27 @@ const MARKDOWN_INSERTS: &[(&str, &str, &str, &str)] = &[
         " | Value |\n| --- | --- |\n|  |  |\n\n",
     ),
 ];
+
+/// What a toolbar button, the Insert menu, or the LaTeX gallery adds to the note.
+#[derive(Clone, Copy)]
+enum Insert {
+    Markdown {
+        prefix: &'static str,
+        example: &'static str,
+        suffix: &'static str,
+    },
+    /// A LaTeX template. `block: None` uses a block at the start of a line.
+    Latex {
+        source: &'static str,
+        block: Option<bool>,
+    },
+}
+
+fn byte_index(text: &str, character: usize) -> usize {
+    text.char_indices()
+        .nth(character)
+        .map_or(text.len(), |(byte, _)| byte)
+}
 
 fn insert_markdown(
     text: &mut String,
@@ -263,6 +290,67 @@ fn insert_markdown(
     let replacement = format!("{prefix}{body}{suffix}");
     text.replace_range(bytes, &replacement);
     CCursorRange::two(CCursor::new(start), CCursor::new(end))
+}
+
+/// Menus draw inactive widgets without borders; inputs and checkboxes need them.
+fn outline_inputs(ui: &mut egui::Ui) {
+    let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
+    ui.visuals_mut().widgets.inactive.bg_stroke = stroke;
+}
+
+/// One gallery entry: the rendered formula above its name.
+fn latex_tile(
+    ui: &mut egui::Ui,
+    template: &crate::latex::Template,
+    size: egui::Vec2,
+    highlighted: bool,
+) -> egui::Response {
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let background = ui.painter().add(egui::Shape::Noop);
+    if ui.is_rect_visible(rect) {
+        let mut tile = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(rect.shrink2(egui::vec2(6., 5.)))
+                .layout(egui::Layout::top_down(egui::Align::Center)),
+        );
+        tile.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+        let inner = tile.available_width();
+        tile.allocate_ui_with_layout(
+            egui::vec2(inner, 44.),
+            egui::Layout::bottom_up(egui::Align::Center),
+            |ui| {
+                // Display style shows limits and fractions at a legible size.
+                crate::math::show_fitted(ui, template.source, true, Some(egui::vec2(inner, 42.)))
+            },
+        );
+        tile.label(RichText::new(template.name).small());
+    }
+    let response = ui
+        .interact(
+            rect,
+            ui.id().with(("latex-template", template.name)),
+            egui::Sense::click(),
+        )
+        .on_hover_text(format!("${}$", template.source))
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let visuals = ui.visuals();
+    let fill = if response.hovered() || highlighted {
+        visuals.widgets.hovered.weak_bg_fill
+    } else {
+        egui::Color32::TRANSPARENT
+    };
+    let stroke = if highlighted {
+        visuals.widgets.noninteractive.bg_stroke
+    } else {
+        egui::Stroke::NONE
+    };
+    ui.painter()
+        .set(background, egui::Shape::rect_filled(rect, 6, fill));
+    if stroke != egui::Stroke::NONE {
+        ui.painter()
+            .rect_stroke(rect, 6, stroke, egui::StrokeKind::Inside);
+    }
+    response
 }
 
 impl App {
@@ -735,6 +823,12 @@ impl App {
                     ui.scroll_to_rect(cursor, None);
                 }
             }
+            if !blocked
+                && let Some((span, source)) =
+                    crate::latex::math_at(&self.editor.content, range.primary.index)
+            {
+                self.equation_preview(ui, &output, &span, &source);
+            }
             let range = range.as_sorted_char_range();
             self.assistant.selection = self
                 .editor
@@ -777,6 +871,7 @@ impl App {
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .width(220.)
             .show(|ui| {
+                outline_inputs(ui);
                 if !ui.memory(|memory| memory.has_focus(search)) {
                     ui.memory_mut(|memory| memory.request_focus(search));
                 }
@@ -800,10 +895,40 @@ impl App {
                     self.reader.block_choice = 0;
                 }
                 let query = self.reader.block_query.trim().to_lowercase();
-                let options: Vec<_> = MARKDOWN_INSERTS
+                let mut options: Vec<(String, Option<&str>, Insert)> = MARKDOWN_INSERTS
                     .iter()
                     .filter(|(label, _, _, _)| label.to_lowercase().contains(&query))
+                    .map(|&(label, prefix, example, suffix)| {
+                        (
+                            label.to_owned(),
+                            None,
+                            Insert::Markdown {
+                                prefix,
+                                example,
+                                suffix,
+                            },
+                        )
+                    })
                     .collect();
+                if !query.is_empty() {
+                    // LaTeX templates are searchable here too, e.g. `/frac`.
+                    options.extend(
+                        crate::latex::TEMPLATES
+                            .iter()
+                            .filter(|template| template.matches(&query))
+                            .take(20)
+                            .map(|template| {
+                                (
+                                    format!("∑  {}", template.name),
+                                    Some(template.source),
+                                    Insert::Latex {
+                                        source: template.source,
+                                        block: None,
+                                    },
+                                )
+                            }),
+                    );
+                }
                 if options.is_empty() {
                     ui.label(RichText::new("No matching blocks").weak());
                 } else {
@@ -817,15 +942,18 @@ impl App {
                     egui::ScrollArea::vertical()
                         .max_height(294.)
                         .show(ui, |ui| {
-                            for (position, &(label, prefix, example, suffix)) in
+                            for (position, (label, source, insert)) in
                                 options.into_iter().enumerate()
                             {
-                                let response = ui.selectable_label(*index == position, label);
+                                let mut response = ui.selectable_label(*index == position, label);
+                                if let Some(source) = source {
+                                    response = response.on_hover_text(source);
+                                }
                                 if *index == position && (up || down) {
                                     response.scroll_to_me(None);
                                 }
                                 if response.clicked() || (enter && *index == position) {
-                                    selection = Some((prefix, example, suffix));
+                                    selection = Some(insert);
                                     ui.close();
                                 }
                             }
@@ -839,8 +967,8 @@ impl App {
                     }
                 }
             });
-        if let Some((prefix, example, suffix)) = selection {
-            self.apply_markdown_insert(ui.ctx(), source_id, prefix, example, suffix);
+        if let Some(insert) = selection {
+            self.apply_insert(ui.ctx(), source_id, insert);
         } else if !egui::Popup::is_id_open(ui.ctx(), id) {
             self.reader.block_trigger = None;
             if was_open && ui.input(|input| input.key_pressed(egui::Key::Escape)) {
@@ -874,7 +1002,6 @@ impl App {
                 ("[[ ]]", "Note link"),
                 ("Link", "Web link"),
                 ("Table", "Table"),
-                ("∑", "Equation"),
                 ("{ }", "Code block"),
             ],
         ];
@@ -913,6 +1040,7 @@ impl App {
                     }
                 }
             }
+            self.latex_menu(ui, source_id);
             ui.add_space(4.);
             ui.add(egui::Separator::default().vertical().spacing(6.));
             self.note_insert_menu(ui, source_id);
@@ -927,33 +1055,98 @@ impl App {
         &mut self,
         ctx: &egui::Context,
         source_id: egui::Id,
-        prefix: &str,
-        example: &str,
-        suffix: &str,
+        prefix: &'static str,
+        example: &'static str,
+        suffix: &'static str,
     ) {
+        self.apply_insert(
+            ctx,
+            source_id,
+            Insert::Markdown {
+                prefix,
+                example,
+                suffix,
+            },
+        );
+    }
+
+    fn apply_insert(&mut self, ctx: &egui::Context, source_id: egui::Id, insert: Insert) {
         let mut state = egui::TextEdit::load_state(ctx, source_id).unwrap_or_default();
         let mut cursor = state.cursor.char_range().unwrap_or_else(|| {
             CCursorRange::one(CCursor::new(self.editor.content.chars().count()))
         });
         let mut undo = state.undoer();
         undo.add_undo(&(cursor, self.editor.content.clone()));
-        let mut prefix = prefix;
+        let mut triggered = false;
         if let Some((trigger, expected)) = self.reader.block_trigger.take()
             && trigger.slice_str(&self.editor.content) == expected
         {
             let range = trigger.as_sorted_char_range();
-            let from = self
-                .editor
-                .content
-                .char_indices()
-                .nth(range.start)
-                .map_or(self.editor.content.len(), |(byte, _)| byte);
+            let from = byte_index(&self.editor.content, range.start);
             let to = from + expected.len();
             self.editor.content.replace_range(from..to, "");
             cursor = CCursorRange::one(CCursor::new(range.start));
-            prefix = prefix.trim_start_matches('\n');
+            triggered = true;
         }
-        let inserted = insert_markdown(&mut self.editor.content, cursor, prefix, example, suffix);
+        let content = &mut self.editor.content;
+        let (prefix, body, suffix, select) = match insert {
+            Insert::Markdown {
+                prefix,
+                example,
+                suffix,
+            } => {
+                let prefix = if triggered {
+                    prefix.trim_start_matches('\n')
+                } else {
+                    prefix
+                };
+                (prefix.to_owned(), example, suffix.to_owned(), None)
+            }
+            Insert::Latex { source, block } => {
+                // A template replaces the selection rather than wrapping it.
+                let range = cursor.as_sorted_char_range();
+                let at = range.start;
+                content.replace_range(
+                    byte_index(content, range.start)..byte_index(content, range.end),
+                    "",
+                );
+                cursor = CCursorRange::one(CCursor::new(at));
+                let (before, after) = content.split_at(byte_index(content, at));
+                let (prefix, suffix) = if crate::latex::math_at(content, at).is_some() {
+                    // Already inside an equation: add the bare command to it.
+                    (String::new(), String::new())
+                } else if block.unwrap_or(before.is_empty() || before.ends_with('\n')) {
+                    let lead = if before.is_empty() || before.ends_with("\n\n") {
+                        ""
+                    } else if before.ends_with('\n') {
+                        "\n"
+                    } else {
+                        "\n\n"
+                    };
+                    let trail = if after.is_empty() || after.starts_with("\n\n") {
+                        ""
+                    } else if after.starts_with('\n') {
+                        "\n"
+                    } else {
+                        "\n\n"
+                    };
+                    (format!("{lead}$$\n"), format!("\n$${trail}"))
+                } else {
+                    ("$".to_owned(), "$".to_owned())
+                };
+                let length = source.chars().count();
+                let select = crate::latex::placeholder(source).unwrap_or(length..length);
+                (prefix, source, suffix, Some(select))
+            }
+        };
+        let mut inserted = insert_markdown(content, cursor, &prefix, body, &suffix);
+        if let Some(select) = select {
+            let start = inserted.as_sorted_char_range().start;
+            inserted = CCursorRange::two(
+                CCursor::new(start + select.start),
+                CCursor::new(start + select.end),
+            );
+        }
         state.cursor.set_char_range(Some(inserted));
         undo.add_undo(&(inserted, self.editor.content.clone()));
         state.set_undoer(undo);
@@ -961,6 +1154,176 @@ impl App {
         self.changed();
         self.reader.vim.begin_insert();
         self.reader.editing_focus = true;
+    }
+
+    /// The web editor's LaTeX template popover, with rendered previews and search.
+    fn latex_menu(&mut self, ui: &mut egui::Ui, source_id: egui::Id) {
+        let button = ui
+            .add(
+                egui::Button::new("∑")
+                    .frame_when_inactive(false)
+                    .min_size(egui::vec2(28., 26.)),
+            )
+            .on_hover_text("LaTeX templates");
+        let id = pane_id().with("latex-popup");
+        let search = id.with("search");
+        let was_open = egui::Popup::is_id_open(ui.ctx(), id);
+        if button.clicked() && !was_open {
+            self.reader.latex_query.clear();
+        }
+        let mut chosen = None;
+        let width = (ui.ctx().content_rect().width() - 32.).clamp(260., 460.);
+        egui::Popup::menu(&button)
+            .id(id)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .width(width)
+            .show(|ui| {
+                if !was_open {
+                    ui.memory_mut(|memory| memory.request_focus(search));
+                }
+                let (enter, shift_enter) = ui.input_mut(|input| {
+                    (
+                        input.consume_key(egui::Modifiers::NONE, egui::Key::Enter),
+                        input.consume_key(egui::Modifiers::SHIFT, egui::Key::Enter),
+                    )
+                });
+                outline_inputs(ui);
+                ui.label(theme::display("LaTeX templates", 15.));
+                ui.label(
+                    RichText::new(
+                        "Click: inline · Shift+click: block · In an equation: adds the command",
+                    )
+                    .small()
+                    .weak(),
+                );
+                ui.horizontal(|ui| {
+                    ui.add(
+                        crate::widgets::field(&mut self.reader.latex_query)
+                            .id(search)
+                            .hint_text("Search by name or command")
+                            .desired_width(ui.available_width() - 150.)
+                            .char_limit(40),
+                    );
+                    ui.checkbox(&mut self.reader.latex_block, "Insert as block");
+                });
+                let query = self.reader.latex_query.clone();
+                let matches: Vec<&'static crate::latex::Template> = crate::latex::TEMPLATES
+                    .iter()
+                    .filter(|template| template.matches(&query))
+                    .collect();
+                if let Some(first) = matches.first()
+                    && (enter || shift_enter)
+                {
+                    chosen = Some((first.source, shift_enter));
+                    ui.close();
+                }
+                if matches.is_empty() {
+                    ui.label(RichText::new("No matching templates").weak());
+                }
+                let highlight = (!query.trim().is_empty())
+                    .then(|| matches.first().map(|t| t.name))
+                    .flatten();
+                egui::ScrollArea::vertical()
+                    .max_height(360.)
+                    .show(ui, |ui| {
+                        let columns = if ui.available_width() < 400. { 2. } else { 3. };
+                        let width =
+                            ((ui.available_width() - 4. * (columns - 1.)) / columns).floor();
+                        let mut groups: Vec<&str> = Vec::new();
+                        for template in &matches {
+                            if !groups.contains(&template.group) {
+                                groups.push(template.group);
+                            }
+                        }
+                        for group in groups {
+                            ui.add_space(4.);
+                            ui.label(RichText::new(group).small().weak());
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = egui::vec2(4., 4.);
+                                for template in matches.iter().filter(|t| t.group == group) {
+                                    let response = latex_tile(
+                                        ui,
+                                        template,
+                                        egui::vec2(width, 72.),
+                                        highlight == Some(template.name),
+                                    );
+                                    if response.clicked() {
+                                        let shift = ui.input(|input| input.modifiers.shift);
+                                        chosen = Some((template.source, shift));
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        }
+                    });
+            });
+        if let Some((source, shift)) = chosen {
+            self.reader.block_trigger = None;
+            let block = Some(shift || self.reader.latex_block);
+            self.apply_insert(ui.ctx(), source_id, Insert::Latex { source, block });
+        } else if was_open
+            && !egui::Popup::is_id_open(ui.ctx(), id)
+            && ui.input(|input| input.key_pressed(egui::Key::Escape))
+        {
+            self.reader.editing_focus = true;
+        }
+    }
+
+    /// A rendered preview under the equation being edited.
+    fn equation_preview(
+        &self,
+        ui: &egui::Ui,
+        output: &egui::text_edit::TextEditOutput,
+        span: &crate::latex::Span,
+        source: &str,
+    ) {
+        let offset = output.galley_pos.to_vec2();
+        let at = |index: usize| {
+            output
+                .galley
+                .pos_from_cursor(CCursor::new(index))
+                .translate(offset)
+        };
+        let (start, end) = (at(span.outer.start), at(span.outer.end));
+        let clip = ui.clip_rect();
+        if !clip.intersects(start.union(end)) {
+            return;
+        }
+        let below = end.bottom() + 6.;
+        let (position, pivot) = if below + 110. < clip.bottom() {
+            (
+                egui::pos2(output.galley_pos.x, below),
+                egui::Align2::LEFT_TOP,
+            )
+        } else {
+            (
+                egui::pos2(output.galley_pos.x, start.top() - 6.),
+                egui::Align2::LEFT_BOTTOM,
+            )
+        };
+        let width = (clip.width() - 40.).clamp(200., 640.);
+        egui::Area::new(pane_id().with("equation-preview"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(position)
+            .pivot(pivot)
+            .interactable(false)
+            .show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_max_width(width);
+                    if let Some(error) = crate::math::show_fitted(
+                        ui,
+                        source,
+                        span.display,
+                        Some(egui::vec2(width, 240.)),
+                    ) {
+                        ui.label(
+                            RichText::new(error)
+                                .small()
+                                .color(ui.visuals().error_fg_color),
+                        );
+                    }
+                });
+            });
     }
     pub fn show_backlinks(&mut self) {
         self.reader.links_open = true;
@@ -1487,6 +1850,95 @@ mod tests {
         assert!(!app.editor.content.contains('/'));
         assert!(ctx.memory(|memory| memory.has_focus(source)));
         assert_eq!(app.reader.vim.mode_name(), "INSERT");
+    }
+
+    #[test]
+    fn latex_templates_join_equations_select_placeholders_and_form_blocks() {
+        use eframe::App as _;
+        use std::time::{Duration, Instant};
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("latex.db");
+        let note = focusflow_storage::Store::open(&path)
+            .unwrap()
+            .save_note(&Note {
+                title: "Energy".into(),
+                content: "Energy $E = m$ end".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let ctx = egui::Context::default();
+        let mut app = App::new(&eframe::CreationContext::_new_kittest(ctx.clone()), path);
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut render = |app: &mut App| {
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1100., 760.),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| app.update(ctx, &mut frame),
+            );
+        };
+        let started = Instant::now();
+        while !app.ready || app.workspace.notes.is_empty() {
+            assert!(started.elapsed() < Duration::from_secs(5));
+            render(&mut app);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        app.open_note(note.id);
+        app.start_editing();
+        render(&mut app);
+        let source = pane_id().with("source");
+        let select = |from: usize, to: usize| {
+            let mut state = egui::TextEdit::load_state(&ctx, source).unwrap_or_default();
+            state.cursor.set_char_range(Some(CCursorRange::two(
+                CCursor::new(from),
+                CCursor::new(to),
+            )));
+            state.store(&ctx, source);
+        };
+        let selected = |app: &App| {
+            let range = egui::TextEdit::load_state(&ctx, source)
+                .unwrap()
+                .cursor
+                .char_range()
+                .unwrap()
+                .as_sorted_char_range();
+            app.editor
+                .content
+                .chars()
+                .skip(range.start)
+                .take(range.len())
+                .collect::<String>()
+        };
+        let latex = |source: &'static str, block| Insert::Latex { source, block };
+
+        // Inside `$E = m$` the bare command is added, with no nested delimiters.
+        select(13, 13);
+        app.apply_insert(&ctx, source, latex(r"\alpha", Some(true)));
+        assert_eq!(app.editor.content, r"Energy $E = m\alpha$ end");
+
+        // After text, a template becomes inline math with its first argument selected.
+        let end = app.editor.content.chars().count();
+        select(end, end);
+        app.apply_insert(&ctx, source, latex(r"\frac{a}{b}", Some(false)));
+        assert!(app.editor.content.ends_with(r"end$\frac{a}{b}$"));
+        assert_eq!(selected(&app), "a");
+
+        // A block gets its own paragraph.
+        let end = app.editor.content.chars().count();
+        select(end, end);
+        app.apply_insert(&ctx, source, latex(r"\sqrt{x}", Some(true)));
+        assert!(app.editor.content.ends_with("$\n\n$$\n\\sqrt{x}\n$$"));
+        assert_eq!(selected(&app), "x");
+
+        // A selection outside an equation is replaced by the template.
+        select(0, 6);
+        app.apply_insert(&ctx, source, latex(r"\pi", Some(false)));
+        assert!(app.editor.content.starts_with(r"$\pi$ $E = m\alpha$"));
     }
 
     #[test]
