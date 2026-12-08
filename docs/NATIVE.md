@@ -102,6 +102,8 @@ Open **More → Commands & shortcuts**, press F1, or press Ctrl/Cmd+K. Search by
 | --- | --- |
 | Ctrl/Cmd+Shift+D / N / B | Open Focus, Notes, or Canvas |
 | Ctrl/Cmd+B | Toggle the Explorer in Notes or the note graph |
+| Ctrl/Cmd+E | Switch an open note between Edit and Preview |
+| Ctrl/Cmd+/ | Search for a block to insert while editing a note |
 | Ctrl/Cmd+Shift+F | Toggle reading focus in an open note |
 | Ctrl/Cmd+Shift+J / R | Quick-add a task or create a reminder |
 | Ctrl/Cmd+Shift+Space | Start or pause the focus timer |
@@ -110,6 +112,19 @@ Open **More → Commands & shortcuts**, press F1, or press Ctrl/Cmd+K. Search by
 Expand Tasks or Reminders in place using the card’s expand control. Press Escape to collapse it. The timer status appears at the bottom of the workspace while running or paused.
 
 Choose **More → Appearance** to use a bundled workspace palette, follow the system’s light or dark preference, or match Omarchy colors. On Linux, System reads the desktop Settings portal on Wayland and X11. Omarchy reads the active palette under `$XDG_STATE_HOME/omarchy/current/theme/colors.toml` (normally under `~/.local/state`) or the older XDG config location. The app refreshes the chosen desktop appearance automatically and uses your workspace palette when no desktop preference is available. [XDG Settings portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Settings.html) · [Omarchy theme format](https://learn.omacom.io/books/2/pages/92)
+
+### Vim mode and block insertion
+
+Enable **Vim mode in notes** under **Settings → Editor**, then choose **Save Vim settings**. Enter Edit to start in Normal mode. The status bar shows the current mode. Edit the motion and command bindings in the same settings pane. Bindings can be sequences such as `gg` or keys such as `<C-r>` and `<Left>`. Changes are saved in the current workspace.
+
+| Keys | Action |
+| --- | --- |
+| `h j k l`, `w b e`, `0 ^ $`, `gg G` | Move by character, line, word, or document. Use counts such as `3j` or `12G`. |
+| `i a I A o O`, then Esc | Insert text, then return to Normal mode. Ctrl/Cmd+E switches back to Preview. |
+| `v V`, `d c y`, `x` | Select characters or lines, operate over a motion such as `dw`, or repeat an operator for a line such as `dd`. |
+| `p P`, `u`, Ctrl+R | Put yanked or deleted text, undo, and redo. Yank also copies to the system clipboard. |
+
+Type `/` on a blank line or press Ctrl/Cmd+/ in Edit to find headings, tasks, equations, tables, callouts, and other Markdown blocks. Use ↑ or ↓ to choose a match and Enter to insert it. The slash works in Insert mode while Vim is enabled.
 
 ## Drawing canvas
 

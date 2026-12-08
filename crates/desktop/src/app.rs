@@ -214,6 +214,7 @@ impl App {
         app.send(Command::LoadCalendarSettings);
         app.send(Command::GetSetting("continuity.auto".into()));
         app.send(Command::GetSetting("ui.note.paper".into()));
+        app.send(Command::GetSetting(crate::vim::SETTING.into()));
         app.send(Command::GetSetting("ui.updates.auto".into()));
         app
     }
@@ -533,6 +534,11 @@ impl App {
                         if key == "ui.note.paper" {
                             self.reader.paper = crate::reader::Paper::from_key(&value);
                         }
+                        if key == crate::vim::SETTING
+                            && let Err(error) = self.reader.vim.restore(&value)
+                        {
+                            self.fail(error);
+                        }
                         if key == "ui.updates.auto" {
                             self.updates.automatic = value == "true";
                         }
@@ -734,8 +740,15 @@ impl eframe::App for App {
                         },
                     );
                     let timer = self.timer_started.is_some() || !self.timer_elapsed.is_zero();
-                    let status_width =
-                        (ui.available_width() - if timer { 205. } else { 125. }).max(20.);
+                    let vim_mode = (self.page == Page::Notes
+                        && self.has_editor
+                        && self.reader.editing
+                        && self.reader.vim.enabled())
+                    .then(|| self.reader.vim.mode_name());
+                    let status_width = (ui.available_width()
+                        - if timer { 205. } else { 125. }
+                        - if vim_mode.is_some() { 86. } else { 0. })
+                    .max(20.);
                     ui.add_sized(
                         [status_width, 18.],
                         egui::Label::new(RichText::new(&self.status).small())
@@ -749,6 +762,9 @@ impl eframe::App for App {
                     let draft = self.dirty() || self.board_dirty;
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         self.timer_indicator(ui);
+                        if let Some(mode) = vim_mode {
+                            ui.label(RichText::new(mode).monospace().small().weak());
+                        }
                         if pending || draft {
                             ui.label(
                                 RichText::new(if pending {

@@ -72,6 +72,12 @@ impl App {
             Form::Glossary(term) if self.glossary.draft == term => {
                 self.glossary.draft = Default::default()
             }
+            Form::Setting { key, value } if key == crate::vim::SETTING => {
+                if let Err(error) = self.reader.vim.restore(&value) {
+                    self.fail(error);
+                    return;
+                }
+            }
             _ => {}
         }
         self.info("Saved locally");

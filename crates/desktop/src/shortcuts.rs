@@ -7,6 +7,7 @@ pub enum Action {
     NewNote,
     OpenNote,
     Edit,
+    InsertBlock,
     Save,
     Explorer,
     Focus,
@@ -19,6 +20,7 @@ pub enum Action {
     SaveTimer,
     Theme,
     AiConnections,
+    EditorSettings,
     Help,
 }
 
@@ -51,6 +53,7 @@ const COMMANDS: &[Command] = &[
     command(Action::OpenNote, "Open note", CMD, Key::P),
     command(Action::NewNote, "New note", CMD, Key::N),
     command(Action::Edit, "Edit note", CMD, Key::E),
+    command(Action::InsertBlock, "Insert note block", CMD, Key::Slash),
     command(Action::Save, "Save note or canvas", CMD, Key::S),
     command(Action::Explorer, "Toggle Explorer", CMD, Key::B),
     command(Action::Focus, "Toggle reading focus", SHIFT, Key::F),
@@ -75,7 +78,15 @@ const COMMANDS: &[Command] = &[
     menu(Action::Page(Page::Plugins), "Plugins"),
     menu(Action::Page(Page::Settings), "Settings"),
     menu(Action::AiConnections, "AI connections"),
+    menu(Action::EditorSettings, "Vim and editor settings"),
 ];
+
+pub(crate) fn reserves_control_key(key: Key) -> bool {
+    COMMANDS
+        .iter()
+        .filter_map(|command| command.keys)
+        .any(|binding| binding.logical_key == key && binding.modifiers.matches_exact(CMD))
+}
 
 pub fn hint(ctx: &egui::Context, action: Action) -> String {
     COMMANDS
@@ -104,6 +115,12 @@ pub struct CommandPalette {
     query: String,
     focus: bool,
     selected: usize,
+}
+
+impl CommandPalette {
+    pub(crate) fn is_open(&self) -> bool {
+        self.mode.is_some()
+    }
 }
 
 impl App {
@@ -170,6 +187,9 @@ impl App {
             if self.command_palette.mode.take().is_some() {
                 return;
             }
+            if self.keep_vim_focus(ctx) {
+                return;
+            }
             if self.page == Page::Notes && self.reader.editing {
                 self.toggle_note_editing();
             } else if self.page == Page::Notes && self.reader.focus_mode {
@@ -201,6 +221,7 @@ impl App {
             Action::Save if self.page == Page::Canvas => self.save_board(),
             Action::Save => self.save(),
             Action::Edit => self.toggle_note_editing(),
+            Action::InsertBlock => self.open_note_insert(),
             Action::Explorer if matches!(self.page, Page::Notes | Page::Graph) => {
                 let width = ctx.content_rect().width();
                 if self.page == Page::Notes && std::mem::take(&mut self.reader.focus_mode) {
@@ -224,6 +245,10 @@ impl App {
             Action::AiConnections => {
                 self.page = Page::Settings;
                 self.settings_section = crate::views::SettingsSection::Ai;
+            }
+            Action::EditorSettings => {
+                self.page = Page::Settings;
+                self.settings_section = crate::views::SettingsSection::Editor;
             }
             Action::Help => self.help_open = true,
         }

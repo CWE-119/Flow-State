@@ -18,6 +18,7 @@ pub enum FormKind {
     Folder,
     EditFolder,
     Glossary,
+    Setting,
 }
 
 /// Submission snapshots let the UI preserve typing performed while a save is pending.
@@ -49,6 +50,10 @@ pub enum Form {
     },
     EditFolder(Folder),
     Glossary(GlossaryTerm),
+    Setting {
+        key: String,
+        value: String,
+    },
 }
 impl Form {
     pub fn kind(&self) -> FormKind {
@@ -65,6 +70,7 @@ impl Form {
             Self::Folder { .. } => FormKind::Folder,
             Self::EditFolder(_) => FormKind::EditFolder,
             Self::Glossary(_) => FormKind::Glossary,
+            Self::Setting { .. } => FormKind::Setting,
         }
     }
     pub(crate) fn command(&self) -> Command {
@@ -96,6 +102,7 @@ impl Form {
             Self::Folder { name, parent } => Command::CreateFolder { name, parent },
             Self::EditFolder(folder) => Command::UpdateFolder(folder),
             Self::Glossary(term) => Command::SaveGlossaryTerm(term),
+            Self::Setting { key, value } => Command::SetSetting { key, value },
         }
     }
 }

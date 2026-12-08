@@ -11,6 +11,7 @@ use std::{collections::HashSet, sync::Arc};
 #[derive(Default)]
 pub struct Reader {
     ctx: egui::Context,
+    pub(crate) vim: crate::vim::Vim,
     pub editing: bool,
     pub focus_mode: bool,
     pub paper: Paper,
@@ -18,6 +19,10 @@ pub struct Reader {
     editing_focus: bool,
     edit_scroll: Option<egui::Id>,
     preview_scroll: Option<egui::Id>,
+    open_blocks: bool,
+    block_query: String,
+    block_choice: usize,
+    block_trigger: Option<(CCursorRange, String)>,
     cached: Option<Arc<Document>>,
     pub collapsed: HashSet<usize>,
     jump: Option<usize>,
@@ -111,6 +116,12 @@ impl Reader {
     }
     pub fn reset(&mut self, editing: bool) {
         self.invalidate();
+        self.vim.reset();
+        self.open_blocks = false;
+        self.block_query.clear();
+        self.block_choice = 0;
+        self.block_trigger = None;
+        egui::Popup::close_id(&self.ctx, pane_id().with("insert-popup"));
         let fields = [pane_id().with("title"), pane_id().with("source")];
         let scrolls = [self.edit_scroll.take(), self.preview_scroll.take()];
         self.ctx.data_mut(|data| {
@@ -182,7 +193,13 @@ const TEMPLATES: &[Template] = &[
 const MARKDOWN_INSERTS: &[(&str, &str, &str, &str)] = &[
     ("Bold", "**", "text", "**"),
     ("Italic", "*", "text", "*"),
-    ("Heading", "\n\n## ", "Section title", "\n"),
+    ("Heading 1", "\n\n# ", "Title", "\n"),
+    ("Heading 2", "\n\n## ", "Section title", "\n"),
+    ("Heading 3", "\n\n### ", "Subsection", "\n"),
+    ("Bullet list", "\n- ", "Item", "\n"),
+    ("Numbered list", "\n1. ", "Item", "\n"),
+    ("Quote", "\n> ", "Quote", "\n"),
+    ("Divider", "\n\n---\n\n", "", ""),
     ("Note link", "[[", "Note title", "]]"),
     ("Web link", "[", "link text", "](https://example.com)"),
     (
@@ -247,6 +264,34 @@ fn insert_markdown(
 }
 
 impl App {
+    pub(crate) fn keep_vim_focus(&self, ctx: &egui::Context) -> bool {
+        if self.page != Page::Notes
+            || !self.has_editor
+            || !self.reader.editing
+            || !self.reader.vim.enabled()
+        {
+            return false;
+        }
+        let id = pane_id().with("source");
+        ctx.memory_mut(|memory| {
+            if memory.has_focus(id) {
+                true
+            } else if memory.focused().is_none() && memory.had_focus_last_frame(id) {
+                memory.request_focus(id);
+                true
+            } else {
+                false
+            }
+        })
+    }
+
+    pub(crate) fn open_note_insert(&mut self) {
+        if self.page == Page::Notes && self.has_editor && self.reader.editing {
+            self.reader.block_trigger = None;
+            self.reader.open_blocks = true;
+        }
+    }
+
     pub fn toggle_reading_focus(&mut self) {
         if self.page == Page::Notes && self.has_editor {
             self.reader.focus_mode = !self.reader.focus_mode;
@@ -555,6 +600,7 @@ impl App {
             }
             self.reader.editing = true;
             self.reader.editing_focus = true;
+            self.reader.vim.reset();
         }
     }
     pub fn toggle_note_editing(&mut self) {
@@ -566,6 +612,9 @@ impl App {
             return;
         }
         self.reader.editing = false;
+        self.reader.open_blocks = false;
+        self.reader.block_trigger = None;
+        egui::Popup::close_id(&self.reader.ctx, pane_id().with("insert-popup"));
         if self.dirty() || self.editor.id == 0 {
             self.save();
         }
@@ -614,6 +663,12 @@ impl App {
     }
 
     fn note_source(&mut self, ui: &mut egui::Ui, id: egui::Id, height: f32) {
+        let vim_enabled = self.reader.vim.enabled();
+        let blocked = self.command_palette.is_open() || egui::Popup::is_any_open(ui.ctx());
+        let input = self
+            .reader
+            .vim
+            .input(ui.ctx(), id, &mut self.editor.content, blocked);
         let output = egui::TextEdit::multiline(&mut self.editor.content)
             .id(id)
             .font(egui::FontId::monospace(self.font_size))
@@ -622,9 +677,10 @@ impl App {
             .desired_width(f32::INFINITY)
             .desired_rows(1)
             .min_size(egui::vec2(0., height))
+            .cursor_at_end(!vim_enabled)
             .hint_text("Write Markdown…")
             .show(ui);
-        if output.response.changed() {
+        if input.changed || output.response.changed() {
             self.changed();
         }
         if std::mem::take(&mut self.reader.editing_focus) {
@@ -633,6 +689,56 @@ impl App {
         if output.response.has_focus()
             && let Some(range) = output.cursor_range
         {
+            if !blocked
+                && output.response.changed()
+                && self.reader.vim.inserting()
+                && let Some(cursor) = range.single()
+                && ui.input(|input| {
+                    input.events.iter().any(
+                        |event| matches!(event, egui::Event::Text(text) if text.starts_with('/')),
+                    )
+                })
+            {
+                let text = &self.editor.content;
+                let byte = text
+                    .char_indices()
+                    .nth(cursor.index)
+                    .map_or(text.len(), |(byte, _)| byte);
+                let line = text[..byte].rsplit('\n').next().unwrap_or_default();
+                if line.starts_with('/')
+                    && line.len() <= 60
+                    && (byte == text.len() || text[byte..].starts_with(['\n', '\r']))
+                {
+                    let start = CCursor::new(cursor.index - line.chars().count());
+                    self.reader.block_trigger =
+                        Some((CCursorRange::two(start, cursor), line.to_owned()));
+                    self.reader.open_blocks = true;
+                    ui.ctx().request_repaint();
+                }
+            }
+            if vim_enabled {
+                ui.memory_mut(|memory| {
+                    memory.set_focus_lock_filter(
+                        id,
+                        egui::EventFilter {
+                            escape: true,
+                            horizontal_arrows: true,
+                            vertical_arrows: true,
+                            ..Default::default()
+                        },
+                    );
+                });
+                if output.response.clicked() || output.response.drag_started() {
+                    self.reader.vim.mouse_selection();
+                }
+                if input.moved {
+                    let cursor = output
+                        .galley
+                        .pos_from_cursor(range.primary)
+                        .translate(output.galley_pos.to_vec2());
+                    ui.scroll_to_rect(cursor, None);
+                }
+            }
             let range = range.as_sorted_char_range();
             self.assistant.selection = self
                 .editor
@@ -645,33 +751,136 @@ impl App {
     }
 
     fn note_insert_menu(&mut self, ui: &mut egui::Ui, source_id: egui::Id) {
-        ui.menu_button("Insert", |ui| {
-            for &(label, prefix, example, suffix) in MARKDOWN_INSERTS {
-                if ui.button(label).clicked() {
-                    let mut state =
-                        egui::TextEdit::load_state(ui.ctx(), source_id).unwrap_or_default();
-                    let cursor = state.cursor.char_range().unwrap_or_else(|| {
-                        CCursorRange::one(CCursor::new(self.editor.content.chars().count()))
-                    });
-                    let mut undo = state.undoer();
-                    undo.add_undo(&(cursor, self.editor.content.clone()));
-                    let inserted =
-                        insert_markdown(&mut self.editor.content, cursor, prefix, example, suffix);
-                    state.cursor.set_char_range(Some(inserted));
-                    undo.add_undo(&(inserted, self.editor.content.clone()));
-                    state.set_undoer(undo);
-                    state.store(ui.ctx(), source_id);
-                    self.changed();
-                    self.reader.editing_focus = true;
-                    ui.close();
+        let button = ui
+            .button("Insert")
+            .on_hover_text(shortcuts::hint(ui.ctx(), Action::InsertBlock));
+        let id = pane_id().with("insert-popup");
+        let search = id.with("search");
+        let requested = std::mem::take(&mut self.reader.open_blocks);
+        let was_open = egui::Popup::is_id_open(ui.ctx(), id);
+        let opening = requested || (button.clicked() && !was_open);
+        if opening {
+            if !requested {
+                self.reader.block_trigger = None;
+            }
+            self.reader.block_query = self
+                .reader
+                .block_trigger
+                .as_ref()
+                .map_or_else(String::new, |(_, text)| text[1..].to_owned());
+            self.reader.block_choice = 0;
+        }
+        let mut selection = None;
+        egui::Popup::menu(&button)
+            .id(id)
+            .open_memory(if requested {
+                Some(egui::SetOpenCommand::Bool(true))
+            } else {
+                button.clicked().then_some(egui::SetOpenCommand::Toggle)
+            })
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .width(220.)
+            .show(|ui| {
+                if !ui.memory(|memory| memory.has_focus(search)) {
+                    ui.memory_mut(|memory| memory.request_focus(search));
                 }
+                let (up, down, enter) = ui.input_mut(|input| {
+                    (
+                        input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
+                        input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
+                        input.consume_key(egui::Modifiers::NONE, egui::Key::Enter),
+                    )
+                });
+                if ui
+                    .add(
+                        egui::TextEdit::singleline(&mut self.reader.block_query)
+                            .id(search)
+                            .hint_text("Find a block")
+                            .desired_width(f32::INFINITY)
+                            .char_limit(60),
+                    )
+                    .changed()
+                {
+                    self.reader.block_choice = 0;
+                }
+                let query = self.reader.block_query.trim().to_lowercase();
+                let options: Vec<_> = MARKDOWN_INSERTS
+                    .iter()
+                    .filter(|(label, _, _, _)| label.to_lowercase().contains(&query))
+                    .collect();
+                if options.is_empty() {
+                    ui.label(RichText::new("No matching blocks").weak());
+                } else {
+                    let index = &mut self.reader.block_choice;
+                    if up {
+                        *index = index.saturating_sub(1);
+                    } else if down {
+                        *index += 1;
+                    }
+                    *index = (*index).min(options.len() - 1);
+                    egui::ScrollArea::vertical()
+                        .max_height(294.)
+                        .show(ui, |ui| {
+                            for (position, &(label, prefix, example, suffix)) in
+                                options.into_iter().enumerate()
+                            {
+                                let response = ui.selectable_label(*index == position, label);
+                                if *index == position && (up || down) {
+                                    response.scroll_to_me(None);
+                                }
+                                if response.clicked() || (enter && *index == position) {
+                                    selection = Some((prefix, example, suffix));
+                                    ui.close();
+                                }
+                            }
+                        });
+                }
+                if query.is_empty() {
+                    ui.separator();
+                    if ui.button("Capture handwriting").clicked() {
+                        self.handwriting.open = true;
+                        ui.close();
+                    }
+                }
+            });
+        if let Some((prefix, example, suffix)) = selection {
+            let mut state = egui::TextEdit::load_state(ui.ctx(), source_id).unwrap_or_default();
+            let mut cursor = state.cursor.char_range().unwrap_or_else(|| {
+                CCursorRange::one(CCursor::new(self.editor.content.chars().count()))
+            });
+            let mut undo = state.undoer();
+            undo.add_undo(&(cursor, self.editor.content.clone()));
+            let mut prefix = prefix;
+            if let Some((trigger, expected)) = self.reader.block_trigger.take()
+                && trigger.slice_str(&self.editor.content) == expected
+            {
+                let range = trigger.as_sorted_char_range();
+                let from = self
+                    .editor
+                    .content
+                    .char_indices()
+                    .nth(range.start)
+                    .map_or(self.editor.content.len(), |(byte, _)| byte);
+                let to = from + expected.len();
+                self.editor.content.replace_range(from..to, "");
+                cursor = CCursorRange::one(CCursor::new(range.start));
+                prefix = prefix.trim_start_matches('\n');
             }
-            ui.separator();
-            if ui.button("Capture handwriting").clicked() {
-                self.handwriting.open = true;
-                ui.close();
+            let inserted =
+                insert_markdown(&mut self.editor.content, cursor, prefix, example, suffix);
+            state.cursor.set_char_range(Some(inserted));
+            undo.add_undo(&(inserted, self.editor.content.clone()));
+            state.set_undoer(undo);
+            state.store(ui.ctx(), source_id);
+            self.changed();
+            self.reader.vim.begin_insert();
+            self.reader.editing_focus = true;
+        } else if !egui::Popup::is_id_open(ui.ctx(), id) {
+            self.reader.block_trigger = None;
+            if was_open && ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+                self.reader.editing_focus = true;
             }
-        });
+        }
     }
     pub fn show_backlinks(&mut self) {
         self.reader.links_open = true;
@@ -1064,5 +1273,222 @@ mod tests {
         assert!(output.shapes.iter().any(|shape| {
             matches!(&shape.shape, egui::Shape::Text(text) if text.galley.job.text.contains("Before save and after"))
         }));
+    }
+
+    #[test]
+    fn vim_remaps_motions_and_uses_the_existing_note_and_block_editor() {
+        use eframe::App as _;
+        use std::time::{Duration, Instant};
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("vim.db");
+        let content = "alpha βeta gamma\n  second line\nthird line";
+        let note = {
+            let mut store = focusflow_storage::Store::open(&path).unwrap();
+            store
+                .set_setting(
+                    crate::vim::SETTING,
+                    r#"{"enabled":true,"overrides":{"down":"m"}}"#,
+                )
+                .unwrap();
+            store
+                .save_note(&Note {
+                    title: "Physics".into(),
+                    content: content.into(),
+                    ..Default::default()
+                })
+                .unwrap()
+        };
+        let ctx = egui::Context::default();
+        let mut app = App::new(&eframe::CreationContext::_new_kittest(ctx.clone()), path);
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut render = |app: &mut App, events| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1100., 760.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| app.update(ctx, &mut frame),
+            )
+        };
+        let sequence = |text: &str| egui::Event::Text(text.into());
+        let key = |key, modifiers| egui::Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        let started = Instant::now();
+        while !app.ready || !app.reader.vim.enabled() {
+            assert!(started.elapsed() < Duration::from_secs(5));
+            let _ = render(&mut app, vec![]);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        app.open_note(note.id);
+        app.start_editing();
+        let _ = render(&mut app, vec![]);
+        let source = pane_id().with("source");
+        assert!(ctx.memory(|memory| memory.has_focus(source)));
+
+        let _ = render(&mut app, vec![sequence("m")]);
+        let cursor = egui::TextEdit::load_state(&ctx, source)
+            .unwrap()
+            .cursor
+            .char_range()
+            .unwrap();
+        assert_eq!(cursor.primary.index, "alpha βeta gamma\n".chars().count());
+        let _ = render(&mut app, vec![sequence("gg2w")]);
+        let cursor = egui::TextEdit::load_state(&ctx, source)
+            .unwrap()
+            .cursor
+            .char_range()
+            .unwrap();
+        assert_eq!(cursor.primary.index, "alpha βeta ".chars().count());
+
+        let output = render(&mut app, vec![sequence("ggvwy")]);
+        assert!(output.platform_output.commands.iter().any(
+            |command| matches!(command, egui::OutputCommand::CopyText(text) if text == "alpha β"),
+        ));
+        let _ = render(&mut app, vec![sequence("ggdw")]);
+        assert_eq!(app.editor.content, "βeta gamma\n  second line\nthird line");
+        let _ = render(&mut app, vec![sequence("u")]);
+        assert_eq!(app.editor.content, content);
+        let _ = render(
+            &mut app,
+            vec![key(
+                egui::Key::R,
+                egui::Modifiers::CTRL | egui::Modifiers::COMMAND,
+            )],
+        );
+        assert_eq!(app.editor.content, "βeta gamma\n  second line\nthird line");
+
+        let _ = render(
+            &mut app,
+            vec![
+                sequence("ggcwnew"),
+                key(egui::Key::Escape, egui::Modifiers::NONE),
+                sequence("A!"),
+            ],
+        );
+        let _ = render(&mut app, vec![]);
+        assert!(app.reader.editing);
+        assert_eq!(app.reader.vim.mode_name(), "INSERT");
+        assert_eq!(app.editor.content, "new gamma!\n  second line\nthird line");
+
+        let _ = render(
+            &mut app,
+            vec![key(egui::Key::Escape, egui::Modifiers::NONE)],
+        );
+        assert_eq!(app.reader.vim.mode_name(), "NORMAL");
+        let _ = render(&mut app, vec![sequence("o/")]);
+        let _ = render(&mut app, vec![]);
+        assert!(egui::Popup::is_id_open(
+            &ctx,
+            pane_id().with("insert-popup")
+        ));
+        let _ = render(&mut app, vec![sequence("equation")]);
+        assert_eq!(
+            app.reader.block_query,
+            "equation",
+            "block search focus was {:?}",
+            ctx.memory(|memory| memory.focused())
+        );
+        let _ = render(&mut app, vec![key(egui::Key::Enter, egui::Modifiers::NONE)]);
+        assert!(
+            app.editor.content.contains("$$\nE = mc^2\n$$"),
+            "unexpected note content {:?}",
+            app.editor.content
+        );
+        assert!(!app.editor.content.contains('/'));
+        assert!(ctx.memory(|memory| memory.has_focus(source)));
+        assert_eq!(app.reader.vim.mode_name(), "INSERT");
+    }
+
+    #[test]
+    fn block_search_opens_from_the_shortcut_and_escape_returns_to_the_note() {
+        use eframe::App as _;
+        use std::time::{Duration, Instant};
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("blocks.db");
+        let content = "Lab notes";
+        let note = focusflow_storage::Store::open(&path)
+            .unwrap()
+            .save_note(&Note {
+                title: "Blocks".into(),
+                content: content.into(),
+                ..Default::default()
+            })
+            .unwrap();
+        for vim in [false, true] {
+            let ctx = egui::Context::default();
+            let mut app = App::new(
+                &eframe::CreationContext::_new_kittest(ctx.clone()),
+                path.clone(),
+            );
+            let mut frame = eframe::Frame::_new_kittest();
+            let mut render = |app: &mut App, events| {
+                ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1100., 760.),
+                        )),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| app.update(ctx, &mut frame),
+                )
+            };
+            let key = |key, modifiers| egui::Event::Key {
+                key,
+                physical_key: Some(key),
+                pressed: true,
+                repeat: false,
+                modifiers,
+            };
+            let started = Instant::now();
+            while !app.ready || app.workspace.notes.is_empty() {
+                assert!(started.elapsed() < Duration::from_secs(5));
+                let _ = render(&mut app, vec![]);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            if vim {
+                app.reader.vim.restore(r#"{"enabled":true}"#).unwrap();
+            }
+            app.open_note(note.id);
+            app.start_editing();
+            let _ = render(&mut app, vec![]);
+            let source = pane_id().with("source");
+            let popup = pane_id().with("insert-popup");
+            assert!(ctx.memory(|memory| memory.has_focus(source)));
+
+            let _ = render(
+                &mut app,
+                vec![key(egui::Key::Slash, egui::Modifiers::COMMAND)],
+            );
+            let _ = render(&mut app, vec![]);
+            assert!(egui::Popup::is_id_open(&ctx, popup), "vim: {vim}");
+            assert!(ctx.memory(|memory| memory.has_focus(popup.with("search"))));
+
+            let _ = render(
+                &mut app,
+                vec![key(egui::Key::Escape, egui::Modifiers::NONE)],
+            );
+            let _ = render(&mut app, vec![]);
+            assert!(!egui::Popup::is_id_open(&ctx, popup), "vim: {vim}");
+            assert!(app.reader.editing, "Escape left Edit with vim: {vim}");
+            assert_eq!(app.editor.content, content);
+            assert!(
+                ctx.memory(|memory| memory.has_focus(source)),
+                "focus was {:?} with vim: {vim}",
+                ctx.memory(|memory| memory.focused())
+            );
+        }
     }
 }

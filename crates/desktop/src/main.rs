@@ -30,6 +30,7 @@ mod tasks;
 mod theme;
 mod updates;
 mod views;
+mod vim;
 mod widgets;
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};

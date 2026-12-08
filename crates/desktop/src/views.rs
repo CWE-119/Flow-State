@@ -7,6 +7,7 @@ use std::thread;
 pub enum SettingsSection {
     #[default]
     Appearance,
+    Editor,
     Ai,
     Calendars,
     Audio,
@@ -400,6 +401,7 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             for (section, label) in [
                 (SettingsSection::Appearance, "Appearance"),
+                (SettingsSection::Editor, "Editor"),
                 (SettingsSection::Ai, "AI connections"),
                 (SettingsSection::Calendars, "Calendars"),
                 (SettingsSection::Audio, "Audio"),
@@ -416,10 +418,6 @@ impl App {
                     crate::theme::card(ui, 16).show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         self.theme_menu(ui);
-                        ui.horizontal(|ui| {
-                            ui.label("Editor font size");
-                            ui.add(egui::Slider::new(&mut self.font_size, 12.0..=26.0));
-                        });
                         ui.add_space(8.);
                         ui.strong("Workspace database");
                         ui.label(RichText::new(self.path.display().to_string()).small().weak());
@@ -427,6 +425,20 @@ impl App {
                     ui.add_space(10.);
                     if ui.button("Commands & shortcuts").clicked() {
                         self.open_palette(false);
+                    }
+                }
+                SettingsSection::Editor => {
+                    ui.horizontal(|ui| {
+                        ui.label("Editor font size");
+                        ui.add(egui::Slider::new(&mut self.font_size, 12.0..=26.0));
+                    });
+                    ui.separator();
+                    let saving = self.pending_forms.contains(&focusflow_application::FormKind::Setting);
+                    if let Some(value) = self.reader.vim.settings(ui, saving) {
+                        self.submit_form(focusflow_application::Form::Setting {
+                            key: crate::vim::SETTING.into(),
+                            value,
+                        });
                     }
                 }
                 SettingsSection::Ai => self.provider_settings(ui),
