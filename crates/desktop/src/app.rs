@@ -743,10 +743,16 @@ impl eframe::App for App {
         if !reading_focus && matches!(self.page, Page::Notes | Page::Graph) {
             self.notes_sidebar(ctx);
         }
+        let central_margin =
+            if self.page == Page::Home || (self.page == Page::Notes && self.has_editor) {
+                0
+            } else {
+                24
+            };
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
-                    .inner_margin(if self.page == Page::Home { 0 } else { 24 })
+                    .inner_margin(central_margin)
                     .fill(ctx.style().visuals.panel_fill),
             )
             .show(ctx, |ui| {

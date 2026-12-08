@@ -15,6 +15,7 @@ pub struct Reader {
     pub paper: Paper,
     pub templates: bool,
     editing_focus: bool,
+    view_id: u64,
     cached: Option<Arc<Document>>,
     pub collapsed: HashSet<usize>,
     jump: Option<usize>,
@@ -97,6 +98,7 @@ impl Reader {
     }
     pub fn reset(&mut self, editing: bool) {
         self.invalidate();
+        self.view_id = self.view_id.wrapping_add(1);
         self.collapsed.clear();
         self.jump = None;
         self.links_open = false;
@@ -237,21 +239,113 @@ impl App {
             self.reader
                 .document(&self.editor.content, &self.glossary.index)
         });
-        let parent = self.explorer.folder_path(self.editor.folder_id);
-        ui.horizontal_wrapped(|ui| {
-            let path = if parent.is_empty() {
-                "Notes".into()
+        let view = egui::Id::new(("note", self.reader.view_id));
+        let spacing = ui.spacing().item_spacing.y;
+        ui.spacing_mut().item_spacing.y = 0.;
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(20, 10))
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = spacing;
+                self.note_header(ui, view, doc.as_deref());
+            });
+        ui.add(egui::Separator::default().spacing(1.));
+
+        let scroll = egui::ScrollArea::vertical()
+            .id_salt(view.with(self.reader.editing))
+            .min_scrolled_height(0.)
+            .auto_shrink([false, false]);
+        if self.reader.editing {
+            scroll.show_viewport(ui, |ui, viewport| {
+                self.note_source(ui, view.with("source"), viewport.height());
+            });
+            return;
+        }
+
+        let doc = doc.unwrap_or_else(|| {
+            self.reader
+                .document(&self.editor.content, &self.glossary.index)
+        });
+        let note_id = self.editor.id;
+        let jump = self.reader.jump.take().or_else(|| {
+            if self
+                .reader
+                .pending_heading
+                .as_ref()
+                .is_some_and(|(id, _)| *id == note_id)
+            {
+                let (_, anchor) = self.reader.pending_heading.take()?;
+                let anchor = heading_key(&anchor);
+                doc.headings()
+                    .find(|(_, _, title)| heading_key(title) == anchor)
+                    .map(|(index, _, _)| index)
             } else {
-                format!("Notes / {parent}")
-            };
-            let path_width = (ui.available_width() - 200.).max(40.);
-            ui.add_sized(
-                [path_width, 28.],
-                egui::Label::new(RichText::new(path).small().weak())
-                    .halign(egui::Align::Min)
+                None
+            }
+        });
+        let mut link = None;
+        scroll.show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = spacing;
+            egui::Frame::new()
+                .inner_margin(egui::Margin::symmetric(20, 0))
+                .show(ui, |ui| {
+                    reading_column(ui, |ui| {
+                        ui.add_space(16.);
+                        let body = ui.next_widget_position();
+                        let body_width = ui.available_width();
+                        let paper = ui.painter().add(egui::Shape::Noop);
+                        if self.editor.content.trim().is_empty() {
+                            if ui.link("Start writing").clicked() {
+                                self.start_editing();
+                            }
+                        } else {
+                            link = doc.show(ui, &mut self.reader.collapsed, jump, true);
+                        }
+                        if self.annotations.editing {
+                            ui.set_min_height((body.y - ui.min_rect().min.y) + 170.);
+                        }
+                        let body_height =
+                            (ui.cursor().top().max(ui.min_rect().bottom()) - body.y).max(30.);
+                        let rect =
+                            egui::Rect::from_min_size(body, egui::vec2(body_width, body_height));
+                        let paper_ink = theme::surface(
+                            ui.visuals().panel_fill,
+                            ui.visuals().text_color(),
+                            0.08,
+                        );
+                        ui.painter().set(
+                            paper,
+                            self.reader.paper.paint(rect, ui.clip_rect(), paper_ink),
+                        );
+                        self.annotation_overlay(ui, note_id, rect);
+                        ui.add_space(24.);
+                        if self.editor.id != 0 && ui.link("References").clicked() {
+                            self.show_backlinks();
+                        }
+                        ui.add_space(24.);
+                    });
+                });
+        });
+        if let Some(destination) = link {
+            self.follow_note_link(&destination, ui.ctx().content_rect().width());
+            ui.ctx().request_repaint();
+        }
+    }
+
+    fn note_header(&mut self, ui: &mut egui::Ui, view: egui::Id, doc: Option<&Document>) {
+        let parent = self.explorer.folder_path(self.editor.folder_id);
+        if !parent.is_empty() {
+            ui.add(
+                egui::Label::new(RichText::new(format!("Notes / {parent}")).small().weak())
                     .truncate(),
             );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        }
+        let row_height = ui
+            .text_style_height(&egui::TextStyle::Heading)
+            .max(ui.spacing().interact_size.y);
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), row_height),
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
                 ui.menu_button("Note", |ui| {
                     if !self.reader.focus_mode
                         && ui
@@ -282,13 +376,14 @@ impl App {
                 {
                     self.toggle_note_editing();
                 }
-                if self.reader.focus_mode {
-                    if ui.button("Exit focus").on_hover_text("Esc").clicked() {
-                        self.toggle_reading_focus();
-                    }
-                    return;
+                if self.reader.focus_mode && ui.button("Exit focus").on_hover_text("Esc").clicked()
+                {
+                    self.toggle_reading_focus();
                 }
-                if let Some(doc) = &doc
+                if self.reader.editing {
+                    self.note_insert_menu(ui, view.with("source"));
+                } else if !self.reader.focus_mode
+                    && let Some(doc) = doc
                     && doc.headings().next().is_some()
                 {
                     ui.menu_button("Outline", |ui| {
@@ -310,108 +405,45 @@ impl App {
                             });
                     });
                 }
-            });
-        });
-        if self.reader.editing {
-            ui.separator();
-            let height = (ui.available_height() - 110.).max(110.);
-            reading_column(ui, |ui| self.edit_note_inline(ui, height));
-            return;
-        }
-        let doc = doc.unwrap_or_else(|| {
-            self.reader
-                .document(&self.editor.content, &self.glossary.index)
-        });
-        let note_id = self.editor.id;
-        self.annotation_tools(ui, note_id);
-        ui.separator();
-        let jump = self.reader.jump.take().or_else(|| {
-            if self
-                .reader
-                .pending_heading
-                .as_ref()
-                .is_some_and(|(id, _)| *id == note_id)
-            {
-                let (_, anchor) = self.reader.pending_heading.take()?;
-                let anchor = heading_key(&anchor);
-                doc.headings()
-                    .find(|(_, _, title)| heading_key(title) == anchor)
-                    .map(|(index, _, _)| index)
-            } else {
-                None
-            }
-        });
-        let mut link = None;
-        egui::ScrollArea::vertical()
-            .id_salt(("reading-page", self.editor.id))
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                reading_column(ui, |ui| {
-                    ui.add_space(22.);
-                    let size = (ui.available_width() / 11.).clamp(36., 62.);
-                    ui.add(
-                        egui::Label::new(theme::display(&self.editor.title, size))
-                            .wrap()
-                            .selectable(true),
-                    );
-                    if !self.editor.tags.is_empty() || self.editor.pinned || self.editor.important {
-                        ui.horizontal_wrapped(|ui| {
-                            if self.editor.pinned {
-                                ui.label(RichText::new("Pinned").small().weak());
-                            }
-                            if self.editor.important {
-                                ui.label(RichText::new("Important").small().weak());
-                            }
-                            for tag in self
-                                .editor
-                                .tags
-                                .split(',')
-                                .map(str::trim)
-                                .filter(|tag| !tag.is_empty())
-                                .take(12)
-                            {
-                                ui.label(
-                                    RichText::new(format!("#{tag}"))
-                                        .small()
-                                        .color(ui.visuals().hyperlink_color),
-                                );
-                            }
-                        });
-                    }
-                    ui.add_space(14.);
-                    let body = ui.next_widget_position();
-                    let body_width = ui.available_width();
-                    let paper = ui.painter().add(egui::Shape::Noop);
-                    if self.editor.content.trim().is_empty() {
-                        if ui.link("Start writing").clicked() {
-                            self.start_editing();
-                        }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    if self.reader.editing {
+                        self.note_title(ui, view.with("title"));
                     } else {
-                        link = doc.show(ui, &mut self.reader.collapsed, jump, true);
+                        ui.add(
+                            egui::Label::new(RichText::new(&self.editor.title).heading())
+                                .truncate()
+                                .selectable(true),
+                        );
                     }
-                    if self.annotations.editing {
-                        ui.set_min_height((body.y - ui.min_rect().min.y) + 170.);
-                    }
-                    let body_height =
-                        (ui.cursor().top().max(ui.min_rect().bottom()) - body.y).max(30.);
-                    let rect = egui::Rect::from_min_size(body, egui::vec2(body_width, body_height));
-                    let paper_ink =
-                        theme::surface(ui.visuals().panel_fill, ui.visuals().text_color(), 0.08);
-                    ui.painter().set(
-                        paper,
-                        self.reader.paper.paint(rect, ui.clip_rect(), paper_ink),
-                    );
-                    self.annotation_overlay(ui, note_id, rect);
-                    ui.add_space(24.);
-                    if self.editor.id != 0 && ui.link("References").clicked() {
-                        self.show_backlinks();
-                    }
-                    ui.add_space(24.);
                 });
-            });
-        if let Some(destination) = link {
-            self.follow_note_link(&destination, ui.ctx().content_rect().width());
-            ui.ctx().request_repaint();
+            },
+        );
+        if !self.reader.editing {
+            if !self.editor.tags.is_empty() || self.editor.pinned || self.editor.important {
+                ui.horizontal_wrapped(|ui| {
+                    if self.editor.pinned {
+                        ui.label(RichText::new("Pinned").small().weak());
+                    }
+                    if self.editor.important {
+                        ui.label(RichText::new("Important").small().weak());
+                    }
+                    for tag in self
+                        .editor
+                        .tags
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|tag| !tag.is_empty())
+                        .take(12)
+                    {
+                        ui.label(
+                            RichText::new(format!("#{tag}"))
+                                .small()
+                                .color(ui.visuals().hyperlink_color),
+                        );
+                    }
+                });
+            }
+            self.annotation_tools(ui, self.editor.id);
         }
     }
 
@@ -525,94 +557,92 @@ impl App {
             self.backlinks_window(ctx);
         }
     }
-    fn edit_note_inline(&mut self, ui: &mut egui::Ui, height: f32) {
-        let ctx = ui.ctx().clone();
-        let mut changed = false;
+    fn note_title(&mut self, ui: &mut egui::Ui, id: egui::Id) {
         let title = ui.add(
             egui::TextEdit::singleline(&mut self.editor.title)
+                .id(id)
                 .hint_text("Title")
                 .font(egui::TextStyle::Heading)
+                .frame(false)
+                .margin(egui::Margin::ZERO)
                 .desired_width(f32::INFINITY),
         );
-        changed |= title.changed();
+        if title.changed() {
+            self.changed();
+        }
         if std::mem::take(&mut self.focus_title) {
             title.request_focus();
-            let mut state = egui::TextEdit::load_state(&ctx, title.id).unwrap_or_default();
+            let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
             state
                 .cursor
                 .set_char_range(Some(egui::text::CCursorRange::two(
                     egui::text::CCursor::new(0),
                     egui::text::CCursor::new(self.editor.title.chars().count()),
                 )));
-            state.store(&ctx, title.id);
+            state.store(ui.ctx(), id);
             self.reader.editing_focus = false;
         }
-        let source_id = egui::ScrollArea::vertical()
-            .max_height(height)
-            .show(ui, |ui| {
-                let output = egui::TextEdit::multiline(&mut self.editor.content)
-                    .id_salt(("note-source", self.editor.id))
-                    .font(egui::FontId::monospace(self.font_size))
-                    .desired_width(f32::INFINITY)
-                    .desired_rows(11)
-                    .hint_text("Write Markdown…")
-                    .show(ui);
-                changed |= output.response.changed();
-                if std::mem::take(&mut self.reader.editing_focus) {
-                    output.response.request_focus();
-                }
-                if output.response.has_focus()
-                    && let Some(range) = output.cursor_range
-                {
-                    let range = range.as_sorted_char_range();
-                    self.assistant.selection = self
-                        .editor
-                        .content
-                        .chars()
-                        .skip(range.start)
-                        .take(range.len())
-                        .collect();
-                }
-                output.response.id
-            })
-            .inner;
-        ui.horizontal_wrapped(|ui| {
-            ui.menu_button("Insert", |ui| {
-                for &(label, prefix, example, suffix) in MARKDOWN_INSERTS {
-                    if ui.button(label).clicked() {
-                        let mut state =
-                            egui::TextEdit::load_state(&ctx, source_id).unwrap_or_default();
-                        let cursor = state.cursor.char_range().unwrap_or_else(|| {
-                            CCursorRange::one(CCursor::new(self.editor.content.chars().count()))
-                        });
-                        let mut undo = state.undoer();
-                        undo.add_undo(&(cursor, self.editor.content.clone()));
-                        let inserted = insert_markdown(
-                            &mut self.editor.content,
-                            cursor,
-                            prefix,
-                            example,
-                            suffix,
-                        );
-                        state.cursor.set_char_range(Some(inserted));
-                        undo.add_undo(&(inserted, self.editor.content.clone()));
-                        state.set_undoer(undo);
-                        state.store(&ctx, source_id);
-                        changed = true;
-                        self.reader.editing_focus = true;
-                        ui.close();
-                    }
-                }
-                ui.separator();
-                if ui.button("Capture handwriting").clicked() {
-                    self.handwriting.open = true;
-                    ui.close();
-                }
-            });
-        });
-        if changed {
+    }
+
+    fn note_source(&mut self, ui: &mut egui::Ui, id: egui::Id, height: f32) {
+        let output = egui::TextEdit::multiline(&mut self.editor.content)
+            .id(id)
+            .font(egui::FontId::monospace(self.font_size))
+            .frame(false)
+            .margin(egui::Margin::symmetric(20, 12))
+            .desired_width(f32::INFINITY)
+            .desired_rows(1)
+            .min_size(egui::vec2(0., height))
+            .hint_text("Write Markdown…")
+            .show(ui);
+        if output.response.changed() {
             self.changed();
         }
+        if std::mem::take(&mut self.reader.editing_focus) {
+            output.response.request_focus();
+        }
+        if output.response.has_focus()
+            && let Some(range) = output.cursor_range
+        {
+            let range = range.as_sorted_char_range();
+            self.assistant.selection = self
+                .editor
+                .content
+                .chars()
+                .skip(range.start)
+                .take(range.len())
+                .collect();
+        }
+    }
+
+    fn note_insert_menu(&mut self, ui: &mut egui::Ui, source_id: egui::Id) {
+        ui.menu_button("Insert", |ui| {
+            for &(label, prefix, example, suffix) in MARKDOWN_INSERTS {
+                if ui.button(label).clicked() {
+                    let mut state =
+                        egui::TextEdit::load_state(ui.ctx(), source_id).unwrap_or_default();
+                    let cursor = state.cursor.char_range().unwrap_or_else(|| {
+                        CCursorRange::one(CCursor::new(self.editor.content.chars().count()))
+                    });
+                    let mut undo = state.undoer();
+                    undo.add_undo(&(cursor, self.editor.content.clone()));
+                    let inserted =
+                        insert_markdown(&mut self.editor.content, cursor, prefix, example, suffix);
+                    state.cursor.set_char_range(Some(inserted));
+                    undo.add_undo(&(inserted, self.editor.content.clone()));
+                    state.set_undoer(undo);
+                    state.store(ui.ctx(), source_id);
+                    self.changed();
+                    self.reader.editing_focus = true;
+                    ui.close();
+                }
+            }
+            ui.separator();
+            if ui.button("Capture handwriting").clicked() {
+                self.handwriting.open = true;
+                ui.close();
+            }
+        });
     }
     pub fn show_backlinks(&mut self) {
         self.reader.links_open = true;
@@ -868,5 +898,121 @@ mod tests {
         app.open_note(2);
         assert!(!app.reader.editing);
         assert_eq!(app.editor.title, "Practice");
+    }
+
+    #[test]
+    fn note_editor_fills_the_pane_and_keeps_focus_during_first_save() {
+        use eframe::App as _;
+        use std::time::{Duration, Instant};
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("clinical-review.db");
+        let ctx = egui::Context::default();
+        let mut app = App::new(
+            &eframe::CreationContext::_new_kittest(ctx.clone()),
+            path.clone(),
+        );
+        let mut frame = eframe::Frame::_new_kittest();
+        let desktop = egui::vec2(1624., 984.);
+        let mut render = |app: &mut App, size, events| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| app.update(ctx, &mut frame),
+            )
+        };
+        let started = Instant::now();
+        while !app.ready {
+            assert!(started.elapsed() < Duration::from_secs(5));
+            let _ = render(&mut app, desktop, vec![]);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        app.open_note(0);
+        app.editor.title = TEMPLATES[0].name.into();
+        app.editor.content = TEMPLATES[0].text.into();
+        app.changed();
+        let view = egui::Id::new(("note", app.reader.view_id));
+        let source = view.with("source");
+        let title = view.with("title");
+
+        for (size, focus_mode) in [
+            (egui::vec2(1100., 720.), false),
+            (egui::vec2(470., 520.), true),
+            (desktop, true),
+        ] {
+            app.reader.focus_mode = focus_mode;
+            let _ = render(&mut app, size, vec![]);
+            let output = render(&mut app, size, vec![]);
+            let body = ctx.read_response(source).unwrap().interact_rect;
+            let title = ctx.read_response(title).unwrap().rect;
+            assert!(title.bottom() < body.top(), "{title:?} overlaps {body:?}");
+            assert!(body.height() > size.y * 0.65, "{body:?} at {size:?}");
+            assert!((size.y - body.bottom()) < 42., "{body:?} at {size:?}");
+
+            for edge in [body.top(), body.bottom()] {
+                assert!(
+                    output.shapes.iter().any(|shape| {
+                        matches!(&shape.shape, egui::Shape::LineSegment { points, .. }
+                            if points[0].y == points[1].y
+                                && (points[0].y - edge).abs() <= 2.
+                                && (points[0].x - points[1].x).abs() >= body.width() - 2.)
+                    }),
+                    "no divider at {edge} for {body:?}"
+                );
+            }
+        }
+
+        let body = ctx.read_response(source).unwrap().interact_rect;
+        let pos = egui::pos2(body.center().x, body.bottom() - 15.);
+        let pointer_button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let _ = render(
+            &mut app,
+            desktop,
+            vec![egui::Event::PointerMoved(pos), pointer_button(true)],
+        );
+        let _ = render(&mut app, desktop, vec![pointer_button(false)]);
+        assert!(ctx.memory(|memory| memory.has_focus(source)));
+        let _ = render(
+            &mut app,
+            desktop,
+            vec![egui::Event::Text("Before save".into())],
+        );
+        assert!(app.editor.content.ends_with("Before save"));
+
+        app.save();
+        let started = Instant::now();
+        while app.saving {
+            assert!(started.elapsed() < Duration::from_secs(5));
+            let _ = render(&mut app, desktop, vec![]);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(app.editor.id > 0);
+        assert!(ctx.memory(|memory| memory.has_focus(source)));
+        let _ = render(
+            &mut app,
+            desktop,
+            vec![egui::Event::Text(" and after".into())],
+        );
+        assert!(app.editor.content.ends_with("Before save and after"));
+
+        app.toggle_note_editing();
+        let output = render(&mut app, desktop, vec![]);
+        assert!(!app.reader.editing);
+        assert!(output.shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Text(text) if text.galley.job.text == TEMPLATES[0].name
+                && text.pos.y + text.galley.size().y < body.top())
+        }));
+        assert!(output.shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Text(text) if text.galley.job.text.contains("Before save and after"))
+        }));
     }
 }

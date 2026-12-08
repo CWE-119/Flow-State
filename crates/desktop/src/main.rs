@@ -33,7 +33,7 @@ mod views;
 mod widgets;
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 #[derive(Parser)]
 #[command(
     name = "focusflow",
@@ -83,6 +83,19 @@ fn default_path() -> Result<PathBuf> {
             .join("workspace.db"),
     )
 }
+
+fn write_crash_report(path: &Path, details: std::fmt::Arguments<'_>) {
+    let now = chrono::Utc::now();
+    let report = path.with_extension(format!("crash-{}.log", now.format("%Y%m%dT%H%M%S%.3fZ")));
+    let contents = format!(
+        "FocusFlow {} · {now}\n\n{details}\n",
+        env!("CARGO_PKG_VERSION")
+    );
+    if focusflow_storage::write_new_file(&report, contents.as_bytes()).is_ok() {
+        eprintln!("FocusFlow crash report written to {}", report.display());
+    }
+}
+
 fn main() -> Result<()> {
     let args = Args::parse();
     if let Some(Action::Migrate {
@@ -152,6 +165,15 @@ fn main() -> Result<()> {
             focusflow_storage::Store::open(&path)?.backup(&output)?
         }
         None => {
+            let panic_path = path.clone();
+            let default_hook = std::panic::take_hook();
+            std::panic::set_hook(Box::new(move |panic| {
+                default_hook(panic);
+                write_crash_report(
+                    &panic_path,
+                    format_args!("{panic}\n\n{}", std::backtrace::Backtrace::force_capture()),
+                );
+            }));
             let options = eframe::NativeOptions {
                 viewport: eframe::egui::ViewportBuilder::default()
                     .with_title("FocusFlow · Native Workspace")
@@ -159,12 +181,15 @@ fn main() -> Result<()> {
                     .with_min_inner_size([900., 600.]),
                 ..Default::default()
             };
-            eframe::run_native(
+            let result = eframe::run_native(
                 "FocusFlow",
                 options,
-                Box::new(move |cc| Ok(Box::new(app::App::new(cc, path)))),
-            )
-            .map_err(|e| anyhow::anyhow!("Desktop startup failed: {e}"))?;
+                Box::new(|cc| Ok(Box::new(app::App::new(cc, path.clone())))),
+            );
+            if let Err(error) = result {
+                write_crash_report(&path, format_args!("{error:?}"));
+                return Err(anyhow::anyhow!("Desktop failed: {error}"));
+            }
         }
         _ => unreachable!(),
     }
