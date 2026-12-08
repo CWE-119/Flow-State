@@ -338,6 +338,7 @@ mod linux {
         foreground: String,
         accent: Option<String>,
         muted: Option<String>,
+        color1: Option<String>,
         selection: Option<String>,
         selection_background: Option<String>,
         mode: Option<String>,
@@ -375,6 +376,11 @@ mod linux {
                 .and_then(hex)
                 .unwrap_or_else(|| theme::surface(background, accent, 0.28)),
             activity: [0.28, 0.47, 0.7, 1.0].map(|mix| theme::surface(background, accent, mix)),
+            danger: colors
+                .color1
+                .as_deref()
+                .and_then(hex)
+                .unwrap_or(theme::DANGER),
             dark,
         })
     }

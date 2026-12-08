@@ -17,7 +17,7 @@ The Rust app covers daily focus, tasks, reminders, notes, drawing, study and enc
 
 ## Notes and drawing
 
-The native notes pane uses the same Edit and Preview toggle as the web editor. The native dashboard keeps the web dashboard’s two-column structure on wide screens. Typography, spacing, toolbar density, and narrow-screen behavior still need side-by-side visual review.
+The native notes pane uses the same Edit and Preview toggle and formatting toolbar as the web editor. The native dashboard keeps the web dashboard’s two-column structure on wide screens. Dashboard, Tasks, Study, and note pages were compared side by side with the web app on the same data at 1280 and 520 points wide. Native tasks show priority flags, category chips, and relative due dates. Notes show tags as chips and render tables with borders, centered equations, and Obsidian-style callouts such as `> [!tip] Title`. The web preview drops those callouts. Native Notes keeps a folder tree instead of the web’s separate folder and note list columns.
 
 | React workflow | Rust coverage and remaining work |
 | --- | --- |

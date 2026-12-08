@@ -10,7 +10,7 @@ impl App {
             .changed();
         changed |= ui
             .add(
-                egui::TextEdit::singleline(&mut self.editor.tags)
+                crate::widgets::field(&mut self.editor.tags)
                     .hint_text("Tags, separated by commas")
                     .desired_width(220.),
             )
@@ -279,7 +279,7 @@ impl App {
         });
         if ui
             .add(
-                egui::TextEdit::singleline(&mut self.editor.title)
+                crate::widgets::field(&mut self.editor.title)
                     .font(egui::TextStyle::Heading)
                     .desired_width(f32::INFINITY),
             )

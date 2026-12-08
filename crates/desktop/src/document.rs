@@ -28,6 +28,8 @@ enum Link {
 #[derive(Debug)]
 enum Block {
     Paragraph(Vec<Ink>),
+    /// A list item line; consecutive items render tighter than paragraphs.
+    Item(Vec<Ink>),
     Heading {
         title: String,
         level: u8,
@@ -39,7 +41,8 @@ enum Block {
     },
     Math(String),
     Table(Vec<Vec<Vec<Ink>>>),
-    Quote(Option<BlockQuoteKind>, Vec<Ink>),
+    /// Kind, custom callout title and body.
+    Quote(Option<BlockQuoteKind>, Option<String>, Vec<Ink>),
     Video(String),
     Rule,
 }
@@ -61,6 +64,8 @@ struct Build {
     strong: usize,
     strike: usize,
     quotes: Vec<Option<BlockQuoteKind>>,
+    /// Header of an Obsidian-style callout (`> [!tip] Title`) in the open quote.
+    callout: Option<(BlockQuoteKind, Option<String>)>,
     lists: Vec<Option<u64>>,
     image: Option<(String, String)>,
     video_tag_open: bool,
@@ -86,14 +91,31 @@ impl Build {
         if self.line.is_empty() || self.table.is_some() {
             return;
         }
-        let line = std::mem::take(&mut self.line);
-        self.document
-            .blocks
-            .push(if let Some(kind) = self.quotes.last_mut() {
-                Block::Quote(kind.take(), line)
-            } else {
-                Block::Paragraph(line)
-            });
+        let mut line = std::mem::take(&mut self.line);
+        let block = if let Some(kind) = self.quotes.last_mut() {
+            let mut kind = kind.take();
+            let mut title = None;
+            if kind.is_none()
+                && let Some((callout, header)) = self.callout.take().or_else(|| {
+                    // A callout with only a header line has no soft break.
+                    let header = callout_header(&line)?;
+                    line.clear();
+                    Some(header)
+                })
+            {
+                kind = Some(callout);
+                title = header;
+            }
+            if line.is_empty() && kind.is_none() {
+                return;
+            }
+            Block::Quote(kind, title, line)
+        } else if self.lists.is_empty() {
+            Block::Paragraph(line)
+        } else {
+            Block::Item(line)
+        };
+        self.document.blocks.push(block);
     }
     fn consume(&mut self, event: Event<'_>) {
         match event {
@@ -183,6 +205,11 @@ impl Build {
                 }
                 TagEnd::BlockQuote(_) => {
                     self.paragraph();
+                    if let Some((kind, title)) = self.callout.take() {
+                        self.document
+                            .blocks
+                            .push(Block::Quote(Some(kind), title, Vec::new()));
+                    }
                     self.quotes.pop();
                 }
                 TagEnd::Emphasis => self.emph = self.emph.saturating_sub(1),
@@ -230,7 +257,18 @@ impl Build {
                 self.paragraph();
                 self.document.blocks.push(Block::Math(value.into_string()));
             }
-            Event::SoftBreak => self.text(" ", false),
+            Event::SoftBreak => {
+                if !self.quotes.is_empty()
+                    && self.callout.is_none()
+                    && self.quotes.last().is_some_and(Option::is_none)
+                    && let Some(header) = callout_header(&self.line)
+                {
+                    self.callout = Some(header);
+                    self.line.clear();
+                } else {
+                    self.text(" ", false);
+                }
+            }
             Event::HardBreak => self.text("\n", false),
             Event::Rule => {
                 self.paragraph();
@@ -260,6 +298,47 @@ fn video_source(html: &str) -> Option<&str> {
         .get(1)
         .or_else(|| matches.get(2))
         .map(|url| url.as_str())
+}
+
+/// Parse an Obsidian callout header such as `[!tip] Exam shortcut`.
+fn callout_header(line: &[Ink]) -> Option<(BlockQuoteKind, Option<String>)> {
+    let mut text = String::new();
+    for ink in line {
+        match ink {
+            Ink::Text { value, .. } | Ink::Math(value) => text.push_str(value),
+            Ink::Picture { .. } => return None,
+        }
+    }
+    let rest = text.trim_start().strip_prefix("[!")?;
+    let (name, title) = rest.split_once(']')?;
+    let name = name
+        .trim()
+        .trim_end_matches(['+', '-'])
+        .to_ascii_lowercase();
+    if name.is_empty() || !name.chars().all(|ch| ch.is_ascii_alphabetic()) {
+        return None;
+    }
+    let kind = match name.as_str() {
+        "tip" | "hint" | "success" | "check" | "done" => BlockQuoteKind::Tip,
+        "important" => BlockQuoteKind::Important,
+        "warning" | "attention" | "question" | "help" | "faq" => BlockQuoteKind::Warning,
+        "caution" | "danger" | "error" | "failure" | "fail" | "missing" | "bug" => {
+            BlockQuoteKind::Caution
+        }
+        _ => BlockQuoteKind::Note,
+    };
+    let title = title.trim().trim_start_matches(['+', '-']).trim();
+    Some((kind, (!title.is_empty()).then(|| title.to_owned())))
+}
+
+fn callout_style(kind: BlockQuoteKind) -> (&'static str, Color32) {
+    match kind {
+        BlockQuoteKind::Note => ("Note", Color32::from_rgb(59, 130, 246)),
+        BlockQuoteKind::Tip => ("Tip", Color32::from_rgb(22, 163, 74)),
+        BlockQuoteKind::Important => ("Important", Color32::from_rgb(139, 92, 246)),
+        BlockQuoteKind::Warning => ("Warning", Color32::from_rgb(217, 119, 6)),
+        BlockQuoteKind::Caution => ("Caution", Color32::from_rgb(220, 38, 38)),
+    }
 }
 
 pub fn band(
@@ -303,7 +382,11 @@ pub fn band(
         )
         .allocate(ui);
     if layout.response.hovered() || layout.response.has_focus() {
-        layout.frame.fill = crate::theme::surface(fill, ui.visuals().text_color(), 0.08);
+        layout.frame.fill = if tone.is_some() {
+            crate::theme::surface(fill, ui.visuals().text_color(), 0.08)
+        } else {
+            ui.visuals().faint_bg_color
+        };
     }
     let response = layout.paint(ui).response;
     if let Some(collapsed) = collapsed {
@@ -401,7 +484,9 @@ impl Document {
         }
         for block in &mut self.blocks {
             match block {
-                Block::Paragraph(line) | Block::Quote(_, line) => annotate(line, glossary),
+                Block::Paragraph(line) | Block::Item(line) | Block::Quote(_, _, line) => {
+                    annotate(line, glossary)
+                }
                 Block::Table(rows) => rows
                     .iter_mut()
                     .flatten()
@@ -441,8 +526,13 @@ impl Document {
                         band(
                             ui,
                             title,
-                            (*level <= 2).then_some(index),
-                            if *level <= 2 { 22. } else { 18. },
+                            None,
+                            match level {
+                                1 => 27.,
+                                2 => 22.,
+                                3 => 19.,
+                                _ => 17.,
+                            },
                             Some(closed),
                         )
                     } else {
@@ -465,29 +555,66 @@ impl Document {
                     }
                 }
                 Block::Paragraph(line) => inline(ui, line, &mut target),
-                Block::Quote(kind, line) => {
-                    egui::Frame::new()
-                        .inner_margin(12)
-                        .fill(ui.visuals().faint_bg_color)
+                Block::Item(line) => {
+                    if index > 0 && matches!(self.blocks[index - 1], Block::Item(_)) {
+                        // Sit list items about as close as the web preview does.
+                        ui.add_space(4. - ui.spacing().item_spacing.y);
+                    }
+                    inline(ui, line, &mut target)
+                }
+                Block::Quote(kind, title, line) => {
+                    let style = kind.map(callout_style);
+                    let bar = style.map_or(
+                        ui.visuals().widgets.noninteractive.bg_stroke.color,
+                        |(_, color)| color,
+                    );
+                    let fill = style.map_or(Color32::TRANSPARENT, |(_, color)| {
+                        crate::theme::surface(ui.visuals().panel_fill, color, 0.07)
+                    });
+                    let response = egui::Frame::new()
+                        .inner_margin(egui::Margin {
+                            left: 16,
+                            right: 12,
+                            top: 10,
+                            bottom: 10,
+                        })
+                        .fill(fill)
                         .corner_radius(4)
                         .show(ui, |ui| {
-                            if let Some(kind) = kind {
-                                let title = match kind {
-                                    BlockQuoteKind::Note => "Note",
-                                    BlockQuoteKind::Tip => "Tip",
-                                    BlockQuoteKind::Important => "Important",
-                                    BlockQuoteKind::Warning => "Warning",
-                                    BlockQuoteKind::Caution => "Caution",
-                                };
-                                ui.set_width(ui.available_width());
+                            ui.set_width(ui.available_width());
+                            if let Some((name, color)) = style {
                                 ui.label(
-                                    RichText::new(title)
-                                        .strong()
-                                        .color(ui.visuals().hyperlink_color),
+                                    RichText::new(title.as_deref().unwrap_or(name))
+                                        .font(egui::FontId::new(
+                                            16.,
+                                            egui::FontFamily::Name("Display".into()),
+                                        ))
+                                        .color(crate::theme::surface(
+                                            color,
+                                            ui.visuals().text_color(),
+                                            0.25,
+                                        )),
                                 );
                             }
-                            inline(ui, line, &mut target);
-                        });
+                            if !line.is_empty() {
+                                inline(ui, line, &mut target);
+                            }
+                        })
+                        .response;
+                    let rect = response.rect;
+                    ui.painter().rect_filled(
+                        egui::Rect::from_min_max(
+                            rect.min,
+                            egui::pos2(rect.left() + 3., rect.bottom()),
+                        ),
+                        egui::CornerRadius {
+                            nw: 4,
+                            sw: 4,
+                            ne: 0,
+                            se: 0,
+                        },
+                        bar,
+                    );
                 }
                 Block::Video(source) => {
                     ui.hyperlink_to("Play video in browser", source);
@@ -526,34 +653,10 @@ impl Document {
                                 });
                         });
                 }
-                Block::Math(value) => crate::math::show(ui, value, true),
-                Block::Table(rows) => {
-                    let columns = rows.first().map_or(1, |row| row.len().max(1));
-                    let gap = 18.;
-                    let cell_width = ((ui.available_width() + gap) / columns as f32 - gap).max(98.);
-                    egui::ScrollArea::horizontal()
-                        .id_salt(("reading-table", index))
-                        .show(ui, |ui| {
-                            egui::Grid::new(("table", index))
-                                .num_columns(columns)
-                                .min_col_width(cell_width)
-                                .max_col_width(cell_width)
-                                .striped(true)
-                                .spacing([gap, 8.])
-                                .show(ui, |ui| {
-                                    for row in rows {
-                                        for cell in row {
-                                            ui.allocate_ui_with_layout(
-                                                egui::vec2(cell_width, 0.),
-                                                egui::Layout::top_down(egui::Align::Min),
-                                                |ui| inline(ui, cell, &mut target),
-                                            );
-                                        }
-                                        ui.end_row();
-                                    }
-                                });
-                        });
+                Block::Math(value) => {
+                    ui.vertical_centered(|ui| crate::math::show(ui, value, true));
                 }
+                Block::Table(rows) => table(ui, rows, index, &mut target),
                 Block::Rule => {
                     ui.separator();
                 }
@@ -562,6 +665,84 @@ impl Document {
         }
         target
     }
+}
+
+/// A bordered table with a header row, like the web preview.
+fn table(ui: &mut egui::Ui, rows: &[Vec<Vec<Ink>>], index: usize, target: &mut Option<String>) {
+    let columns = rows.iter().map(Vec::len).max().unwrap_or(1).max(1);
+    let cell_width = (ui.available_width() / columns as f32).floor().max(110.);
+    let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
+    let header_fill = ui.visuals().faint_bg_color;
+    egui::ScrollArea::horizontal()
+        .id_salt(("reading-table", index))
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+            let left = ui.cursor().left();
+            let mut edges = vec![ui.cursor().top()];
+            let background = ui.painter().add(egui::Shape::Noop);
+            for (row_index, row) in rows.iter().enumerate() {
+                let header = row_index == 0;
+                let response = ui.horizontal_top(|ui| {
+                    for column in 0..columns {
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(cell_width, 0.),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                egui::Frame::new()
+                                    .inner_margin(egui::Margin::symmetric(12, 8))
+                                    .show(ui, |ui| {
+                                        ui.set_width(cell_width - 24.);
+                                        ui.spacing_mut().item_spacing = egui::vec2(0., 4.);
+                                        let Some(cell) = row.get(column) else {
+                                            return;
+                                        };
+                                        if header {
+                                            let bold: Vec<_> = cell
+                                                .iter()
+                                                .cloned()
+                                                .map(|mut ink| {
+                                                    if let Ink::Text { strong, .. } = &mut ink {
+                                                        *strong = true;
+                                                    }
+                                                    ink
+                                                })
+                                                .collect();
+                                            inline(ui, &bold, target);
+                                        } else {
+                                            inline(ui, cell, target);
+                                        }
+                                    });
+                            },
+                        );
+                    }
+                });
+                edges.push(response.response.rect.bottom());
+            }
+            let right = left + cell_width * columns as f32;
+            let top = edges[0];
+            let bottom = *edges.last().unwrap_or(&top);
+            if rows.len() > 1 {
+                ui.painter().set(
+                    background,
+                    egui::Shape::rect_filled(
+                        egui::Rect::from_min_max(
+                            egui::pos2(left, top),
+                            egui::pos2(right, edges[1]),
+                        ),
+                        0.,
+                        header_fill,
+                    ),
+                );
+            }
+            let painter = ui.painter();
+            for y in &edges {
+                painter.hline(left..=right, *y, stroke);
+            }
+            for column in 0..=columns {
+                painter.vline(left + cell_width * column as f32, top..=bottom, stroke);
+            }
+        });
+    ui.add_space(4.);
 }
 
 fn inline(ui: &mut egui::Ui, line: &[Ink], target: &mut Option<String>) {
@@ -653,11 +834,15 @@ fn inline(ui: &mut egui::Ui, line: &[Ink], target: &mut Option<String>) {
                 } => {
                     let mut text = RichText::new(value).font(if *code {
                         egui::FontId::monospace(15.)
+                    } else if *strong {
+                        // Inter ships as one weight; the display face carries bold text.
+                        egui::FontId::new(16., egui::FontFamily::Name("Display".into()))
                     } else {
                         font.clone()
                     });
-                    if *strong {
-                        text = text.strong();
+                    if link.is_some() {
+                        // Links share the body color in some palettes; underline them as the web does.
+                        text = text.underline();
                     }
                     if *emphasis {
                         text = text.italics();
@@ -704,7 +889,7 @@ mod tests {
             "> [!TIP]\n> Show your work.\n\n<video src=\"https://example.com/lab.mp4\" controls></video>\n",
         );
         assert!(
-            matches!(document.blocks.as_slice(), [Block::Quote(Some(BlockQuoteKind::Tip), _), Block::Video(url)] if url == "https://example.com/lab.mp4"),
+            matches!(document.blocks.as_slice(), [Block::Quote(Some(BlockQuoteKind::Tip), None, _), Block::Video(url)] if url == "https://example.com/lab.mp4"),
             "{:?}",
             document.blocks
         );
@@ -714,6 +899,7 @@ mod tests {
     #[test]
     fn table_keeps_measurement_labels_and_values_on_a_single_line() {
         let context = egui::Context::default();
+        crate::theme::install_fonts(&context);
         let doc = Document::parse(
             "| Trial | Length (m) | Period (s) |\n| --- | --- | --- |\n| A | 0.25 | 1.00 |",
         );

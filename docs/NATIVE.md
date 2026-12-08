@@ -12,6 +12,14 @@ cargo fmt --all -- --check
 cargo run -p focusflow-desktop -- smoke
 ```
 
+To compare pages with the web app, render them offscreen from a disposable copy of a workspace. The test writes PNGs at 1280 and 520 points wide and opens the named note in Preview and Edit:
+
+```sh
+FOCUSFLOW_SCREENSHOT_DB=/tmp/copy.db FOCUSFLOW_SCREENSHOT_DIR=/tmp/shots \
+FOCUSFLOW_SCREENSHOT_NOTE="Note title" \
+  cargo test -p focusflow-desktop --locked capture_pages -- --ignored
+```
+
 Use Rust 1.92 or newer (required by the locked dependency set). This checkout is validated on Rust 1.99.1; the lower declared toolchain compatibility has not been tested. Linux builds need the usual native windowing/graphics dependencies and ALSA development libraries for optional audio input. No microphone is opened until Start is selected.
 
 ## Migrate safely
@@ -39,6 +47,8 @@ Migration uses SQLite backup, validates table counts and database integrity, and
 - Explicit WebAssembly text-transform plugins with output preview and bounded execution.
 
 ## Plan and review a study week
+
+**Study → Workspaces** lists course and research workspaces beside the create and edit form. Select one to see its linked notes, or use **Edit** to change its name, kind, or description.
 
 Open **Study → Study plan** to see the next suggested action. It prioritizes unfinished blocks due today or earlier, then due recall cards, then upcoming study. Filter by workspace to follow one course or project.
 
@@ -70,7 +80,7 @@ Load `examples/plugins/ascii-uppercase/plugin.json` in Plugins. Its WAT module t
 
 Click a folder to expand or collapse its branch. Right-click a folder to create a note or subfolder inside it. Search retains the folder path for each matching note. Use the arrow keys to navigate a focused tree and Enter to open a note. Ctrl/Cmd+P opens a note by title, and Ctrl/Cmd+B hides or shows the Explorer.
 
-Notes always open as rendered pages. Use **Edit** and **Preview** or Ctrl/Cmd+E to switch modes in the same pane. While editing, **Insert** formats your selection or adds Markdown for a link, equation, table, or other block. **Outline** jumps to sections. Use `[[Note title]]` for a link, `[[Folder/Note title|label]]` to disambiguate titles, and **Backlinks** to see notes that link to the page. **Note** holds properties, history, recall card creation, capture, copying, and Trash. **Note → Reading focus** hides the workspace chrome. Press Escape or use **Exit focus** to return.
+Notes always open as rendered pages. Use **Edit** and **Preview** or Ctrl/Cmd+E to switch modes in the same pane. While editing, the formatting toolbar applies bold, italic, strikethrough, inline code, headings, lists, task lists, quotes, rules, wiki links, links, tables, equations and code blocks to the selection. **Insert** at the end of the toolbar lists every block.
 
 Inline `$…$` and display `$$…$$` math render using RaTeX. The reader also supports highlighted code, Markdown callouts, Mermaid and DBML diagrams. Use **Note → Paper** to choose lined, grid or dot paper. Embedded PNG/JPEG images render locally. HTTPS images have a **Load preview** control, and video links open in the browser. [RaTeX documentation](https://github.com/erweixin/RaTeX)
 

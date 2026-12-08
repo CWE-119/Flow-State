@@ -278,7 +278,7 @@ impl App {
             let up = ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::ArrowUp));
             let down = ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::ArrowDown));
             let response = ui.add(
-                egui::TextEdit::singleline(&mut self.command_palette.query)
+                crate::widgets::field(&mut self.command_palette.query)
                     .hint_text(if notes_only {
                         "Find a note"
                     } else {

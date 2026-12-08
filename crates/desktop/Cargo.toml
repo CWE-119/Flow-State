@@ -48,4 +48,5 @@ toml = { version = "1", default-features = false, features = ["parse", "serde"] 
 zbus = "5"
 
 [dev-dependencies]
+egui_kittest = { version = "0.33", features = ["wgpu", "snapshot", "eframe"] }
 tempfile.workspace = true

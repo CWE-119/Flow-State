@@ -387,7 +387,10 @@ impl App {
             return;
         }
         ui.horizontal_wrapped(|ui| {
-            if ui.text_edit_singleline(&mut self.drawing_title).changed() {
+            if ui
+                .add(crate::widgets::field(&mut self.drawing_title))
+                .changed()
+            {
                 self.board_changed(false);
             }
             let saving = self.board_inflight.is_some();

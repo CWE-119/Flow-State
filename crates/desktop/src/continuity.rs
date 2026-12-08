@@ -451,7 +451,7 @@ impl App {
         ui.separator();
         ui.strong("Portable backup");
         ui.add(
-            egui::TextEdit::singleline(&mut *self.continuity.passphrase)
+            crate::widgets::field(&mut self.continuity.passphrase)
                 .password(true)
                 .hint_text("Backup passphrase")
                 .desired_width(f32::INFINITY),
@@ -487,18 +487,18 @@ impl App {
         ui.strong("Private GitHub repository");
         ui.horizontal_wrapped(|ui| {
             ui.add(
-                egui::TextEdit::singleline(&mut self.continuity.owner)
+                crate::widgets::field(&mut self.continuity.owner)
                     .hint_text("Owner")
                     .desired_width(130.),
             );
             ui.add(
-                egui::TextEdit::singleline(&mut self.continuity.repo)
+                crate::widgets::field(&mut self.continuity.repo)
                     .hint_text("Repository")
                     .desired_width(175.),
             );
         });
         ui.add(
-            egui::TextEdit::singleline(&mut *self.continuity.token)
+            crate::widgets::field(&mut self.continuity.token)
                 .password(true)
                 .hint_text("GitHub token")
                 .desired_width(f32::INFINITY),

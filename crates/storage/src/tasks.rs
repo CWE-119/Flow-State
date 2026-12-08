@@ -54,7 +54,7 @@ impl Store {
         Ok(self
             .db
             .prepare(&format!(
-                "SELECT {TASK_COLUMNS} FROM todos ORDER BY completed,dueDate,id DESC"
+                "SELECT {TASK_COLUMNS} FROM todos ORDER BY completed, COALESCE(dueDate,'')='', dueDate, CASE priority WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END, id DESC"
             ))?
             .query_map([], task)?
             .collect::<rusqlite::Result<_>>()?)

@@ -21,6 +21,8 @@ mod learning;
 mod math;
 mod notes;
 mod reader;
+#[cfg(test)]
+mod screenshots;
 mod shortcuts;
 mod study_availability;
 mod study_sources;

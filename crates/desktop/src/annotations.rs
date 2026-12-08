@@ -219,7 +219,7 @@ impl Annotations {
             );
             if self.tool == Tool::Text {
                 ui.add(
-                    egui::TextEdit::singleline(&mut self.text)
+                    crate::widgets::field(&mut self.text)
                         .hint_text("Text to place on the page")
                         .char_limit(240),
                 );

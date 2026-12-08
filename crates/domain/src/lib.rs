@@ -30,7 +30,34 @@ pub struct Note {
     pub tags: String,
     pub updated_at: String,
 }
+/// Tags as the native app stores them: a comma-separated list.
+///
+/// The web app stores a JSON array such as `["circuits","exam"]` in the same
+/// column; those values are converted so migrated notes show plain tags.
+pub fn normalize_tags(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.starts_with('[')
+        && let Ok(tags) = serde_json::from_str::<Vec<String>>(trimmed)
+    {
+        return tags
+            .iter()
+            .map(|tag| tag.trim().trim_start_matches('#').replace(',', " "))
+            .filter(|tag| !tag.is_empty())
+            .collect::<Vec<_>>()
+            .join(", ");
+    }
+    raw.to_owned()
+}
+
 impl Note {
+    /// Individual tags without the leading `#`, in display order.
+    pub fn tag_list(&self) -> impl Iterator<Item = &str> {
+        self.tags
+            .split(',')
+            .map(|tag| tag.trim().trim_start_matches('#').trim())
+            .filter(|tag| !tag.is_empty())
+    }
+
     pub fn validate(&self) -> Result<()> {
         validate_title(&self.title)?;
         ensure!(
@@ -264,6 +291,18 @@ pub struct Change {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn web_tag_arrays_become_native_tag_lists() {
+        assert_eq!(normalize_tags(r#"["circuits","exam"]"#), "circuits, exam");
+        assert_eq!(normalize_tags(r##"[" #lab ", "", "a,b"]"##), "lab, a b");
+        assert_eq!(normalize_tags("circuits, exam"), "circuits, exam");
+        assert_eq!(normalize_tags("[draft"), "[draft");
+        let note = Note {
+            tags: "#circuits, , exam ".into(),
+            ..Default::default()
+        };
+        assert_eq!(note.tag_list().collect::<Vec<_>>(), ["circuits", "exam"]);
+    }
     #[test]
     fn recall_grades_follow_existing_schedule() {
         let now = Utc::now();

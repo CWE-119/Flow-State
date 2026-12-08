@@ -119,7 +119,7 @@ impl App {
                 }
                 if ui
                     .add(
-                        egui::TextEdit::singleline(&mut self.catalog.query)
+                        crate::widgets::field(&mut self.catalog.query)
                             .hint_text("Search titles, projects, tags or diagram text")
                             .desired_width(f32::INFINITY),
                     )

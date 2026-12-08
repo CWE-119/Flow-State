@@ -306,7 +306,7 @@ impl App {
                 .resizable(false)
                 .show(ctx, |ui| {
                     ui.add(
-                        egui::TextEdit::singleline(&mut folder.name)
+                        crate::widgets::field(&mut folder.name)
                             .hint_text("Folder name")
                             .desired_width(250.),
                     );
@@ -446,7 +446,7 @@ impl App {
         ui.horizontal(|ui| {
             widgets::inline_icon(ui, Icon::Search, ui.visuals().weak_text_color());
             let search = ui.add(
-                egui::TextEdit::singleline(&mut self.search)
+                crate::widgets::field(&mut self.search)
                     .hint_text("Search notes")
                     .char_limit(240)
                     .desired_width(ui.available_width() - 31.),
@@ -521,7 +521,7 @@ impl App {
                 "Folder name"
             };
             let input = ui.add(
-                egui::TextEdit::singleline(name)
+                crate::widgets::field(name)
                     .hint_text(label)
                     .desired_width(ui.available_width() - 66.),
             );

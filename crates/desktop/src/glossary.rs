@@ -92,7 +92,7 @@ impl App {
             .collapsible(false)
             .show(ctx, |ui| {
                 ui.add(
-                    egui::TextEdit::singleline(&mut self.glossary.query)
+                    crate::widgets::field(&mut self.glossary.query)
                         .hint_text("Find a term")
                         .desired_width(f32::INFINITY),
                 );
@@ -114,7 +114,7 @@ impl App {
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
-                                            ui.menu_button("⋯", |ui| {
+                                            crate::widgets::more_menu(ui, "Term actions", |ui| {
                                                 if ui.button("Create recall card").clicked() {
                                                     create_card = Some(term.id.clone());
                                                     ui.close();
@@ -136,7 +136,7 @@ impl App {
                     self.glossary.draft = term;
                 }
                 ui.add(
-                    egui::TextEdit::singleline(&mut self.glossary.draft.term)
+                    crate::widgets::field(&mut self.glossary.draft.term)
                         .hint_text("Term")
                         .desired_width(f32::INFINITY),
                 );

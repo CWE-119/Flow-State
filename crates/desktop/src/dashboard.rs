@@ -647,20 +647,17 @@ impl App {
                         });
                     }
                     for task in self.visible_tasks() {
-                        let mut completed = task.completed;
-                        if ui.checkbox(&mut completed, &task.title).changed() {
-                            self.send(Command::SetTaskCompleted {
-                                id: task.id,
-                                completed,
-                            });
-                        }
+                        self.task_row(ui, task, None);
                     }
                 });
+            ui.add_space(8.);
             ui.horizontal(|ui| {
                 let response = ui.add_sized(
                     [ui.available_width() - 80., 38.],
-                    egui::TextEdit::singleline(&mut self.dashboard.quick_task)
-                        .hint_text("Quick add task…"),
+                    crate::widgets::field(&mut self.dashboard.quick_task)
+                        .hint_text("Quick add task…")
+                        .vertical_align(egui::Align::Center)
+                        .margin(egui::Margin::symmetric(12, 4)),
                 );
                 if std::mem::take(&mut self.dashboard.focus_task) {
                     response.request_focus();
@@ -761,31 +758,21 @@ impl App {
     ) {
         ui.push_id(("reminder", reminder.id), |ui| {
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.;
                 let mut completed = reminder.completed;
-                if ui
-                    .checkbox(&mut completed, "")
-                    .on_hover_text("Toggle reminder completion")
-                    .changed()
-                {
+                let hint = if reminder.completed {
+                    "Mark as not done"
+                } else {
+                    "Mark as done"
+                };
+                if crate::widgets::check(ui, &mut completed, hint).changed() {
                     self.send(Command::SetReminderCompleted {
                         id: reminder.id,
                         completed,
                     });
                 }
-                let label = RichText::new(&reminder.title);
-                let label = if reminder.completed {
-                    label.strikethrough().weak()
-                } else {
-                    label
-                };
-                let title_width = (ui.available_width() - 135.).max(40.);
-                ui.add_sized(
-                    [title_width, 28.],
-                    egui::Label::new(label).truncate().halign(egui::Align::Min),
-                )
-                .on_hover_text(&reminder.title);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.menu_button("⋯", |ui| {
+                    crate::widgets::more_menu(ui, "Reminder actions", |ui| {
                         if ui.button("Edit").clicked() {
                             *action = Some(ReminderAction::Edit(reminder.clone()));
                             ui.close();
@@ -794,21 +781,44 @@ impl App {
                             *action = Some(ReminderAction::Delete(reminder.id));
                             ui.close();
                         }
-                    })
-                    .response
-                    .on_hover_text("Reminder actions");
-                    let when = chrono::DateTime::parse_from_rfc3339(&reminder.due_date)
-                        .ok()
-                        .map(|time| {
-                            time.with_timezone(&Local)
-                                .format("%b %-d, %H:%M")
-                                .to_string()
-                        })
-                        .unwrap_or_else(|| reminder.due_date.clone());
-                    ui.add(egui::Label::new(RichText::new(when).small().weak()).truncate())
-                        .on_hover_text(&reminder.due_date);
+                    });
+                    ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                        ui.spacing_mut().item_spacing.y = 2.;
+                        let title = RichText::new(&reminder.title);
+                        let title = if reminder.completed {
+                            title.strikethrough().weak()
+                        } else {
+                            title
+                        };
+                        ui.add(egui::Label::new(title).truncate())
+                            .on_hover_text(&reminder.title);
+                        let today = Local::now().date_naive();
+                        let overdue = !reminder.completed
+                            && reminder.due_day().is_some_and(|day| day < today);
+                        let when = crate::widgets::friendly_when(&reminder.due_date, today)
+                            .unwrap_or_else(|| reminder.due_date.clone());
+                        let color = if overdue {
+                            ui.visuals().error_fg_color
+                        } else {
+                            ui.visuals().weak_text_color()
+                        };
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.;
+                            crate::widgets::inline_icon(ui, crate::widgets::Icon::Clock, color);
+                            let label = if overdue {
+                                format!("Overdue · {when}")
+                            } else {
+                                when
+                            };
+                            ui.add(
+                                egui::Label::new(RichText::new(label).small().color(color))
+                                    .truncate(),
+                            );
+                        });
+                    });
                 });
             });
+            ui.add_space(4.);
         });
     }
 
@@ -1026,9 +1036,9 @@ impl App {
                 .open(&mut open)
                 .default_width(430.)
                 .show(ctx, |ui| {
-                    ui.text_edit_singleline(&mut self.reminder.title);
+                    ui.add(crate::widgets::field(&mut self.reminder.title));
                     ui.add(
-                        egui::TextEdit::singleline(&mut self.reminder.due_date)
+                        crate::widgets::field(&mut self.reminder.due_date)
                             .hint_text("Due date or ISO timestamp"),
                     );
                     ui.add(

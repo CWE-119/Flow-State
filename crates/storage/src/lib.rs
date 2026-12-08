@@ -37,7 +37,7 @@ fn note(row: &rusqlite::Row<'_>) -> rusqlite::Result<Note> {
         folder_id: row.get(3)?,
         revision: row.get(4)?,
         pinned: row.get(5)?,
-        tags: row.get(6)?,
+        tags: normalize_tags(&row.get::<_, String>(6)?),
         updated_at: row.get(7)?,
         important: row.get(8)?,
         last_viewed_at: row.get(9)?,

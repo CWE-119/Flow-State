@@ -1,5 +1,5 @@
 use chrono::Timelike;
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, RichText};
 use focusflow_application::{Command, Event, Worker};
 use focusflow_domain::*;
 use std::{
@@ -49,6 +49,7 @@ pub struct App {
     pub workspace: Workspace,
     pub page: Page,
     pub status: String,
+    status_at: Instant,
     pub error: bool,
     pub ready: bool,
     pub editor: Note,
@@ -143,6 +144,7 @@ impl App {
             workspace: Workspace::default(),
             page: Page::Home,
             status: "Opening workspace…".into(),
+            status_at: Instant::now(),
             error: false,
             ready: false,
             editor: Note::default(),
@@ -234,11 +236,26 @@ impl App {
     }
     pub fn info(&mut self, text: impl Into<String>) {
         self.status = text.into();
+        self.status_at = Instant::now();
         self.error = false;
     }
     pub fn fail(&mut self, text: impl Into<String>) {
         self.status = text.into();
+        self.status_at = Instant::now();
         self.error = true;
+    }
+    /// Confirmations fade like the web app's toasts; errors stay until replaced.
+    fn visible_status(&self, ctx: &egui::Context) -> &str {
+        const SHOWN: Duration = Duration::from_secs(8);
+        let age = self.status_at.elapsed();
+        if self.error || age < SHOWN {
+            if !self.error {
+                ctx.request_repaint_after(SHOWN - age);
+            }
+            &self.status
+        } else {
+            ""
+        }
     }
     pub fn save(&mut self) {
         if self.saving || self.deleting_note || !self.has_editor {
@@ -734,7 +751,7 @@ impl eframe::App for App {
                         dot.center(),
                         2.6,
                         if self.error {
-                            Color32::LIGHT_RED
+                            ui.visuals().error_fg_color
                         } else {
                             ui.visuals().weak_text_color()
                         },
@@ -749,13 +766,9 @@ impl eframe::App for App {
                         - if timer { 205. } else { 125. }
                         - if vim_mode.is_some() { 86. } else { 0. })
                     .max(20.);
-                    ui.add_sized(
-                        [status_width, 18.],
-                        egui::Label::new(RichText::new(&self.status).small())
-                            .halign(egui::Align::Min)
-                            .truncate(),
-                    )
-                    .on_hover_text(&self.status);
+                    let status = self.visible_status(ui.ctx());
+                    crate::widgets::row_label(ui, status_width, RichText::new(status).small())
+                        .on_hover_text(status);
                     let pending = self.saving
                         || self.board_inflight.is_some()
                         || !self.pending_forms.is_empty();

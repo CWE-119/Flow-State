@@ -120,7 +120,7 @@ fn date_overrides(
     ui.collapsing("Date overrides", |ui| {
         ui.horizontal_wrapped(|ui| {
             let date_input = ui.add(
-                egui::TextEdit::singleline(date)
+                crate::widgets::field(date)
                     .hint_text("YYYY-MM-DD")
                     .desired_width(112.),
             );

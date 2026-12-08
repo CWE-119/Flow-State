@@ -109,7 +109,7 @@ impl App {
             .spacing([16., 10.])
             .show(ui, |ui| {
                 ui.label("Name");
-                ui.text_edit_singleline(&mut c.name);
+                ui.add(crate::widgets::field(&mut c.name));
                 ui.end_row();
                 ui.label("Provider");
                 egui::ComboBox::from_id_salt("calendar_provider")
@@ -125,13 +125,13 @@ impl App {
                 if c.provider == Provider::Canvas {
                     ui.label("School Canvas URL");
                     ui.add(
-                        egui::TextEdit::singleline(&mut c.base_url)
+                        crate::widgets::field(&mut c.base_url)
                             .hint_text("https://school.instructure.com"),
                     );
                     ui.end_row();
                 } else {
                     ui.label("Calendar ID");
-                    ui.text_edit_singleline(&mut c.calendar_id);
+                    ui.add(crate::widgets::field(&mut c.calendar_id));
                     ui.end_row();
                     ui.label("Authorization");
                     egui::ComboBox::from_id_salt("google_auth")
@@ -156,22 +156,22 @@ impl App {
                     ui.end_row();
                     if c.google_auth == GoogleAuth::RefreshToken {
                         ui.label("OAuth client ID");
-                        ui.text_edit_singleline(&mut c.client_id);
+                        ui.add(crate::widgets::field(&mut c.client_id));
                         ui.end_row();
                         ui.label("Client secret env var");
-                        ui.text_edit_singleline(&mut c.client_secret_env);
+                        ui.add(crate::widgets::field(&mut c.client_secret_env));
                         ui.end_row();
                     }
                 }
                 ui.label("Credential");
                 ui.add(
-                    egui::TextEdit::singleline(&mut self.calendar.credential)
+                    crate::widgets::field(&mut self.calendar.credential)
                         .password(true)
                         .hint_text("Token or API key"),
                 );
                 ui.end_row();
                 ui.label("Or credential env var");
-                ui.text_edit_singleline(&mut c.credential_env);
+                ui.add(crate::widgets::field(&mut c.credential_env));
                 ui.end_row();
             });
         ui.checkbox(

@@ -17,8 +17,12 @@ pub struct Palette {
     pub border: Color32,
     pub selection: Color32,
     pub activity: [Color32; 4],
+    /// Errors, overdue dates and high priority, from the theme's destructive token.
+    pub danger: Color32,
     pub dark: bool,
 }
+/// Fallback for palettes without a destructive color.
+pub const DANGER: Color32 = Color32::from_rgb(220, 38, 38);
 pub fn themes() -> &'static [Theme] {
     static THEMES: OnceLock<Vec<Theme>> = OnceLock::new();
     THEMES.get_or_init(|| {
@@ -44,6 +48,7 @@ impl Theme {
                 self.color("contribution-high"),
                 self.color("contribution-max"),
             ],
+            danger: self.color("destructive"),
             dark: background.intensity() < 0.45,
         }
     }
@@ -115,9 +120,11 @@ pub fn apply(ctx: &egui::Context, theme: Palette) {
     style.visuals.window_fill = bg;
     style.visuals.extreme_bg_color = bg;
     style.visuals.faint_bg_color = theme.muted;
-    style.visuals.override_text_color = Some(fg);
+    // Widget strokes below carry the foreground color. A global override would
+    // also repaint placeholder text and `strong()` text in that color.
     style.visuals.weak_text_color = Some(theme.muted_text);
     style.visuals.hyperlink_color = theme.accent;
+    style.visuals.error_fg_color = theme.danger;
     style.visuals.selection.bg_fill = theme.selection;
     style.visuals.selection.stroke = egui::Stroke::new(1.0f32, fg);
     style.visuals.window_corner_radius = egui::CornerRadius::same(9);

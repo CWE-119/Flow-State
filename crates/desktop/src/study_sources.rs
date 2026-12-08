@@ -47,12 +47,12 @@ impl App {
         .open(editing.then_some(true))
         .show(ui, |ui| {
             ui.add(
-                egui::TextEdit::singleline(&mut self.learning.reading.title)
+                crate::widgets::field(&mut self.learning.reading.title)
                     .hint_text("Reading title")
                     .desired_width(360.),
             );
             ui.add(
-                egui::TextEdit::singleline(&mut self.learning.reading.url)
+                crate::widgets::field(&mut self.learning.reading.url)
                     .hint_text("Source URL or DOI")
                     .desired_width(360.),
             );
@@ -82,7 +82,7 @@ impl App {
             });
         });
         ui.add(
-            egui::TextEdit::singleline(&mut self.learning.source_query)
+            crate::widgets::field(&mut self.learning.source_query)
                 .hint_text("Find sources by title, author, or DOI")
                 .desired_width(360.),
         );
@@ -117,7 +117,7 @@ impl App {
                         {
                             action = Some(SourceAction::TakeNotes(reading.clone()));
                         }
-                        ui.menu_button("⋯", |ui| {
+                        crate::widgets::more_menu(ui, "Source actions", |ui| {
                             if let Some(citation) = &reading.citation {
                                 if ui.button("Copy citation").clicked() {
                                     ui.ctx().copy_text(citation.reference(&reading.title));
@@ -291,7 +291,7 @@ impl App {
                 ui.horizontal_wrapped(|ui| {
                     let response = ui.add_enabled(
                         lookup.pending.is_none() && !form_pending,
-                        egui::TextEdit::singleline(&mut lookup.input)
+                        crate::widgets::field(&mut lookup.input)
                             .hint_text("DOI or doi.org link")
                             .desired_width(275.),
                     );

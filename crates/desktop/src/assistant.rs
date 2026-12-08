@@ -282,7 +282,7 @@ impl App {
             .spacing([18., 12.])
             .show(ui, |ui| {
                 ui.label("Name");
-                ui.text_edit_singleline(&mut p.name);
+                ui.add(crate::widgets::field(&mut p.name));
                 ui.end_row();
                 ui.label("Protocol");
                 egui::ComboBox::from_id_salt("protocol")
@@ -298,14 +298,14 @@ impl App {
                     });
                 ui.end_row();
                 ui.label("Base URL");
-                ui.add(egui::TextEdit::singleline(&mut p.base_url).desired_width(360.));
+                ui.add(crate::widgets::field(&mut p.base_url).desired_width(360.));
                 ui.end_row();
                 ui.label("Model ID");
-                ui.text_edit_singleline(&mut p.model);
+                ui.add(crate::widgets::field(&mut p.model));
                 ui.end_row();
                 ui.label("Credential variable");
                 ui.add(
-                    egui::TextEdit::singleline(&mut p.key_env)
+                    crate::widgets::field(&mut p.key_env)
                         .hint_text("Optional environment variable name"),
                 );
                 ui.end_row();
@@ -334,7 +334,7 @@ impl App {
         ui.add_space(12.);
         ui.label("Session key for the currently selected assistant connection");
         ui.add(
-            egui::TextEdit::singleline(&mut self.assistant.session_key)
+            crate::widgets::field(&mut self.assistant.session_key)
                 .password(true)
                 .desired_width(400.)
                 .hint_text("Optional; kept only until the app closes"),

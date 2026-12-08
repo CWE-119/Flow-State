@@ -260,7 +260,7 @@ impl App {
                             .map(|(_, p)| (*p).clone());
                         if provider.is_none() {
                             ui.add(
-                                egui::TextEdit::singleline(&mut self.handwriting.model)
+                                crate::widgets::field(&mut self.handwriting.model)
                                     .hint_text("Installed Ollama vision model name")
                                     .char_limit(200),
                             );

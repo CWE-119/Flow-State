@@ -339,7 +339,7 @@ impl Preferences {
                                     .map_or_else(|| binding.default.to_owned(), String::clone);
                                 if ui
                                     .add(
-                                        egui::TextEdit::singleline(&mut value)
+                                        crate::widgets::field(&mut value)
                                             .id_salt(binding.name)
                                             .desired_width(105.)
                                             .char_limit(48)

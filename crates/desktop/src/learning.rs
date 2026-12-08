@@ -62,6 +62,14 @@ pub fn pick_workspace(
         });
 }
 
+fn capitalize(value: &str) -> String {
+    let mut chars = value.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
 fn linked_deadline(step: &StudyStep, deadlines: &[Deadline]) -> Option<chrono::NaiveDate> {
     let id = step.deadline_id.as_deref()?;
     deadlines.iter().find(|item| item.id == id)?.due_day()
@@ -94,22 +102,18 @@ impl App {
                 ui.selectable_value(&mut self.learning.tab, index, name);
             }
         });
-        let mut project =
-            (!self.learning.selected.is_empty()).then(|| self.learning.selected.clone());
-        pick_workspace(
-            ui,
-            "study-project",
-            &mut project,
-            &self.workspace.projects,
-            "All workspaces",
-        );
-        let selected = project.unwrap_or_default();
-        if selected != self.learning.selected {
-            self.learning.selected = selected;
-            self.learning.note_ids.clear();
-            self.learning.resources = StudyResources::default();
-            self.send(Command::ProjectNotes(self.learning.selected.clone()));
-            self.send(Command::ProjectResources(self.learning.selected.clone()));
+        // The Workspaces tab lists workspaces itself; the others filter by one.
+        if self.learning.tab != 0 {
+            let mut project =
+                (!self.learning.selected.is_empty()).then(|| self.learning.selected.clone());
+            pick_workspace(
+                ui,
+                "study-project",
+                &mut project,
+                &self.workspace.projects,
+                "All workspaces",
+            );
+            self.select_learning_workspace(project.unwrap_or_default());
         }
         ui.separator();
         egui::ScrollArea::vertical().show(ui, |ui| match self.learning.tab {
@@ -121,63 +125,203 @@ impl App {
     }
 
     fn project_settings(&mut self, ui: &mut egui::Ui) {
-        ui.collapsing("Create or edit a workspace", |ui| {
+        let wide = ui.available_width() >= 720.;
+        if wide {
+            ui.horizontal_top(|ui| {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(260., 0.),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_width(260.);
+                        self.workspace_list(ui);
+                    },
+                );
+                ui.add_space(16.);
+                ui.vertical(|ui| self.workspace_detail(ui));
+            });
+        } else {
+            self.workspace_list(ui);
+            ui.add_space(12.);
+            self.workspace_detail(ui);
+        }
+    }
+
+    /// Workspace picker and the create/edit form, like the web's left column.
+    fn workspace_list(&mut self, ui: &mut egui::Ui) {
+        ui.label(crate::theme::display("Course & research workspaces", 19.));
+        ui.add_space(6.);
+        let mut choose = None;
+        let mut edit = None;
+        for project in &self.workspace.projects {
+            let selected = project.id == self.learning.selected;
+            ui.horizontal(|ui| {
+                let spacing = ui.spacing().item_spacing.x;
+                let chip = crate::widgets::chip_width(ui, &project.kind, false);
+                let width = ui.available_width() - chip - 40. - spacing * 2.;
+                let response = crate::widgets::list_row(ui, selected, &project.name, width);
+                if response.clicked() {
+                    choose = Some(if selected {
+                        String::new()
+                    } else {
+                        project.id.clone()
+                    });
+                }
+                crate::widgets::chip(ui, &project.kind, None, false, egui::Sense::hover());
+                if ui
+                    .add(
+                        egui::Button::new(RichText::new("Edit").small()).frame_when_inactive(false),
+                    )
+                    .on_hover_text(format!("Edit {}", project.name))
+                    .clicked()
+                {
+                    edit = Some(project.clone());
+                }
+            });
+        }
+        if let Some(project) = edit {
+            self.learning.project = project;
+        }
+        if self.workspace.projects.is_empty() {
+            ui.label(RichText::new("No workspaces yet.").weak());
+        }
+        if let Some(id) = choose {
+            self.select_learning_workspace(id);
+        }
+        ui.add_space(10.);
+        crate::theme::card(ui, 12).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let editing = !self.learning.project.id.is_empty();
+            ui.label(crate::theme::display(
+                if editing {
+                    "Edit workspace"
+                } else {
+                    "New workspace"
+                },
+                15.,
+            ));
             ui.add(
-                egui::TextEdit::singleline(&mut self.learning.project.name)
-                    .hint_text("Workspace name"),
+                crate::widgets::field(&mut self.learning.project.name)
+                    .hint_text("Biology 101")
+                    .desired_width(f32::INFINITY),
             );
             if self.learning.project.kind.is_empty() {
                 self.learning.project.kind = "course".into();
             }
             egui::ComboBox::from_id_salt("project-kind")
-                .selected_text(&self.learning.project.kind)
+                .width(ui.available_width())
+                .selected_text(capitalize(&self.learning.project.kind))
                 .show_ui(ui, |ui| {
                     for kind in ["course", "research", "engineering"] {
-                        ui.selectable_value(&mut self.learning.project.kind, kind.into(), kind);
+                        ui.selectable_value(
+                            &mut self.learning.project.kind,
+                            kind.into(),
+                            capitalize(kind),
+                        );
                     }
                 });
             ui.add(
                 egui::TextEdit::multiline(&mut self.learning.project.description)
                     .desired_rows(3)
-                    .hint_text("Learning goals or research questions"),
+                    .desired_width(f32::INFINITY)
+                    .hint_text("Goals, syllabus, or research question"),
             );
-            if ui.button("Save workspace").clicked() {
-                if self.learning.project.id.is_empty() {
-                    self.learning.project.id = uuid::Uuid::new_v4().to_string();
-                }
-                self.submit_form(Form::Project(self.learning.project.clone()));
+            let saving = self.pending_forms.contains(&FormKind::Project);
+            ui.add_enabled_ui(
+                !saving && !self.learning.project.name.trim().is_empty(),
+                |ui| {
+                    let label = if editing {
+                        "Save workspace"
+                    } else {
+                        "Create workspace"
+                    };
+                    if crate::widgets::primary_button(ui, label).clicked() {
+                        if self.learning.project.id.is_empty() {
+                            self.learning.project.id = uuid::Uuid::new_v4().to_string();
+                        }
+                        self.submit_form(Form::Project(self.learning.project.clone()));
+                    }
+                },
+            );
+            if editing && ui.button("Cancel").clicked() {
+                self.learning.project = Default::default();
             }
         });
-        if let Some(project) = self
+    }
+
+    fn select_learning_workspace(&mut self, id: String) {
+        if id != self.learning.selected {
+            self.learning.selected = id;
+            self.learning.note_ids.clear();
+            self.learning.resources = StudyResources::default();
+            self.send(Command::ProjectNotes(self.learning.selected.clone()));
+            self.send(Command::ProjectResources(self.learning.selected.clone()));
+        }
+    }
+
+    fn workspace_detail(&mut self, ui: &mut egui::Ui) {
+        let Some(project) = self
             .workspace
             .projects
             .iter()
             .find(|p| p.id == self.learning.selected)
             .cloned()
-        {
-            ui.add_space(16.);
-            ui.heading(&project.name);
-            ui.label(&project.description);
-            ui.horizontal_wrapped(|ui| {
-                if ui.button("Linked items").clicked() {
-                    self.learning.resources_open = true;
-                    self.send(Command::ProjectNotes(project.id.clone()));
-                    self.send(Command::ProjectResources(project.id.clone()));
-                }
-                ui.menu_button("Workspace", |ui| {
-                    if ui.button("Edit").clicked() {
-                        self.learning.project = project.clone();
-                        ui.close();
-                    }
-                    if ui.button("Remove workspace…").clicked() {
-                        self.learning.remove = Some((
-                            StudyItem::Workspace(project.id.clone()),
-                            project.name.clone(),
-                        ));
-                        ui.close();
+        else {
+            let width = ui.available_width();
+            let response = egui::Frame::new()
+                .inner_margin(egui::Margin::symmetric(24, 28))
+                .show(ui, |ui| {
+                    ui.set_width(width - 48.);
+                    ui.label(
+                        RichText::new(
+                            "Create or select a workspace to bring its notes, assignments, readings, and focus sessions together.",
+                        )
+                        .weak(),
+                    );
+                })
+                .response;
+            crate::widgets::dashed_rect(
+                ui.painter(),
+                response.rect,
+                ui.visuals().widgets.noninteractive.bg_stroke.color,
+            );
+            return;
+        };
+        crate::theme::card(ui, 16).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(crate::theme::display(&project.name, 24.));
+                crate::widgets::chip(ui, &project.kind, None, false, egui::Sense::hover());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    crate::widgets::more_menu(ui, "Workspace actions", |ui| {
+                        if ui.button("Edit").clicked() {
+                            self.learning.project = project.clone();
+                            ui.close();
+                        }
+                        if ui.button("Remove workspace…").clicked() {
+                            self.learning.remove = Some((
+                                StudyItem::Workspace(project.id.clone()),
+                                project.name.clone(),
+                            ));
+                            ui.close();
+                        }
+                    });
+                    if ui.button("Linked items").clicked() {
+                        self.learning.resources_open = true;
+                        self.send(Command::ProjectNotes(project.id.clone()));
+                        self.send(Command::ProjectResources(project.id.clone()));
                     }
                 });
             });
+            if !project.description.trim().is_empty() {
+                ui.label(RichText::new(&project.description).weak());
+            }
+            ui.add_space(8.);
+            ui.label(RichText::new("Linked notes").small().weak());
+            if self.learning.note_ids.is_empty() {
+                ui.label(
+                    RichText::new("No notes linked yet. Use Linked items to connect notes.").weak(),
+                );
+            }
             let mut open = None;
             for id in &self.learning.note_ids {
                 if let Some(note) = self.workspace.notes.iter().find(|note| note.id == *id)
@@ -189,7 +333,7 @@ impl App {
             if let Some(id) = open {
                 self.open_note(id);
             }
-        }
+        });
     }
 
     fn study_plan(&mut self, ui: &mut egui::Ui) {
@@ -201,16 +345,14 @@ impl App {
         ui.heading("Plan from a deadline");
         ui.label("Unfinished blocks across workspaces count against your daily budget.");
         ui.horizontal_wrapped(|ui| {
+            ui.add(crate::widgets::field(&mut self.learning.plan_title).hint_text("Study goal"));
             ui.add(
-                egui::TextEdit::singleline(&mut self.learning.plan_title).hint_text("Study goal"),
-            );
-            ui.add(
-                egui::TextEdit::singleline(&mut self.learning.plan_start)
+                crate::widgets::field(&mut self.learning.plan_start)
                     .hint_text("Earliest start YYYY-MM-DD")
                     .desired_width(175.),
             );
             ui.add(
-                egui::TextEdit::singleline(&mut self.learning.plan_end)
+                crate::widgets::field(&mut self.learning.plan_end)
                     .hint_text("Deadline YYYY-MM-DD")
                     .desired_width(175.),
             );
@@ -307,7 +449,7 @@ impl App {
                     {
                         focus = Some(step.workspace_id.clone());
                     }
-                    ui.menu_button("⋯", |ui| {
+                    crate::widgets::more_menu(ui, "Block actions", |ui| {
                         if ui
                             .add_enabled(
                                 !step.completed,
@@ -541,7 +683,7 @@ impl App {
                 }
                 ui.add_enabled_ui(!pending, |ui| {
                     ui.label("New study date");
-                    ui.add(egui::TextEdit::singleline(&mut request.date).hint_text("YYYY-MM-DD"));
+                    ui.add(crate::widgets::field(&mut request.date).hint_text("YYYY-MM-DD"));
                     if availability.enabled {
                         if let Ok(day) = NaiveDate::parse_from_str(request.date.trim(), "%Y-%m-%d")
                         {
@@ -585,7 +727,7 @@ impl App {
             .default_width(500.)
             .show(ctx, |ui| {
                 ui.add(
-                    egui::TextEdit::singleline(&mut self.learning.resource_query)
+                    crate::widgets::field(&mut self.learning.resource_query)
                         .hint_text("Filter linked items"),
                 );
                 let query = self.learning.resource_query.to_lowercase();

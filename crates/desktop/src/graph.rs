@@ -131,7 +131,7 @@ impl App {
         ui.label("Connected notes · Double-click to open");
         ui.horizontal_wrapped(|ui| {
             ui.add(
-                egui::TextEdit::singleline(&mut self.graph.query)
+                crate::widgets::field(&mut self.graph.query)
                     .hint_text("Find graph nodes")
                     .desired_width(146.),
             );

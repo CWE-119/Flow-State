@@ -193,6 +193,8 @@ const TEMPLATES: &[Template] = &[
 const MARKDOWN_INSERTS: &[(&str, &str, &str, &str)] = &[
     ("Bold", "**", "text", "**"),
     ("Italic", "*", "text", "*"),
+    ("Strikethrough", "~~", "text", "~~"),
+    ("Inline code", "`", "code", "`"),
     ("Heading 1", "\n\n# ", "Title", "\n"),
     ("Heading 2", "\n\n## ", "Section title", "\n"),
     ("Heading 3", "\n\n### ", "Subsection", "\n"),
@@ -454,9 +456,8 @@ impl App {
                 {
                     self.toggle_reading_focus();
                 }
-                if self.reader.editing {
-                    self.note_insert_menu(ui, view.with("source"));
-                } else if !self.reader.focus_mode
+                if !self.reader.editing
+                    && !self.reader.focus_mode
                     && let Some(doc) = doc
                     && doc.headings().next().is_some()
                 {
@@ -492,28 +493,23 @@ impl App {
                 });
             },
         );
+        if self.reader.editing {
+            self.format_toolbar(ui, view.with("source"));
+        }
         if !self.reader.editing {
             if !self.editor.tags.is_empty() || self.editor.pinned || self.editor.important {
                 ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(6., 6.);
+                    let hover = egui::Sense::hover();
                     if self.editor.pinned {
-                        ui.label(RichText::new("Pinned").small().weak());
+                        crate::widgets::chip(ui, "Pinned", None, false, hover);
                     }
                     if self.editor.important {
-                        ui.label(RichText::new("Important").small().weak());
+                        let danger = ui.visuals().error_fg_color;
+                        crate::widgets::chip(ui, "Important", Some(danger), false, hover);
                     }
-                    for tag in self
-                        .editor
-                        .tags
-                        .split(',')
-                        .map(str::trim)
-                        .filter(|tag| !tag.is_empty())
-                        .take(12)
-                    {
-                        ui.label(
-                            RichText::new(format!("#{tag}"))
-                                .small()
-                                .color(ui.visuals().hyperlink_color),
-                        );
+                    for tag in self.editor.tag_list().take(12) {
+                        crate::widgets::chip(ui, &format!("#{tag}"), None, false, hover);
                     }
                 });
             }
@@ -637,7 +633,7 @@ impl App {
     }
     fn note_title(&mut self, ui: &mut egui::Ui, id: egui::Id) {
         let title = ui.add(
-            egui::TextEdit::singleline(&mut self.editor.title)
+            crate::widgets::field(&mut self.editor.title)
                 .id(id)
                 .hint_text("Title")
                 .font(egui::TextStyle::Heading)
@@ -793,7 +789,7 @@ impl App {
                 });
                 if ui
                     .add(
-                        egui::TextEdit::singleline(&mut self.reader.block_query)
+                        crate::widgets::field(&mut self.reader.block_query)
                             .id(search)
                             .hint_text("Find a block")
                             .desired_width(f32::INFINITY)
@@ -844,43 +840,127 @@ impl App {
                 }
             });
         if let Some((prefix, example, suffix)) = selection {
-            let mut state = egui::TextEdit::load_state(ui.ctx(), source_id).unwrap_or_default();
-            let mut cursor = state.cursor.char_range().unwrap_or_else(|| {
-                CCursorRange::one(CCursor::new(self.editor.content.chars().count()))
-            });
-            let mut undo = state.undoer();
-            undo.add_undo(&(cursor, self.editor.content.clone()));
-            let mut prefix = prefix;
-            if let Some((trigger, expected)) = self.reader.block_trigger.take()
-                && trigger.slice_str(&self.editor.content) == expected
-            {
-                let range = trigger.as_sorted_char_range();
-                let from = self
-                    .editor
-                    .content
-                    .char_indices()
-                    .nth(range.start)
-                    .map_or(self.editor.content.len(), |(byte, _)| byte);
-                let to = from + expected.len();
-                self.editor.content.replace_range(from..to, "");
-                cursor = CCursorRange::one(CCursor::new(range.start));
-                prefix = prefix.trim_start_matches('\n');
-            }
-            let inserted =
-                insert_markdown(&mut self.editor.content, cursor, prefix, example, suffix);
-            state.cursor.set_char_range(Some(inserted));
-            undo.add_undo(&(inserted, self.editor.content.clone()));
-            state.set_undoer(undo);
-            state.store(ui.ctx(), source_id);
-            self.changed();
-            self.reader.vim.begin_insert();
-            self.reader.editing_focus = true;
+            self.apply_markdown_insert(ui.ctx(), source_id, prefix, example, suffix);
         } else if !egui::Popup::is_id_open(ui.ctx(), id) {
             self.reader.block_trigger = None;
             if was_open && ui.input(|input| input.key_pressed(egui::Key::Escape)) {
                 self.reader.editing_focus = true;
             }
         }
+    }
+
+    /// Formatting buttons matching the web editor's toolbar.
+    fn format_toolbar(&mut self, ui: &mut egui::Ui, source_id: egui::Id) {
+        const GROUPS: &[&[(&str, &str)]] = &[
+            &[
+                ("B", "Bold"),
+                ("I", "Italic"),
+                ("S", "Strikethrough"),
+                ("</>", "Inline code"),
+            ],
+            &[
+                ("H1", "Heading 1"),
+                ("H2", "Heading 2"),
+                ("H3", "Heading 3"),
+            ],
+            &[
+                ("•", "Bullet list"),
+                ("1.", "Numbered list"),
+                ("☐", "Task"),
+                ("“", "Quote"),
+                ("—", "Divider"),
+            ],
+            &[
+                ("[[ ]]", "Note link"),
+                ("Link", "Web link"),
+                ("Table", "Table"),
+                ("∑", "Equation"),
+                ("{ }", "Code block"),
+            ],
+        ];
+        let mut chosen = None;
+        ui.add_space(2.);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.;
+            ui.spacing_mut().button_padding = egui::vec2(6., 3.);
+            for (group_index, group) in GROUPS.iter().enumerate() {
+                if group_index > 0 {
+                    ui.add_space(4.);
+                    ui.add(egui::Separator::default().vertical().spacing(6.));
+                }
+                for &(glyph, label) in *group {
+                    let text = match label {
+                        "Bold" => RichText::new(glyph).font(egui::FontId::new(
+                            14.,
+                            egui::FontFamily::Name("Display".into()),
+                        )),
+                        "Italic" => RichText::new(glyph).italics(),
+                        "Strikethrough" => RichText::new(glyph).strikethrough(),
+                        _ => RichText::new(glyph),
+                    };
+                    let response = ui
+                        .add(
+                            egui::Button::new(text)
+                                .frame_when_inactive(false)
+                                .min_size(egui::vec2(28., 26.)),
+                        )
+                        .on_hover_text(label);
+                    if response.clicked() {
+                        chosen = MARKDOWN_INSERTS
+                            .iter()
+                            .find(|(name, ..)| *name == label)
+                            .map(|&(_, prefix, example, suffix)| (prefix, example, suffix));
+                    }
+                }
+            }
+            ui.add_space(4.);
+            ui.add(egui::Separator::default().vertical().spacing(6.));
+            self.note_insert_menu(ui, source_id);
+        });
+        if let Some((prefix, example, suffix)) = chosen {
+            self.reader.block_trigger = None;
+            self.apply_markdown_insert(ui.ctx(), source_id, prefix, example, suffix);
+        }
+    }
+
+    fn apply_markdown_insert(
+        &mut self,
+        ctx: &egui::Context,
+        source_id: egui::Id,
+        prefix: &str,
+        example: &str,
+        suffix: &str,
+    ) {
+        let mut state = egui::TextEdit::load_state(ctx, source_id).unwrap_or_default();
+        let mut cursor = state.cursor.char_range().unwrap_or_else(|| {
+            CCursorRange::one(CCursor::new(self.editor.content.chars().count()))
+        });
+        let mut undo = state.undoer();
+        undo.add_undo(&(cursor, self.editor.content.clone()));
+        let mut prefix = prefix;
+        if let Some((trigger, expected)) = self.reader.block_trigger.take()
+            && trigger.slice_str(&self.editor.content) == expected
+        {
+            let range = trigger.as_sorted_char_range();
+            let from = self
+                .editor
+                .content
+                .char_indices()
+                .nth(range.start)
+                .map_or(self.editor.content.len(), |(byte, _)| byte);
+            let to = from + expected.len();
+            self.editor.content.replace_range(from..to, "");
+            cursor = CCursorRange::one(CCursor::new(range.start));
+            prefix = prefix.trim_start_matches('\n');
+        }
+        let inserted = insert_markdown(&mut self.editor.content, cursor, prefix, example, suffix);
+        state.cursor.set_char_range(Some(inserted));
+        undo.add_undo(&(inserted, self.editor.content.clone()));
+        state.set_undoer(undo);
+        state.store(ctx, source_id);
+        self.changed();
+        self.reader.vim.begin_insert();
+        self.reader.editing_focus = true;
     }
     pub fn show_backlinks(&mut self) {
         self.reader.links_open = true;
