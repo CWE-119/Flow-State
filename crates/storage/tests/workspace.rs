@@ -246,3 +246,34 @@ fn removing_one_calendar_scope_preserves_a_shared_legacy_event() {
     store.import_deadlines("other-account", &[]).unwrap();
     assert!(store.deadlines().unwrap().is_empty());
 }
+
+#[test]
+fn card_review_schedules_once_and_rejects_stale_or_unknown_cards() {
+    let d = tempfile::tempdir().unwrap();
+    let mut store = Store::open(&d.path().join("review.db")).unwrap();
+    store
+        .create_card("Capital of Austria?", "Vienna", None)
+        .unwrap();
+    let card = store.workspace().unwrap().cards.pop().unwrap();
+
+    store
+        .review_card(&card.id, card.revision, Grade::Good)
+        .unwrap();
+    let reviewed = store.workspace().unwrap().cards.pop().unwrap();
+    assert_eq!(reviewed.revision, card.revision + 1);
+    assert_eq!(reviewed.repetitions, card.repetitions + 1);
+    assert!(!reviewed.is_due(chrono::Utc::now()));
+
+    let stale = store
+        .review_card(&card.id, card.revision, Grade::Good)
+        .unwrap_err();
+    assert!(stale.to_string().contains("Card changed"), "{stale}");
+    let early = store
+        .review_card(&card.id, reviewed.revision, Grade::Good)
+        .unwrap_err();
+    assert!(early.to_string().contains("not due"), "{early}");
+    let missing = store
+        .review_card("no-such-card", 1, Grade::Good)
+        .unwrap_err();
+    assert!(missing.to_string().contains("Card not found"), "{missing}");
+}

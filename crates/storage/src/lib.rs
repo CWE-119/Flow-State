@@ -44,6 +44,22 @@ fn note(row: &rusqlite::Row<'_>) -> rusqlite::Result<Note> {
     })
 }
 const NOTE_COLUMNS: &str = "id, title, COALESCE(content,''), folderId, COALESCE(revision,1), COALESCE(pinned,0), COALESCE(tags,''), COALESCE(updatedAt,''), COALESCE(important,0), COALESCE(lastViewedAt,'')";
+const CARD_COLUMNS: &str = "id, question, answer, noteId, dueAt, interval, ease, repetitions, revision, workspaceId, glossaryId";
+fn card(r: &rusqlite::Row<'_>) -> rusqlite::Result<Card> {
+    Ok(Card {
+        id: r.get(0)?,
+        question: r.get(1)?,
+        answer: r.get(2)?,
+        note_id: r.get(3)?,
+        due_at: r.get(4)?,
+        interval: r.get(5)?,
+        ease: r.get(6)?,
+        repetitions: r.get(7)?,
+        revision: r.get(8)?,
+        workspace_id: r.get(9)?,
+        glossary_id: r.get(10)?,
+    })
+}
 fn record(tx: &Transaction<'_>, entity: &str, id: impl ToString, action: &str) -> Result<()> {
     tx.execute(
         "INSERT INTO native_changes(entity, entity_id, action, at) VALUES(?1,?2,?3,?4)",
@@ -340,11 +356,14 @@ impl Store {
         Ok(())
     }
     pub fn review_card(&mut self, id: &str, revision: i64, grade: Grade) -> Result<()> {
-        let card = self
-            .workspace()?
-            .cards
-            .into_iter()
-            .find(|c| c.id == id)
+        let tx = self.db.transaction()?;
+        let card = tx
+            .query_row(
+                &format!("SELECT {CARD_COLUMNS} FROM flashcards WHERE id=?1"),
+                [id],
+                card,
+            )
+            .optional()?
             .context("Card not found")?;
         ensure!(
             card.revision == revision,
@@ -356,7 +375,6 @@ impl Store {
             "Card is not due yet"
         );
         let next = review(&card, grade, now);
-        let tx = self.db.transaction()?;
         ensure!(tx.execute("UPDATE flashcards SET dueAt=?1,interval=?2,ease=?3,repetitions=?4,revision=?5 WHERE id=?6 AND revision=?7",params![next.due_at,next.interval,next.ease,next.repetitions,next.revision,id,revision])? == 1,"Card changed during review");
         tx.execute(
             "INSERT INTO card_reviews(id,cardId,grade,reviewedAt) VALUES(?1,?2,?3,?4)",
@@ -454,7 +472,13 @@ impl Store {
     }
     pub fn workspace(&self) -> Result<Workspace> {
         let notes = self.notes("")?;
-        let cards = self.db.prepare("SELECT id,question,answer,noteId,dueAt,interval,ease,repetitions,revision,workspaceId,glossaryId FROM flashcards ORDER BY dueAt")?.query_map([], |r|Ok(Card{id:r.get(0)?,question:r.get(1)?,answer:r.get(2)?,note_id:r.get(3)?,due_at:r.get(4)?,interval:r.get(5)?,ease:r.get(6)?,repetitions:r.get(7)?,revision:r.get(8)?,workspace_id:r.get(9)?,glossary_id:r.get(10)?}))?.collect::<rusqlite::Result<_>>()?;
+        let cards = self
+            .db
+            .prepare(&format!(
+                "SELECT {CARD_COLUMNS} FROM flashcards ORDER BY dueAt"
+            ))?
+            .query_map([], card)?
+            .collect::<rusqlite::Result<_>>()?;
         let drawings = self
             .db
             .prepare("SELECT id,title FROM drawings ORDER BY updatedAt DESC, id DESC")?
