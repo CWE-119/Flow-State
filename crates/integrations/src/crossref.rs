@@ -10,39 +10,56 @@ struct Response {
     message: Work,
 }
 
+/// Crossref sends `null` for some absent metadata; treat it like a missing field.
+fn nullable<'de, D, T>(deserializer: D) -> std::result::Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
+
 #[derive(Default, Deserialize)]
-#[serde(default)]
 struct Work {
+    #[serde(default, deserialize_with = "nullable")]
     title: Vec<String>,
+    #[serde(default, deserialize_with = "nullable")]
     author: Vec<Author>,
+    #[serde(default, deserialize_with = "nullable")]
     issued: Issued,
-    #[serde(rename = "container-title")]
+    #[serde(rename = "container-title", default, deserialize_with = "nullable")]
     venue: Vec<String>,
+    #[serde(default, deserialize_with = "nullable")]
     publisher: String,
+    #[serde(default, deserialize_with = "nullable")]
     volume: String,
+    #[serde(default, deserialize_with = "nullable")]
     issue: String,
+    #[serde(default, deserialize_with = "nullable")]
     page: String,
-    #[serde(rename = "type")]
+    #[serde(rename = "type", default, deserialize_with = "nullable")]
     kind: String,
-    #[serde(rename = "DOI")]
+    #[serde(rename = "DOI", default, deserialize_with = "nullable")]
     doi: String,
-    #[serde(rename = "URL")]
+    #[serde(rename = "URL", default, deserialize_with = "nullable")]
     url: String,
 }
 
 #[derive(Default, Deserialize)]
-#[serde(default)]
 struct Author {
+    #[serde(default, deserialize_with = "nullable")]
     family: String,
+    #[serde(default, deserialize_with = "nullable")]
     given: String,
+    #[serde(default, deserialize_with = "nullable")]
     name: String,
 }
 
 #[derive(Default, Deserialize)]
-#[serde(default)]
 struct Issued {
-    #[serde(rename = "date-parts")]
-    parts: Vec<Vec<i32>>,
+    /// Unknown dates arrive as `[[null]]`.
+    #[serde(rename = "date-parts", default, deserialize_with = "nullable")]
+    parts: Vec<Vec<Option<i32>>>,
 }
 
 pub fn lookup(value: &str) -> Result<Source> {
@@ -114,8 +131,8 @@ fn parse_work(bytes: &[u8], requested: &str) -> Result<Source> {
         .issued
         .parts
         .first()
-        .and_then(|part| part.first())
-        .and_then(|&year| u16::try_from(year).ok())
+        .and_then(|part| part.first().copied().flatten())
+        .and_then(|year| u16::try_from(year).ok())
         .filter(|year| (1..=9999).contains(year));
     Source::new(
         title,
@@ -148,5 +165,17 @@ mod tests {
         assert_eq!(source.citation.year, Some(2025));
         assert_eq!(source.citation.kind, CitationKind::Article);
         assert!(parse_work(response, "10.1234/lab.2").is_err());
+    }
+
+    #[test]
+    fn lookup_accepts_records_with_unknown_dates_and_null_fields() {
+        // Crossref reports unknown dates as `[[null]]` and occasionally sends
+        // explicit nulls for optional metadata.
+        let response = br#"{"message":{"title":["Undated preprint"],"author":[{"family":"Lee","given":null}],"issued":{"date-parts":[[null]]},"container-title":null,"publisher":null,"page":null,"type":"posted-content","DOI":"10.5555/undated"}}"#;
+        let source = parse_work(response, "10.5555/undated").unwrap();
+        assert_eq!(source.title, "Undated preprint");
+        assert_eq!(source.citation.authors, ["Lee"]);
+        assert_eq!(source.citation.year, None);
+        assert!(source.citation.venue.is_empty());
     }
 }
