@@ -10,12 +10,14 @@ use std::{collections::HashSet, sync::Arc};
 
 #[derive(Default)]
 pub struct Reader {
+    ctx: egui::Context,
     pub editing: bool,
     pub focus_mode: bool,
     pub paper: Paper,
     pub templates: bool,
     editing_focus: bool,
-    view_id: u64,
+    edit_scroll: Option<egui::Id>,
+    preview_scroll: Option<egui::Id>,
     cached: Option<Arc<Document>>,
     pub collapsed: HashSet<usize>,
     jump: Option<usize>,
@@ -24,6 +26,10 @@ pub struct Reader {
     pub backlinks: Vec<(i64, String)>,
     pub mentions: Vec<(i64, String)>,
     pub backlinks_for: Option<i64>,
+}
+
+fn pane_id() -> egui::Id {
+    egui::Id::new("note-pane")
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -93,12 +99,33 @@ impl Paper {
     }
 }
 impl Reader {
+    pub fn new(ctx: &egui::Context) -> Self {
+        Self {
+            ctx: ctx.clone(),
+            ..Self::default()
+        }
+    }
+
     pub fn invalidate(&mut self) {
         self.cached = None;
     }
     pub fn reset(&mut self, editing: bool) {
         self.invalidate();
-        self.view_id = self.view_id.wrapping_add(1);
+        let fields = [pane_id().with("title"), pane_id().with("source")];
+        let scrolls = [self.edit_scroll.take(), self.preview_scroll.take()];
+        self.ctx.data_mut(|data| {
+            for id in fields {
+                data.remove::<egui::text_edit::TextEditState>(id);
+            }
+            for id in scrolls.into_iter().flatten() {
+                data.remove::<egui::scroll_area::State>(id);
+            }
+        });
+        self.ctx.memory_mut(|memory| {
+            for id in fields {
+                memory.surrender_focus(id);
+            }
+        });
         self.collapsed.clear();
         self.jump = None;
         self.links_open = false;
@@ -239,7 +266,7 @@ impl App {
             self.reader
                 .document(&self.editor.content, &self.glossary.index)
         });
-        let view = egui::Id::new(("note", self.reader.view_id));
+        let view = pane_id();
         let spacing = ui.spacing().item_spacing.y;
         ui.spacing_mut().item_spacing.y = 0.;
         egui::Frame::new()
@@ -255,9 +282,10 @@ impl App {
             .min_scrolled_height(0.)
             .auto_shrink([false, false]);
         if self.reader.editing {
-            scroll.show_viewport(ui, |ui, viewport| {
+            let editor = scroll.show_viewport(ui, |ui, viewport| {
                 self.note_source(ui, view.with("source"), viewport.height());
             });
+            self.reader.edit_scroll = Some(editor.id);
             return;
         }
 
@@ -283,7 +311,7 @@ impl App {
             }
         });
         let mut link = None;
-        scroll.show(ui, |ui| {
+        let preview = scroll.show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = spacing;
             egui::Frame::new()
                 .inner_margin(egui::Margin::symmetric(20, 0))
@@ -325,6 +353,7 @@ impl App {
                     });
                 });
         });
+        self.reader.preview_scroll = Some(preview.id);
         if let Some(destination) = link {
             self.follow_note_link(&destination, ui.ctx().content_rect().width());
             ui.ctx().request_repaint();
@@ -895,9 +924,30 @@ mod tests {
         ));
         let output = ctx.run(narrow, |ctx| app.update(ctx, &mut frame));
         assert!(!output.shapes.iter().any(|shape|matches!(&shape.shape,egui::Shape::Text(text) if text.galley.job.text=="EXPLORER")));
+        let view = pane_id();
+        let fields = [view.with("title"), view.with("source")];
+        let scrolls = [
+            app.reader.edit_scroll.unwrap(),
+            app.reader.preview_scroll.unwrap(),
+        ];
+        for id in fields {
+            assert!(egui::TextEdit::load_state(&ctx, id).is_some());
+        }
+        for id in scrolls {
+            assert!(egui::scroll_area::State::load(&ctx, id).is_some());
+        }
         app.open_note(2);
         assert!(!app.reader.editing);
         assert_eq!(app.editor.title, "Practice");
+        for id in fields {
+            assert!(
+                egui::TextEdit::load_state(&ctx, id).is_none(),
+                "closed note retained its text edit state"
+            );
+        }
+        for id in scrolls {
+            assert!(egui::scroll_area::State::load(&ctx, id).is_none());
+        }
     }
 
     #[test]
@@ -935,7 +985,7 @@ mod tests {
         app.editor.title = TEMPLATES[0].name.into();
         app.editor.content = TEMPLATES[0].text.into();
         app.changed();
-        let view = egui::Id::new(("note", app.reader.view_id));
+        let view = pane_id();
         let source = view.with("source");
         let title = view.with("title");
 

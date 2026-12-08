@@ -257,11 +257,8 @@ impl App {
                         self.continuity.anchor = anchor;
                         self.continuity.preview = None;
                         self.continuity.snapshots = None;
-                        self.editor = Default::default();
-                        self.baseline = Default::default();
-                        self.has_editor = false;
+                        self.clear_editor();
                         self.next_note = None;
-                        self.reader.reset(false);
                         self.annotations = Default::default();
                         self.explorer = Default::default();
                         self.graph = Default::default();
@@ -273,8 +270,6 @@ impl App {
                         self.day_sessions.clear();
                         self.reminder = Default::default();
                         self.reminder_open = false;
-                        self.versions.clear();
-                        self.versions_open = false;
                         self.selected_shares.clear();
                         self.search.clear();
                         self.results = None;

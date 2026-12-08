@@ -127,7 +127,7 @@ impl App {
             graph: Default::default(),
             annotations: Default::default(),
             catalog: Default::default(),
-            reader: Default::default(),
+            reader: crate::reader::Reader::new(&ctx),
             handwriting: Default::default(),
             focus_title: false,
             activity_year: chrono::Datelike::year(&chrono::Local::now()),
@@ -253,6 +253,17 @@ impl App {
     pub fn open_note(&mut self, id: i64) {
         self.open_note_in_folder(id, None);
     }
+    pub fn clear_editor(&mut self) {
+        self.editor = Note::default();
+        self.baseline = Note::default();
+        self.has_editor = false;
+        self.focus_title = false;
+        self.reader.reset(false);
+        self.assistant.selection.clear();
+        self.versions.clear();
+        self.versions_open = false;
+    }
+
     pub fn open_note_in_folder(&mut self, id: i64, folder: Option<i64>) {
         if self.deleting_note {
             return;
@@ -396,10 +407,7 @@ impl App {
                 Event::FolderRemoved(notes) => {
                     self.deleting_note = false;
                     if self.has_editor && notes.contains(&self.editor.id) {
-                        self.editor = Note::default();
-                        self.baseline = Note::default();
-                        self.has_editor = false;
-                        self.reader.reset(false);
+                        self.clear_editor();
                     }
                     for id in notes {
                         self.selected_shares.remove(&id);
@@ -451,9 +459,7 @@ impl App {
                 Event::NoteDeleted(id) => {
                     self.deleting_note = false;
                     if self.editor.id == id {
-                        self.editor = Note::default();
-                        self.baseline = Note::default();
-                        self.has_editor = false;
+                        self.clear_editor();
                     }
                     self.selected_shares.remove(&id);
                     if let Some(results) = &mut self.results {
