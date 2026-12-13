@@ -78,7 +78,7 @@ Load `examples/plugins/ascii-uppercase/plugin.json` in Plugins. Its WAT module t
 
 ## Notes Explorer
 
-Click a folder to expand or collapse its branch. Right-click a folder to create a note or subfolder inside it. Search retains the folder path for each matching note. Use the arrow keys to navigate a focused tree and Enter to open a note. Ctrl/Cmd+P opens a note by title, and Ctrl/Cmd+B hides or shows the Explorer.
+Click a folder to expand or collapse its branch. Hover a folder to add a note or subfolder inside it, or to delete it. Hover a note to pin it, mark it important, or move it to Trash. Each delete asks for confirmation first, and Delete on a focused row does the same. A folder shows how many notes it holds, including subfolders. Pinned and important notes are marked in the tree. The tag chips under the search box filter the tree, and typing `#tag` in search does the same. Right-click a note to open it beside the current one. Search retains the folder path for each matching note. Use the arrow keys to navigate a focused tree and Enter to open a note. Ctrl/Cmd+P opens a note by title, and Ctrl/Cmd+B hides or shows the Explorer.
 
 Notes always open as rendered pages. Use **Edit** and **Preview** or Ctrl/Cmd+E to switch modes in the same pane. While editing, the formatting toolbar applies bold, italic, strikethrough, inline code, headings, lists, task lists, quotes, rules, wiki links, links, tables, equations and code blocks to the selection. **Insert** at the end of the toolbar lists every block.
 
@@ -86,11 +86,35 @@ Notes always open as rendered pages. Use **Edit** and **Preview** or Ctrl/Cmd+E 
 
 Write inline math as `$x^2$` and display math as a `$$` block. Preview renders KaTeX-compatible LaTeX, including matrices, `cases`, `aligned`, `\text`, and `\mathbb`. A formula that cannot be rendered appears in red; hover over it to see the error. Right-click a rendered equation to copy its LaTeX.
 
-**∑** in the Edit toolbar opens the LaTeX template gallery. It includes all of the web editor's templates plus piecewise functions, aligned equations, vectors, and other notation. Search by name or command. Click inserts inline math, while Shift+click or **Insert as block** inserts a `$$` block. Press Enter to insert the first match. Inside an existing equation, a template adds only its command. The first short argument is selected so you can type over it. Typing `/frac` or another template name on a blank line also finds templates.
+**∑** in the Edit toolbar opens the LaTeX templates dropdown. Each category opens as a submenu that lists templates with a rendered preview. The list includes all of the web editor's templates plus piecewise functions, aligned equations, vectors, and other notation. Type in the dropdown's search field to get a flat list of matches by name or command. Click inserts inline math, while Shift+click or **Insert as block** inserts a `$$` block. Press Enter to insert the first match. Inside an existing equation, a template adds only its command. The first short argument is selected so you can type over it. Typing `/frac` or another template name on a blank line also finds templates.
 
 While the cursor is inside an equation in Edit, a rendered preview appears beside it, and any LaTeX error is shown there. **Outline** jumps to sections. Use `[[Note title]]` for a link, `[[Folder/Note title|label]]` to disambiguate titles, and **Backlinks** to see notes that link to the page. **Note** holds properties, history, recall card creation, capture, copying, and Trash. **Note → Reading focus** hides the workspace chrome. Press Escape or use **Exit focus** to return.
 
 Inline `$…$` and display `$$…$$` math render using RaTeX. The reader also supports highlighted code, Markdown callouts, Mermaid and DBML diagrams. Use **Note → Paper** to choose lined, grid or dot paper. Embedded PNG/JPEG images render locally. HTTPS images have a **Load preview** control, and video links open in the browser. [RaTeX documentation](https://github.com/erweixin/RaTeX)
+
+### Note header, tags and highlights
+
+Below the title, **Pin** and **Important** toggle the note's flags. Each tag appears as a colored chip. Click a chip to filter Explorer by that tag, or its × to remove it. **+ Tag** adds a tag by typing it or by picking one already used in the workspace. The icons beside the title move the note to Trash, open version history, enter reading focus, and toggle **Highlight headings & bullet points**. That setting is on by default and is remembered. It gives sections colored bands and gives bullets and numbers circled markers. **Note** also holds it.
+
+### Step checker
+
+Each run of display equations is checked as a derivation. A line such as `= 4x` or `&= 4x` must equal the line before it. A line that states an equation, such as `2t + 3 = 7`, must keep a solution of the equation before it. When a step doesn't follow, a note under the equation names the kind of slip: a sign, a factor, a constant, or the algebra in general. The note gives a hint, never the corrected line. **Why?** shows the numbers behind the hint. **Ask the tutor** sends the equation to your AI connection with a hint-only prompt. The header shows **N steps to recheck** in both Preview and Edit. Click it to jump to the first one. The checker runs offline. It understands arithmetic, powers, roots, fractions, trigonometric, exponential and logarithmic functions, and absolute values. It skips lines with sums, integrals, limits, inequalities or ±. Handwriting transcriptions are checked in the review step before they go into a note.
+
+### Code cells, plots and export
+
+A fenced code block in Python, JavaScript, Bash, Ruby, Lua, Perl, R or Julia gets a **Run** button in Preview. The code runs on this computer with that language's interpreter. Output and errors appear under the block, and a run stops after 20 seconds. Nothing runs until you press **Run**.
+
+A ```` ```plot ```` block draws graphs. Write one curve per line, such as `y = sin(x)` or `y = 5*(1 - exp(-x/2))`, and optionally a range such as `x from 0 to 10`. Hover the plot to read values.
+
+**Note → Export** saves the note as Markdown or as a standalone LaTeX article. In the LaTeX article, equations stay LaTeX, tables become `tabular`, code becomes `listings`, and plots become `pgfplots`. Export can also save a PDF typeset with tectonic, latexmk, xelatex or pdflatex, whichever is installed.
+
+### Tabs, side by side, and related notes
+
+Notes you open become tabs above the page. Middle-click or × closes a tab. Right-click a tab, or a note in Explorer, and choose **Open beside** to read a second note next to the editor. **Edit** in that pane swaps the two notes. FocusFlow reopens your tabs and last note when it starts. Under each note, **Related notes** suggests unlinked notes that share rare words or tags, with the reason. **Link** adds them to a "Related" section.
+
+### Study numbers and practice exams
+
+The Study page shows focus hours, sessions, how many cards are solid, and mastery by topic, weakest first. **Start an exam** draws up to ten questions from your weakest cards. Mark each **Got it** or **Missed it**. When you finish, missed cards are scheduled again soon and their topics are listed for review. The AI panel's **Hint** and **Practice exam** presets do the same with your AI connection.
 
 ### Study templates
 

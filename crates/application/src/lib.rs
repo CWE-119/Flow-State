@@ -116,6 +116,13 @@ pub enum Command {
         revision: i64,
         folder: Option<i64>,
     },
+    /// Pin or mark a note important without opening it.
+    SetNoteFlags {
+        id: i64,
+        revision: i64,
+        pinned: bool,
+        important: bool,
+    },
     MarkNoteViewed(i64),
     LoadAnnotations(i64),
     SaveAnnotations {
@@ -510,6 +517,14 @@ impl Service {
                 folder,
             } => events.push(Event::NoteMoved(
                 self.store.move_note(id, revision, folder)?,
+            )),
+            Command::SetNoteFlags {
+                id,
+                revision,
+                pinned,
+                important,
+            } => events.push(Event::NoteMoved(
+                self.store.set_note_flags(id, revision, pinned, important)?,
             )),
             Command::MarkNoteViewed(id) => {
                 events.push(Event::NoteViewed {

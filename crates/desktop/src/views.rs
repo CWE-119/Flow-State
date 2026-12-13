@@ -7,6 +7,7 @@ use std::thread;
 pub enum SettingsSection {
     #[default]
     Appearance,
+    Notes,
     Editor,
     Ai,
     Calendars,
@@ -16,6 +17,28 @@ pub enum SettingsSection {
 
 impl App {
     pub fn study(&mut self, ui: &mut egui::Ui) {
+        egui::ScrollArea::vertical()
+            .id_salt("study-page")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                self.recall(ui);
+                let cards: Vec<Card> = self
+                    .workspace
+                    .cards
+                    .iter()
+                    .filter(|card| {
+                        self.learning
+                            .recall_workspace
+                            .as_ref()
+                            .is_none_or(|workspace| card.workspace_id.as_ref() == Some(workspace))
+                    })
+                    .cloned()
+                    .collect();
+                self.practice(ui, cards);
+            });
+    }
+
+    fn recall(&mut self, ui: &mut egui::Ui) {
         ui.heading("Active recall");
         ui.label(
             RichText::new("Practice remembering, not just rereading.")
@@ -395,66 +418,5 @@ impl App {
                 value,
             });
         }
-    }
-    pub fn settings(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Settings");
-        ui.horizontal_wrapped(|ui| {
-            for (section, label) in [
-                (SettingsSection::Appearance, "Appearance"),
-                (SettingsSection::Editor, "Editor"),
-                (SettingsSection::Ai, "AI connections"),
-                (SettingsSection::Calendars, "Calendars"),
-                (SettingsSection::Audio, "Audio"),
-                (SettingsSection::Updates, "Updates"),
-            ] {
-                ui.selectable_value(&mut self.settings_section, section, label);
-            }
-        });
-        ui.separator();
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            ui.add_space(12.);
-            match self.settings_section {
-                SettingsSection::Appearance => {
-                    crate::theme::card(ui, 16).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        self.theme_menu(ui);
-                        ui.add_space(8.);
-                        ui.strong("Workspace database");
-                        ui.label(RichText::new(self.path.display().to_string()).small().weak());
-                    });
-                    ui.add_space(10.);
-                    if ui.button("Commands & shortcuts").clicked() {
-                        self.open_palette(false);
-                    }
-                }
-                SettingsSection::Editor => {
-                    ui.horizontal(|ui| {
-                        ui.label("Editor font size");
-                        ui.add(egui::Slider::new(&mut self.font_size, 12.0..=26.0));
-                    });
-                    ui.separator();
-                    let saving = self.pending_forms.contains(&focusflow_application::FormKind::Setting);
-                    if let Some(value) = self.reader.vim.settings(ui, saving) {
-                        self.submit_form(focusflow_application::Form::Setting {
-                            key: crate::vim::SETTING.into(),
-                            value,
-                        });
-                    }
-                }
-                SettingsSection::Ai => self.provider_settings(ui),
-                SettingsSection::Calendars => self.connection_settings(ui),
-                SettingsSection::Updates => self.update_settings(ui),
-                SettingsSection::Audio => {
-                    ui.heading("Audio input");
-                    if ui.button("Find audio devices").clicked() { self.audio.refresh(); }
-                    egui::ComboBox::from_id_salt("audio_device").selected_text(self.audio.devices.get(self.audio.selected).map(String::as_str).unwrap_or("Default input")).show_ui(ui, |ui| {
-                        for (index, name) in self.audio.devices.iter().enumerate() {
-                            ui.selectable_value(&mut self.audio.selected, index, name);
-                        }
-                    });
-                    ui.label("The dashboard visualizer starts capturing audio when you press Play. Samples stay on this device.");
-                }
-            }
-        });
     }
 }

@@ -123,26 +123,7 @@ pub fn generate(
     request.validate()?;
     cancel.check()?;
     let endpoint = provider.endpoint()?;
-    let key = if !session_key.is_empty() {
-        session_key.to_owned()
-    } else if !provider.key_env.is_empty() {
-        ensure!(
-            provider
-                .key_env
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '_'),
-            "Invalid credential variable name"
-        );
-        std::env::var(&provider.key_env).context("Credential environment variable is not set")?
-    } else {
-        String::new()
-    };
-    if provider.protocol == Protocol::Anthropic {
-        ensure!(
-            !key.is_empty(),
-            "This provider needs a session key or credential environment variable"
-        );
-    }
+    let key = credential(provider, session_key)?;
     let client = client().build()?;
     let content = if request.context.is_empty() {
         request.prompt.clone()
@@ -178,6 +159,30 @@ pub fn generate(
         response.status().as_u16()
     );
     read_stream(response, provider.protocol, cancel, emit)
+}
+/// The session key, else the named environment variable; required for Anthropic.
+fn credential(provider: &Provider, session_key: &str) -> Result<String> {
+    let key = if !session_key.is_empty() {
+        session_key.to_owned()
+    } else if !provider.key_env.is_empty() {
+        ensure!(
+            provider
+                .key_env
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_'),
+            "Invalid credential variable name"
+        );
+        std::env::var(&provider.key_env).context("Credential environment variable is not set")?
+    } else {
+        String::new()
+    };
+    if provider.protocol == Protocol::Anthropic {
+        ensure!(
+            !key.is_empty(),
+            "This provider needs a session key or credential environment variable"
+        );
+    }
+    Ok(key)
 }
 fn client() -> reqwest::blocking::ClientBuilder {
     Client::builder()

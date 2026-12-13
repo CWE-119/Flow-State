@@ -15,14 +15,14 @@ pub enum ThemeSource {
 }
 
 impl ThemeSource {
-    const CHOICES: &[Self] = &[
+    pub(crate) const CHOICES: &[Self] = &[
         Self::Workspace,
         Self::System,
         #[cfg(target_os = "linux")]
         Self::Omarchy,
     ];
 
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Workspace => "Workspace palette",
             Self::System => "System light / dark",
@@ -42,8 +42,8 @@ impl ThemeSource {
 }
 
 pub struct Appearance {
-    source: ThemeSource,
-    selected: usize,
+    pub(crate) source: ThemeSource,
+    pub(crate) selected: usize,
     workspace: Palette,
     applied: Palette,
     #[cfg(target_os = "linux")]
@@ -164,7 +164,7 @@ impl App {
         });
     }
 
-    fn set_theme_source(&mut self, source: ThemeSource, ctx: &egui::Context) {
+    pub(crate) fn set_theme_source(&mut self, source: ThemeSource, ctx: &egui::Context) {
         if self.appearance.source != source {
             self.appearance.source = source;
             self.appearance.refresh(ctx);
@@ -175,7 +175,7 @@ impl App {
         }
     }
 
-    fn select_workspace_theme(&mut self, index: usize, ctx: &egui::Context) {
+    pub(crate) fn select_workspace_theme(&mut self, index: usize, ctx: &egui::Context) {
         self.appearance.select(index);
         self.appearance.refresh(ctx);
         self.send(Command::SetSetting {

@@ -195,3 +195,50 @@ fn handwriting_sends_one_explicit_png_to_loopback() {
     };
     assert!(handwriting::local_endpoint(&provider).is_err());
 }
+
+#[test]
+fn hosted_vision_sends_the_image_as_a_data_url_only_when_chosen() {
+    let (url, rx, server) =
+        server("data: {\"choices\":[{\"delta\":{\"content\":\"$x^2$\"}}]}\n\ndata: [DONE]\n\n");
+    // The fixture server is plain HTTP on loopback, which the endpoint rules allow.
+    let provider = Provider {
+        name: "Hosted".into(),
+        base_url: url,
+        model: "vision-fixture".into(),
+        protocol: Protocol::OpenAiCompatible,
+        key_env: String::new(),
+    };
+    assert!(!handwriting::is_local(&provider));
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/a9sAAAAASUVORK5CYII=";
+    let mut output = String::new();
+    handwriting::recognize(
+        &provider,
+        png,
+        handwriting::Mode::Math,
+        "session-secret",
+        &Cancellation::default(),
+        |event| {
+            if let Event::Text(text) = event {
+                output.push_str(&text)
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(output, "$x^2$");
+    let request = rx.recv().unwrap();
+    let (headers, body) = request.split_once("\r\n\r\n").unwrap();
+    assert!(headers.starts_with("POST /chat/completions "));
+    assert!(
+        headers
+            .to_ascii_lowercase()
+            .contains("authorization: bearer session-secret")
+    );
+    let json: serde_json::Value = serde_json::from_str(body).unwrap();
+    let content = &json["messages"][0]["content"];
+    assert_eq!(content[0]["type"], "text");
+    assert_eq!(
+        content[1]["image_url"]["url"],
+        format!("data:image/png;base64,{png}")
+    );
+    server.join().unwrap();
+}

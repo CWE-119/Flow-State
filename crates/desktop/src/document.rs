@@ -29,7 +29,12 @@ enum Link {
 enum Block {
     Paragraph(Vec<Ink>),
     /// A list item line; consecutive items render tighter than paragraphs.
-    Item(Vec<Ink>),
+    /// `marker` is `None` for a later paragraph of the same item.
+    Item {
+        depth: u8,
+        marker: Option<Marker>,
+        line: Vec<Ink>,
+    },
     Heading {
         title: String,
         level: u8,
@@ -46,9 +51,27 @@ enum Block {
     Video(String),
     Rule,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Marker {
+    Bullet,
+    Number(u64),
+    Task(bool),
+}
+impl Marker {
+    fn text(self) -> String {
+        match self {
+            Self::Bullet => "•  ".into(),
+            Self::Number(index) => format!("{index}.  "),
+            Self::Task(true) => "☑  ".into(),
+            Self::Task(false) => "☐  ".into(),
+        }
+    }
+}
 #[derive(Default, Debug)]
 pub struct Document {
     blocks: Vec<Block>,
+    /// Step-check findings for display equations, by block index.
+    checks: std::collections::HashMap<usize, Vec<crate::checker::Finding>>,
 }
 
 #[derive(Default)]
@@ -67,6 +90,8 @@ struct Build {
     /// Header of an Obsidian-style callout (`> [!tip] Title`) in the open quote.
     callout: Option<(BlockQuoteKind, Option<String>)>,
     lists: Vec<Option<u64>>,
+    /// The marker of a list item whose first line hasn't been flushed yet.
+    item: Option<Marker>,
     image: Option<(String, String)>,
     video_tag_open: bool,
 }
@@ -92,7 +117,22 @@ impl Build {
             return;
         }
         let mut line = std::mem::take(&mut self.line);
+        let marker = self.item.take();
         let block = if let Some(kind) = self.quotes.last_mut() {
+            if let Some(marker) = marker {
+                let indent = "  ".repeat(self.lists.len().saturating_sub(1).min(6));
+                line.insert(
+                    0,
+                    Ink::Text {
+                        value: format!("{indent}{}", marker.text()),
+                        strong: false,
+                        emphasis: false,
+                        strike: false,
+                        code: false,
+                        link: None,
+                    },
+                );
+            }
             let mut kind = kind.take();
             let mut title = None;
             if kind.is_none()
@@ -113,7 +153,11 @@ impl Build {
         } else if self.lists.is_empty() {
             Block::Paragraph(line)
         } else {
-            Block::Item(line)
+            Block::Item {
+                depth: self.lists.len().saturating_sub(1).min(6) as u8,
+                marker,
+                line,
+            }
         };
         self.document.blocks.push(block);
     }
@@ -139,19 +183,21 @@ impl Build {
                     self.paragraph();
                     self.quotes.push(kind);
                 }
-                Tag::List(start) => self.lists.push(start),
+                Tag::List(start) => {
+                    // Flush the parent item's text before its nested list deepens the indent.
+                    self.paragraph();
+                    self.lists.push(start);
+                }
                 Tag::Item => {
                     self.paragraph();
-                    let marker = match self.lists.last_mut() {
+                    self.item = Some(match self.lists.last_mut() {
                         Some(Some(index)) => {
-                            let label = format!("{index}.  ");
+                            let marker = Marker::Number(*index);
                             *index = index.saturating_add(1);
-                            label
+                            marker
                         }
-                        _ => "•  ".into(),
-                    };
-                    let indent = "  ".repeat(self.lists.len().saturating_sub(1).min(6));
-                    self.text(&format!("{indent}{marker}"), false);
+                        _ => Marker::Bullet,
+                    });
                 }
                 Tag::Table(_) => {
                     self.paragraph();
@@ -179,7 +225,11 @@ impl Build {
                 _ => {}
             },
             Event::End(tag) => match tag {
-                TagEnd::Paragraph | TagEnd::Item => self.paragraph(),
+                TagEnd::Paragraph => self.paragraph(),
+                TagEnd::Item => {
+                    self.paragraph();
+                    self.item = None;
+                }
                 TagEnd::Heading(_) => {
                     let title = self
                         .line
@@ -275,12 +325,11 @@ impl Build {
                 self.document.blocks.push(Block::Rule);
             }
             Event::TaskListMarker(checked) => {
-                if let Some(Ink::Text { value, .. }) = self.line.last_mut()
-                    && value.ends_with("•  ")
-                {
-                    value.truncate(value.len() - "•  ".len());
+                if self.item.is_some() {
+                    self.item = Some(Marker::Task(checked));
+                } else {
+                    self.text(&Marker::Task(checked).text(), false);
                 }
-                self.text(if checked { "☑  " } else { "☐  " }, false);
             }
             Event::FootnoteReference(value) => self.text(&format!("[{value}]"), false),
         }
@@ -341,6 +390,16 @@ fn callout_style(kind: BlockQuoteKind) -> (&'static str, Color32) {
     }
 }
 
+/// The band colors highlighted headings cycle through.
+fn tone_color(tone: usize) -> Color32 {
+    [
+        Color32::from_rgb(105, 170, 213),
+        Color32::from_rgb(155, 174, 105),
+        Color32::from_rgb(227, 187, 94),
+        Color32::from_rgb(148, 153, 205),
+    ][tone % 4]
+}
+
 pub fn band(
     ui: &mut egui::Ui,
     label: &str,
@@ -348,16 +407,22 @@ pub fn band(
     size: f32,
     collapsed: Option<bool>,
 ) -> egui::Response {
-    let accent = [
-        Color32::from_rgb(105, 170, 213),
-        Color32::from_rgb(155, 174, 105),
-        Color32::from_rgb(227, 187, 94),
-        Color32::from_rgb(148, 153, 205),
-    ][tone.unwrap_or_default() % 4];
+    band_toned(ui, label, tone.map(|tone| (tone, 1.)), size, collapsed)
+}
+
+/// A heading band; `tone` is the band color and how strongly it fills the band.
+fn band_toned(
+    ui: &mut egui::Ui,
+    label: &str,
+    tone: Option<(usize, f32)>,
+    size: f32,
+    collapsed: Option<bool>,
+) -> egui::Response {
+    let (index, strength) = tone.unwrap_or((0, 1.));
     let fill = crate::theme::surface(
         ui.visuals().panel_fill,
-        accent,
-        if ui.visuals().dark_mode { 0.22 } else { 0.52 },
+        tone_color(index),
+        strength * if ui.visuals().dark_mode { 0.22 } else { 0.52 },
     );
     let fill = if tone.is_some() {
         fill
@@ -410,8 +475,10 @@ pub fn band(
 impl Document {
     pub fn parse(source: &str) -> Self {
         let mut builder = Build::default();
+        // Bare CircuiTikZ environments preview like fenced circuit blocks.
+        let source = crate::circuit::fence_environments(source);
         for event in Parser::new_ext(
-            source,
+            &source,
             Options::ENABLE_TABLES
                 | Options::ENABLE_TASKLISTS
                 | Options::ENABLE_STRIKETHROUGH
@@ -441,7 +508,68 @@ impl Document {
                 *end = count;
             }
         }
+        builder.document.check_steps();
         builder.document
+    }
+
+    /// Checks each run of adjacent display equations as one derivation.
+    fn check_steps(&mut self) {
+        let mut runs: Vec<Vec<usize>> = Vec::new();
+        for (index, block) in self.blocks.iter().enumerate() {
+            if let Block::Math(_) = block {
+                match runs.last_mut() {
+                    Some(run) if run.last() == Some(&(index - 1)) => run.push(index),
+                    _ => runs.push(vec![index]),
+                }
+            }
+        }
+        for run in runs {
+            let sources: Vec<&str> = run
+                .iter()
+                .filter_map(|&index| match &self.blocks[index] {
+                    Block::Math(source) => Some(source.as_str()),
+                    _ => None,
+                })
+                .collect();
+            for finding in crate::checker::check(&sources) {
+                self.checks
+                    .entry(run[finding.block])
+                    .or_default()
+                    .push(finding);
+            }
+        }
+    }
+
+    /// Every step-check finding, in reading order, and whether there were equations at all.
+    pub fn step_report(&self) -> (Vec<&crate::checker::Finding>, bool) {
+        let mut findings: Vec<(usize, &crate::checker::Finding)> = self
+            .checks
+            .iter()
+            .flat_map(|(block, list)| list.iter().map(move |finding| (*block, finding)))
+            .collect();
+        findings.sort_by_key(|(block, finding)| (*block, finding.line));
+        let equations = self
+            .blocks
+            .iter()
+            .any(|block| matches!(block, Block::Math(_)));
+        (
+            findings.into_iter().map(|(_, finding)| finding).collect(),
+            equations,
+        )
+    }
+
+    /// Display equations with a step to recheck, in reading order.
+    pub fn flagged_steps(&self) -> Vec<usize> {
+        let mut blocks: Vec<usize> = self.checks.keys().copied().collect();
+        blocks.sort_unstable();
+        blocks
+    }
+
+    /// The section heading that contains `block`, to open it when jumping there.
+    pub fn section_of(&self, block: usize) -> Option<usize> {
+        self.blocks[..block.min(self.blocks.len())]
+            .iter()
+            .rposition(|candidate| matches!(candidate, Block::Heading { end, .. } if *end > block))
     }
 
     pub fn apply_glossary(&mut self, glossary: &crate::glossary::GlossaryIndex) {
@@ -484,7 +612,7 @@ impl Document {
         }
         for block in &mut self.blocks {
             match block {
-                Block::Paragraph(line) | Block::Item(line) | Block::Quote(_, _, line) => {
+                Block::Paragraph(line) | Block::Item { line, .. } | Block::Quote(_, _, line) => {
                     annotate(line, glossary)
                 }
                 Block::Table(rows) => rows
@@ -510,9 +638,13 @@ impl Document {
         collapsed: &mut std::collections::HashSet<usize>,
         jump: Option<usize>,
         reader: bool,
+        highlight: bool,
     ) -> Option<String> {
         let mut target = None;
         let mut index = 0;
+        // Sections take turns through the band colors; their lists pick up the same color.
+        let mut tone = 0;
+        let mut section = None;
         while let Some(block) = self.blocks.get(index) {
             match block {
                 Block::Heading { title, level, end } => {
@@ -522,7 +654,44 @@ impl Document {
                     }
                     let mut closed = collapsed.contains(&index);
                     ui.add_space(if reader { 15. } else { 4. });
-                    let response = if reader {
+                    let response = if reader && highlight {
+                        let strength = match level {
+                            1 | 2 => {
+                                section = Some(tone);
+                                tone += 1;
+                                Some(1.)
+                            }
+                            3 => Some(0.5),
+                            _ => None,
+                        };
+                        let shade =
+                            strength.map(|strength| (section.unwrap_or_default(), strength));
+                        let response = band_toned(
+                            ui,
+                            title,
+                            shade,
+                            match level {
+                                1 => 25.,
+                                2 => 21.,
+                                3 => 18.,
+                                _ => 17.,
+                            },
+                            Some(closed),
+                        );
+                        if shade.is_none() {
+                            // Minor headings get the web's accent rule instead of a band.
+                            let rect = response.rect;
+                            ui.painter().rect_filled(
+                                egui::Rect::from_min_size(
+                                    rect.left_top() + egui::vec2(0., 6.),
+                                    egui::vec2(3., rect.height() - 12.),
+                                ),
+                                1.5,
+                                tone_color(section.unwrap_or_default()),
+                            );
+                        }
+                        response
+                    } else if reader {
                         band(
                             ui,
                             title,
@@ -555,12 +724,20 @@ impl Document {
                     }
                 }
                 Block::Paragraph(line) => inline(ui, line, &mut target),
-                Block::Item(line) => {
-                    if index > 0 && matches!(self.blocks[index - 1], Block::Item(_)) {
+                Block::Item {
+                    depth,
+                    marker,
+                    line,
+                } => {
+                    if index > 0 && matches!(self.blocks[index - 1], Block::Item { .. }) {
                         // Sit list items about as close as the web preview does.
-                        ui.add_space(4. - ui.spacing().item_spacing.y);
+                        ui.add_space(if highlight { 6. } else { 4. } - ui.spacing().item_spacing.y);
                     }
-                    inline(ui, line, &mut target)
+                    let style = ListStyle {
+                        highlight: highlight && reader,
+                        tone: section.unwrap_or_default(),
+                    };
+                    list_item(ui, *depth, *marker, line, style, &mut target)
                 }
                 Block::Quote(kind, title, line) => {
                     let style = kind.map(callout_style);
@@ -619,10 +796,21 @@ impl Document {
                 Block::Video(source) => {
                     ui.hyperlink_to("Play video in browser", source);
                 }
+                Block::Code { language, text } if language == "plot" => {
+                    crate::plots::show(ui, text);
+                }
                 Block::Code { language, text } => {
                     let kind = match language.as_str() {
                         "mermaid" => Some(crate::graphics::Kind::Mermaid),
                         "dbml" => Some(crate::graphics::Kind::Dbml),
+                        _ if crate::circuit::is_circuit(language, text) => {
+                            let [r, g, b, _] = ui.visuals().text_color().to_array();
+                            let [pr, pg, pb, _] = ui.visuals().panel_fill.to_array();
+                            Some(crate::graphics::Kind::Circuit {
+                                ink: [r, g, b],
+                                paper: [pr, pg, pb],
+                            })
+                        }
                         _ => None,
                     };
                     if let Some(kind) = kind {
@@ -641,6 +829,9 @@ impl Document {
                                 if ui.small_button("Copy").clicked() {
                                     ui.ctx().copy_text(text.clone());
                                 }
+                                if reader {
+                                    crate::cells::controls(ui, language, text);
+                                }
                             });
                             egui::ScrollArea::horizontal()
                                 .id_salt(("reading-code", index))
@@ -652,9 +843,28 @@ impl Document {
                                     );
                                 });
                         });
+                    if reader {
+                        crate::cells::output(ui, language, text);
+                    }
                 }
                 Block::Math(value) => {
-                    ui.vertical_centered(|ui| crate::math::show(ui, value, true));
+                    let response = ui
+                        .vertical_centered(|ui| crate::math::show(ui, value, true))
+                        .response;
+                    if jump == Some(index) {
+                        response.scroll_to_me(Some(egui::Align::Center));
+                    }
+                    if reader && let Some(findings) = self.checks.get(&index) {
+                        for (number, finding) in findings.iter().enumerate() {
+                            if step_finding(
+                                ui,
+                                finding,
+                                egui::Id::new(("step-check", index, number)),
+                            ) {
+                                target = Some(format!("{TUTOR_LINK}{value}"));
+                            }
+                        }
+                    }
                 }
                 Block::Table(rows) => table(ui, rows, index, &mut target),
                 Block::Rule => {
@@ -743,6 +953,164 @@ fn table(ui: &mut egui::Ui, rows: &[Vec<Vec<Ink>>], index: usize, target: &mut O
             }
         });
     ui.add_space(4.);
+}
+
+/// Link target that asks the AI tutor about the equation that follows it.
+pub const TUTOR_LINK: &str = "focusflow-tutor:";
+
+/// A tutor-style note under an equation: the kind of slip, with the numbers on request.
+/// Returns true when the student asks the AI tutor about it.
+fn step_finding(ui: &mut egui::Ui, finding: &crate::checker::Finding, id: egui::Id) -> bool {
+    let mut ask = false;
+    let warn = crate::theme::IMPORTANT;
+    let paper = ui.visuals().panel_fill;
+    let mut open = ui.data(|data| data.get_temp::<bool>(id)).unwrap_or(false);
+    egui::Frame::new()
+        .inner_margin(egui::Margin {
+            left: 10,
+            right: 10,
+            top: 6,
+            bottom: 6,
+        })
+        .fill(crate::theme::surface(paper, warn, 0.1))
+        .stroke(egui::Stroke::new(
+            1.0_f32,
+            crate::theme::surface(paper, warn, 0.4),
+        ))
+        .corner_radius(6)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                crate::widgets::inline_icon(ui, crate::widgets::Icon::Warning, warn);
+                if finding.line > 1 {
+                    ui.label(RichText::new(format!("Line {}", finding.line)).strong());
+                }
+                ui.label(&finding.hint);
+                if ui
+                    .link(if open { "Hide why" } else { "Why?" })
+                    .on_hover_text("Show the numbers behind this hint")
+                    .clicked()
+                {
+                    open = !open;
+                }
+                ask = ui
+                    .link("Ask the tutor")
+                    .on_hover_text("Ask your AI connection for a hint, not the answer")
+                    .clicked();
+            });
+            if open {
+                ui.label(RichText::new(&finding.why).color(ui.visuals().weak_text_color()));
+            }
+        });
+    ui.data_mut(|data| data.insert_temp(id, open));
+    ask
+}
+
+#[derive(Clone, Copy)]
+struct ListStyle {
+    /// Circled markers, like the web app's highlight style.
+    highlight: bool,
+    /// The band color of the section the list sits in.
+    tone: usize,
+}
+
+/// A list item with a hanging indent, so wrapped lines align with the text, not the marker.
+fn list_item(
+    ui: &mut egui::Ui,
+    depth: u8,
+    marker: Option<Marker>,
+    line: &[Ink],
+    style: ListStyle,
+    target: &mut Option<String>,
+) {
+    ui.horizontal_top(|ui| {
+        let spacing = ui.spacing().item_spacing.x;
+        ui.spacing_mut().item_spacing.x = 0.;
+        ui.add_space(f32::from(depth) * 24.);
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(30., 25.), egui::Sense::hover());
+        if let Some(marker) = marker {
+            paint_marker(ui, rect, marker, depth, style);
+        }
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.x = spacing;
+            inline(ui, line, target);
+        });
+    });
+}
+
+fn paint_marker(ui: &egui::Ui, rect: egui::Rect, marker: Marker, depth: u8, style: ListStyle) {
+    let painter = ui.painter();
+    let visuals = ui.visuals();
+    let ink = visuals.text_color();
+    let paper = visuals.panel_fill;
+    let center = egui::pos2(rect.left() + 10., rect.top() + 12.5);
+    match marker {
+        Marker::Task(done) => {
+            let square = egui::Rect::from_center_size(center, egui::vec2(15., 15.));
+            if done {
+                painter.rect_filled(square, 3., ink);
+                painter.add(egui::Shape::line(
+                    vec![
+                        center + egui::vec2(-4., 0.),
+                        center + egui::vec2(-1., 3.5),
+                        center + egui::vec2(4.5, -3.5),
+                    ],
+                    egui::Stroke::new(1.75_f32, paper),
+                ));
+            } else {
+                painter.rect_stroke(
+                    square,
+                    3.,
+                    egui::Stroke::new(1.25_f32, visuals.weak_text_color()),
+                    egui::StrokeKind::Inside,
+                );
+            }
+        }
+        Marker::Bullet if style.highlight => {
+            let tone = tone_color(style.tone);
+            let strength = if visuals.dark_mode { 0.55 } else { 0.8 };
+            let fill = crate::theme::surface(
+                paper,
+                tone,
+                if depth == 0 { strength } else { strength * 0.5 },
+            );
+            painter.circle_filled(center, 10., fill);
+            painter.text(
+                center - egui::vec2(-0.5, 1.),
+                egui::Align2::CENTER_CENTER,
+                "›",
+                egui::FontId::new(16., egui::FontFamily::Name("Display".into())),
+                ink,
+            );
+        }
+        Marker::Number(index) if style.highlight => {
+            painter.circle_filled(center, 10., crate::theme::surface(paper, ink, 0.1));
+            painter.text(
+                center,
+                egui::Align2::CENTER_CENTER,
+                index.to_string(),
+                egui::FontId::proportional(if index < 100 { 11.5 } else { 9. }),
+                ink,
+            );
+        }
+        Marker::Bullet => {
+            let radius = if depth == 0 { 2.75 } else { 2.25 };
+            if depth == 0 {
+                painter.circle_filled(center, radius, ink);
+            } else {
+                painter.circle_stroke(center, radius, egui::Stroke::new(1.0_f32, ink));
+            }
+        }
+        Marker::Number(index) => {
+            painter.text(
+                egui::pos2(rect.right() - 8., center.y),
+                egui::Align2::RIGHT_CENTER,
+                format!("{index}."),
+                egui::FontId::proportional(16.),
+                ink,
+            );
+        }
+    }
 }
 
 fn inline(ui: &mut egui::Ui, line: &[Ink], target: &mut Option<String>) {
@@ -914,7 +1282,7 @@ mod tests {
                 },
                 |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        doc.show(ui, &mut Default::default(), None, true);
+                        doc.show(ui, &mut Default::default(), None, true, true);
                     });
                 },
             )
@@ -930,6 +1298,36 @@ mod tests {
                 "table cell wraps or is missing: {label}"
             );
         }
+    }
+
+    #[test]
+    fn list_items_keep_their_markers_and_depth_for_highlighted_lists() {
+        let doc =
+            Document::parse("- first\n- [x] done\n  - nested\n\n3. three\n4. four\n\n> - quoted\n");
+        let items: Vec<_> = doc
+            .blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::Item { depth, marker, .. } => Some((*depth, *marker)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            items,
+            [
+                (0, Some(Marker::Bullet)),
+                (0, Some(Marker::Task(true))),
+                (1, Some(Marker::Bullet)),
+                (0, Some(Marker::Number(3))),
+                (0, Some(Marker::Number(4))),
+            ]
+        );
+        // Lists inside quotes keep a written marker, since quotes render as one block.
+        assert!(doc.blocks.iter().any(|block| matches!(
+            block,
+            Block::Quote(_, _, line)
+                if matches!(line.first(), Some(Ink::Text { value, .. }) if value == "•  ")
+        )));
     }
 
     #[test]

@@ -74,6 +74,11 @@ pub fn board_png(board: &focusflow_domain::Board) -> Result<Vec<u8>> {
 pub enum Kind {
     Mermaid,
     Dbml,
+    /// CircuiTikZ, drawn in the reader's ink and paper colours.
+    Circuit {
+        ink: [u8; 3],
+        paper: [u8; 3],
+    },
     EmbeddedImage,
     RemoteImage,
 }
@@ -99,6 +104,7 @@ fn render(kind: Kind, source: &str) -> Result<ColorImage> {
     let svg = match kind {
         Kind::Mermaid => mermaid_rs_renderer::render(source)?,
         Kind::Dbml => dbml_svg(source)?,
+        Kind::Circuit { ink, paper } => crate::circuit::svg(source, ink, paper)?,
         Kind::EmbeddedImage | Kind::RemoteImage => unreachable!(),
     };
     let pixels = raster(&svg, 2048)?;
@@ -345,5 +351,55 @@ mod tests {
             ..Default::default()
         };
         assert!(board_png(&board).unwrap().starts_with(b"\x89PNG\r\n\x1a\n"));
+        let circuit = render(
+            Kind::Circuit {
+                ink: [20, 20, 20],
+                paper: [255, 255, 255],
+            },
+            "\\draw (0,0) to[R=$R_1$, *-o] (2,0) node[ground]{};",
+        )
+        .unwrap();
+        assert!(circuit.pixels.iter().any(|pixel| pixel.a() != 0));
+    }
+
+    /// Writes circuit previews for visual review: `FOCUSFLOW_CIRCUIT_DIR=… cargo test -- --ignored`.
+    #[test]
+    #[ignore]
+    fn dump_circuit_previews() {
+        let Ok(dir) = std::env::var("FOCUSFLOW_CIRCUIT_DIR") else {
+            return;
+        };
+        let mut sources: Vec<(String, String)> = crate::circuit::TEMPLATES
+            .iter()
+            .map(|(name, source)| (name.to_string(), source.to_string()))
+            .collect();
+        if let Ok(extra) = std::env::var("FOCUSFLOW_CIRCUIT_FILE") {
+            sources.push(("extra".into(), std::fs::read_to_string(extra).unwrap()));
+        }
+        for (name, source) in sources {
+            let image = render(
+                Kind::Circuit {
+                    ink: [230, 230, 230],
+                    paper: [27, 27, 31],
+                },
+                &source,
+            )
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+            let mut rgba = image::RgbaImage::new(image.size[0] as u32, image.size[1] as u32);
+            for (i, p) in image.pixels.iter().enumerate() {
+                let [r, g, b, a] = p.to_srgba_unmultiplied();
+                // Composite on the dark paper so the preview reads like the app.
+                let blend = |c: u8, bg: u8| {
+                    ((c as u32 * a as u32 + bg as u32 * (255 - a as u32)) / 255) as u8
+                };
+                rgba.put_pixel(
+                    (i % image.size[0]) as u32,
+                    (i / image.size[0]) as u32,
+                    image::Rgba([blend(r, 27), blend(g, 27), blend(b, 31), 255]),
+                );
+            }
+            rgba.save(format!("{dir}/{}.png", name.replace(' ', "-")))
+                .unwrap();
+        }
     }
 }

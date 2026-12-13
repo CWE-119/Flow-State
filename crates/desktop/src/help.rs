@@ -10,7 +10,7 @@ const WORKFLOWS: [(Page, &str, &str); 6] = [
     (
         Page::Notes,
         "Notes",
-        "Use Explorer to organize notes into folders. Open a note to read it and choose Edit for its Markdown source. Link related notes with [[Note title]], or use a folder path when titles repeat. Write equations as $x^2$ or $$ blocks; ∑ in the toolbar inserts LaTeX templates, and a preview appears while the cursor is inside an equation.",
+        "Use Explorer to organize notes into folders. Open a note to read it and choose Edit for its Markdown source. Link related notes with [[Note title]], or use a folder path when titles repeat. Write equations as $x^2$ or $$ blocks; ∑ in the toolbar inserts LaTeX templates, and a preview appears while the cursor is inside an equation. Runs of display equations are step-checked: a slip gets a hint under it, and Why? shows the numbers. Fenced Python, JavaScript or Bash code gets a Run button, a ```plot block draws y = … curves, and Note → Export saves LaTeX or PDF. Right-click a note to open it beside the current one.",
     ),
     (
         Page::Learning,

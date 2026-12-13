@@ -3,9 +3,9 @@ use crate::{
     app::{App, Page},
     canvas_render,
 };
-use base64::{Engine, engine::general_purpose::STANDARD};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use eframe::egui::{self, ColorImage, RichText};
-use focusflow_ai::{Cancellation, Event, Provider};
+use focusflow_ai::{Cancellation, Event, Provider, handwriting::Mode};
 use focusflow_domain::{MAX_TEXT, Stroke};
 use std::{io::Cursor, path::PathBuf, sync::mpsc, thread};
 
@@ -21,11 +21,19 @@ enum Outcome {
     Prepared(Result<Prepared, String>),
     Transcribed(Result<String, String>),
 }
+/// Which AI reads the page. Local is the offline default.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Engine {
+    #[default]
+    Local,
+    Provider(usize),
+}
 #[derive(Default)]
 pub struct Handwriting {
     pub open: bool,
-    model: String,
-    provider: Option<usize>,
+    engine: Engine,
+    mode: Mode,
+    preview_result: bool,
     preview: Option<egui::TextureHandle>,
     png: Option<String>,
     result: String,
@@ -114,7 +122,7 @@ impl Handwriting {
             wake.request_repaint();
         });
     }
-    fn transcribe(&mut self, ctx: &egui::Context, provider: Provider) {
+    fn transcribe(&mut self, ctx: &egui::Context, provider: Provider, session_key: String) {
         let Some(png) = self.png.clone() else {
             return;
         };
@@ -127,23 +135,30 @@ impl Handwriting {
         let cancel = Cancellation::default();
         self.cancel = Some(cancel.clone());
         let wake = ctx.clone();
+        let mode = self.mode;
         thread::spawn(move || {
             let mut result = String::new();
-            let response =
-                focusflow_ai::handwriting::transcribe(&provider, &png, &cancel, |event| {
+            let response = focusflow_ai::handwriting::recognize(
+                &provider,
+                &png,
+                mode,
+                &session_key,
+                &cancel,
+                |event| {
                     if let Event::Text(text) = event {
                         result.push_str(&text);
                         if result.len() > 256 * 1024 {
                             cancel.cancel();
                         }
                     }
-                })
-                .and_then(|()| {
-                    let clean = result.trim().to_owned();
-                    anyhow::ensure!(!clean.is_empty(), "The model returned an empty transcript");
-                    Ok(clean)
-                })
-                .map_err(|error| error.to_string());
+                },
+            )
+            .and_then(|()| {
+                let clean = result.trim().to_owned();
+                anyhow::ensure!(!clean.is_empty(), "The model returned an empty transcript");
+                Ok(clean)
+            })
+            .map_err(|error| error.to_string());
             let _ = tx.send(Outcome::Transcribed(response));
             wake.request_repaint();
         });
@@ -202,7 +217,7 @@ impl App {
                     .max_height((ctx.content_rect().height() - 170.).max(240.))
                     .show(ui, |ui| {
                         ui.label(
-                            "Transcribe an image or canvas ink with a local Ollama vision model.",
+                            "Turn a photo or canvas ink into Markdown, LaTeX equations, and CircuiTikZ circuits. Local AI runs offline on this computer.",
                         );
                         if ui
                             .add_enabled(
@@ -226,68 +241,7 @@ impl App {
                             );
                         }
                         ui.separator();
-                        let choices: Vec<_> = self
-                            .assistant
-                            .providers
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, p)| focusflow_ai::handwriting::local_endpoint(p).is_ok())
-                            .collect();
-                        let label = choices
-                            .iter()
-                            .find(|(i, _)| Some(*i) == self.handwriting.provider)
-                            .map(|(_, p)| p.name.as_str())
-                            .unwrap_or("Enter a local model");
-                        egui::ComboBox::from_id_salt("handwriting-provider")
-                            .selected_text(label)
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(
-                                    &mut self.handwriting.provider,
-                                    None,
-                                    "Enter a local model",
-                                );
-                                for (i, p) in &choices {
-                                    ui.selectable_value(
-                                        &mut self.handwriting.provider,
-                                        Some(*i),
-                                        &p.name,
-                                    );
-                                }
-                            });
-                        let provider = choices
-                            .iter()
-                            .find(|(i, _)| Some(*i) == self.handwriting.provider)
-                            .map(|(_, p)| (*p).clone());
-                        if provider.is_none() {
-                            ui.add(
-                                crate::widgets::field(&mut self.handwriting.model)
-                                    .hint_text("Installed Ollama vision model name")
-                                    .char_limit(200),
-                            );
-                        }
-                        let provider = provider.unwrap_or_else(|| Provider {
-                            model: self.handwriting.model.trim().into(),
-                            ..Default::default()
-                        });
-                        ui.horizontal_wrapped(|ui| {
-                            let valid = self.handwriting.png.is_some()
-                                && self.handwriting.worker.is_none()
-                                && !provider.model.is_empty();
-                            if ui
-                                .add_enabled(valid, egui::Button::new("Transcribe locally"))
-                                .clicked()
-                            {
-                                self.handwriting.transcribe(ctx, provider);
-                            }
-                            if self.handwriting.worker.is_some() {
-                                ui.spinner();
-                            }
-                            if let Some(cancel) = &self.handwriting.cancel
-                                && ui.button("Cancel").clicked()
-                            {
-                                cancel.cancel();
-                            }
-                        });
+                        self.recognition_controls(ui, ctx);
                         if !self.handwriting.error.is_empty() {
                             ui.colored_label(ui.visuals().error_fg_color, &self.handwriting.error);
                         }
@@ -302,12 +256,45 @@ impl App {
                             )
                             .weak(),
                         );
-                        ui.add(
-                            egui::TextEdit::multiline(&mut self.handwriting.result)
-                                .font(egui::TextStyle::Monospace)
-                                .desired_width(f32::INFINITY)
-                                .desired_rows(7),
-                        );
+                        ui.horizontal(|ui| {
+                            ui.selectable_value(&mut self.handwriting.preview_result, false, "Markdown");
+                            ui.selectable_value(&mut self.handwriting.preview_result, true, "Preview");
+                        });
+                        if self.handwriting.preview_result {
+                            crate::theme::card(ui, 10).show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                crate::notes::markdown(ui, &self.handwriting.result);
+                            });
+                        } else {
+                            ui.add(
+                                egui::TextEdit::multiline(&mut self.handwriting.result)
+                                    .font(egui::TextStyle::Monospace)
+                                    .desired_width(f32::INFINITY)
+                                    .desired_rows(7),
+                            );
+                        }
+                        // Check the transcribed working before it goes into a note.
+                        let doc = crate::document::Document::parse(&self.handwriting.result);
+                        let (findings, equations) = doc.step_report();
+                        if let Some(first) = findings.first() {
+                            ui.horizontal_wrapped(|ui| {
+                                crate::widgets::inline_icon(
+                                    ui,
+                                    crate::widgets::Icon::Warning,
+                                    crate::theme::IMPORTANT,
+                                );
+                                ui.label(RichText::new("Step check:").strong());
+                                ui.label(&first.hint);
+                            })
+                            .response
+                            .on_hover_text(&first.why);
+                        } else if equations {
+                            ui.label(
+                                RichText::new("Step check: no slips found in the equations.")
+                                    .small()
+                                    .weak(),
+                            );
+                        }
                         ui.horizontal_wrapped(|ui| {
                             if ui.button("Copy Markdown").clicked() {
                                 ctx.copy_text(self.handwriting.result.clone());
@@ -346,6 +333,135 @@ impl App {
                     });
             });
         self.handwriting.open &= open;
+    }
+}
+
+impl App {
+    /// Mode, engine, setup help, and the Recognize button.
+    fn recognition_controls(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Recognize");
+            for mode in Mode::ALL {
+                let hint = match mode {
+                    Mode::Auto => "Text, equations, and circuits on one page",
+                    Mode::Text => "Mostly writing; equations stay inline",
+                    Mode::Math => "Derivations and formulas, symbol by symbol",
+                    Mode::Circuit => "A hand-drawn circuit becomes CircuiTikZ",
+                };
+                ui.selectable_value(&mut self.handwriting.mode, mode, mode.label())
+                    .on_hover_text(hint);
+            }
+        });
+        let local = self.local_ai.vision_model();
+        let engine_label = |engine: Engine, app: &App| match engine {
+            Engine::Local => match &local {
+                Some(model) => format!("Local AI · {model} (offline)"),
+                None => "Local AI (offline)".into(),
+            },
+            Engine::Provider(index) => app
+                .assistant
+                .providers
+                .get(index)
+                .map(|p| {
+                    if focusflow_ai::handwriting::is_local(p) {
+                        format!("{} (offline)", p.name)
+                    } else {
+                        format!("{} (online)", p.name)
+                    }
+                })
+                .unwrap_or_else(|| "Removed connection".into()),
+        };
+        if let Engine::Provider(index) = self.handwriting.engine
+            && index >= self.assistant.providers.len()
+        {
+            self.handwriting.engine = Engine::Local;
+        }
+        let selected = engine_label(self.handwriting.engine, self);
+        let mut engine = self.handwriting.engine;
+        ui.horizontal(|ui| {
+            ui.label("Using");
+            egui::ComboBox::from_id_salt("handwriting-engine")
+                .selected_text(selected)
+                .width(300.)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(
+                        &mut engine,
+                        Engine::Local,
+                        engine_label(Engine::Local, self),
+                    );
+                    for index in 0..self.assistant.providers.len() {
+                        let label = engine_label(Engine::Provider(index), self);
+                        ui.selectable_value(&mut engine, Engine::Provider(index), label);
+                    }
+                });
+        });
+        self.handwriting.engine = engine;
+        let provider = match engine {
+            Engine::Local => {
+                if !crate::local_ai::setup_card(ui, &mut self.local_ai, true) {
+                    None
+                } else {
+                    self.local_ai.vision_provider()
+                }
+            }
+            Engine::Provider(index) => {
+                let provider = self.assistant.providers[index].clone();
+                if !focusflow_ai::handwriting::is_local(&provider) {
+                    let host = provider
+                        .base_url
+                        .split("://")
+                        .nth(1)
+                        .unwrap_or(&provider.base_url)
+                        .split(['/', ':'])
+                        .next()
+                        .unwrap_or_default()
+                        .to_owned();
+                    crate::widgets::callout(
+                        ui,
+                        crate::theme::IMPORTANT,
+                        &format!(
+                            "This image will be sent to {host}. The model must accept images."
+                        ),
+                    );
+                }
+                Some(provider)
+            }
+        };
+        ui.horizontal_wrapped(|ui| {
+            let valid = provider.is_some()
+                && self.handwriting.png.is_some()
+                && self.handwriting.worker.is_none();
+            let label = if self.handwriting.result.is_empty() {
+                "Recognize"
+            } else {
+                "Recognize again"
+            };
+            if ui
+                .add_enabled(valid, egui::Button::new(label))
+                .on_disabled_hover_text(if self.handwriting.png.is_none() {
+                    "Choose a photo or capture canvas ink first"
+                } else {
+                    "Set up an AI first"
+                })
+                .clicked()
+                && let Some(provider) = provider
+            {
+                let key = if matches!(engine, Engine::Provider(_)) {
+                    self.assistant.session_key.clone()
+                } else {
+                    String::new()
+                };
+                self.handwriting.transcribe(ctx, provider, key);
+            }
+            if self.handwriting.worker.is_some() {
+                ui.spinner();
+            }
+            if let Some(cancel) = &self.handwriting.cancel
+                && ui.button("Cancel").clicked()
+            {
+                cancel.cancel();
+            }
+        });
     }
 }
 

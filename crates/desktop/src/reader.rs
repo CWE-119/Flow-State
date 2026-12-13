@@ -15,6 +15,8 @@ pub struct Reader {
     pub editing: bool,
     pub focus_mode: bool,
     pub paper: Paper,
+    /// Turns off the colored heading bands and circled list markers.
+    pub plain_headings: bool,
     pub templates: bool,
     editing_focus: bool,
     edit_scroll: Option<egui::Id>,
@@ -23,18 +25,24 @@ pub struct Reader {
     block_query: String,
     block_choice: usize,
     block_trigger: Option<(CCursorRange, String)>,
-    latex_query: String,
+    pub(crate) latex_query: String,
+    tag_draft: String,
+    /// Related-note suggestions and the workspace state they were computed for.
+    related: Option<(u64, Vec<crate::related::Suggestion>)>,
     /// Gallery templates go in a `$$` block instead of inline `$…$`.
     pub latex_block: bool,
     cached: Option<Arc<Document>>,
     pub collapsed: HashSet<usize>,
-    jump: Option<usize>,
+    pub(crate) jump: Option<usize>,
     pending_heading: Option<(i64, String)>,
     links_open: bool,
     pub backlinks: Vec<(i64, String)>,
     pub mentions: Vec<(i64, String)>,
     pub backlinks_for: Option<i64>,
 }
+
+/// Device setting that turns heading bands and circled list markers off ("off") or on.
+pub const HIGHLIGHT_SETTING: &str = "ui.note.highlight";
 
 fn pane_id() -> egui::Id {
     egui::Id::new("note-pane")
@@ -299,56 +307,70 @@ fn outline_inputs(ui: &mut egui::Ui) {
 }
 
 /// One gallery entry: the rendered formula above its name.
-fn latex_tile(
+/// Adds `- [[title]]` to the note's "Related" section, creating it at the end if needed.
+fn add_related_link(content: &mut String, title: &str) {
+    let item = format!("- [[{title}]]");
+    let heading = "\n## Related\n";
+    let padded = format!("\n{content}");
+    match padded.find(heading) {
+        Some(found) => {
+            // The section runs to the next heading or the end of the note.
+            let body = found + heading.len();
+            let end = padded[body..]
+                .find("\n#")
+                .map_or(padded.len(), |offset| body + offset);
+            let mut section = padded[body..end].trim_end().to_owned();
+            if !section.is_empty() {
+                section.push('\n');
+            }
+            section.push_str(&item);
+            let rest = &padded[end..];
+            let updated = format!("{}{section}{}{rest}", &padded[..body], "\n");
+            *content = updated[1..].to_owned();
+        }
+        None => {
+            let trimmed = content.trim_end().to_owned();
+            *content = format!("{trimmed}\n\n## Related\n\n{item}\n");
+        }
+    }
+}
+
+/// One template in the LaTeX dropdown: its name and a rendered preview.
+fn latex_row(
     ui: &mut egui::Ui,
     template: &crate::latex::Template,
-    size: egui::Vec2,
     highlighted: bool,
 ) -> egui::Response {
-    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let width = ui.available_width().max(280.);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 34.), egui::Sense::hover());
     let background = ui.painter().add(egui::Shape::Noop);
-    if ui.is_rect_visible(rect) {
-        let mut tile = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(rect.shrink2(egui::vec2(6., 5.)))
-                .layout(egui::Layout::top_down(egui::Align::Center)),
-        );
-        tile.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
-        let inner = tile.available_width();
-        tile.allocate_ui_with_layout(
-            egui::vec2(inner, 44.),
-            egui::Layout::bottom_up(egui::Align::Center),
-            |ui| {
-                // Display style shows limits and fractions at a legible size.
-                crate::math::show_fitted(ui, template.source, true, Some(egui::vec2(inner, 42.)))
-            },
-        );
-        tile.label(RichText::new(template.name).small());
-    }
     let response = ui
         .interact(
             rect,
             ui.id().with(("latex-template", template.name)),
             egui::Sense::click(),
         )
-        .on_hover_text(format!("${}$", template.source))
+        .on_hover_text(format!("${}$  ·  Shift+click for a block", template.source))
         .on_hover_cursor(egui::CursorIcon::PointingHand);
+    if ui.is_rect_visible(rect) {
+        let mut row = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(rect.shrink2(egui::vec2(8., 2.)))
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        row.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+        row.label(template.name);
+        row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let room = egui::vec2(ui.available_width().min(150.), 28.);
+            crate::math::show_fitted(ui, template.source, false, Some(room));
+        });
+    }
     let visuals = ui.visuals();
-    let fill = if response.hovered() || highlighted {
-        visuals.widgets.hovered.weak_bg_fill
-    } else {
-        egui::Color32::TRANSPARENT
-    };
-    let stroke = if highlighted {
-        visuals.widgets.noninteractive.bg_stroke
-    } else {
-        egui::Stroke::NONE
-    };
-    ui.painter()
-        .set(background, egui::Shape::rect_filled(rect, 6, fill));
-    if stroke != egui::Stroke::NONE {
-        ui.painter()
-            .rect_stroke(rect, 6, stroke, egui::StrokeKind::Inside);
+    if response.hovered() || highlighted {
+        ui.painter().set(
+            background,
+            egui::Shape::rect_filled(rect, 4, visuals.widgets.hovered.weak_bg_fill),
+        );
     }
     response
 }
@@ -393,14 +415,16 @@ impl App {
             ui.spinner();
             return;
         }
-        if !self.has_editor {
+        if !self.has_editor && !self.restore_session() {
             self.library(ui);
             return;
         }
-        let doc = (!self.reader.editing).then(|| {
-            self.reader
-                .document(&self.editor.content, &self.glossary.index)
-        });
+        self.note_tabs(ui);
+        self.beside_panel(ui);
+        // Parsed while editing too, so the step checker follows along as you write.
+        let doc = self
+            .reader
+            .document(&self.editor.content, &self.glossary.index);
         let view = pane_id();
         let spacing = ui.spacing().item_spacing.y;
         ui.spacing_mut().item_spacing.y = 0.;
@@ -408,7 +432,7 @@ impl App {
             .inner_margin(egui::Margin::symmetric(20, 10))
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = spacing;
-                self.note_header(ui, view, doc.as_deref());
+                self.note_header(ui, view, Some(&doc));
             });
         ui.add(egui::Separator::default().spacing(1.));
 
@@ -424,10 +448,6 @@ impl App {
             return;
         }
 
-        let doc = doc.unwrap_or_else(|| {
-            self.reader
-                .document(&self.editor.content, &self.glossary.index)
-        });
         let note_id = self.editor.id;
         let jump = self.reader.jump.take().or_else(|| {
             if self
@@ -461,7 +481,13 @@ impl App {
                                 self.start_editing();
                             }
                         } else {
-                            link = doc.show(ui, &mut self.reader.collapsed, jump, true);
+                            link = doc.show(
+                                ui,
+                                &mut self.reader.collapsed,
+                                jump,
+                                true,
+                                !self.reader.plain_headings,
+                            );
                         }
                         if self.annotations.editing {
                             ui.set_min_height((body.y - ui.min_rect().min.y) + 170.);
@@ -484,12 +510,23 @@ impl App {
                         if self.editor.id != 0 && ui.link("References").clicked() {
                             self.show_backlinks();
                         }
+                        self.related_notes(ui);
                         ui.add_space(24.);
                     });
                 });
         });
         self.reader.preview_scroll = Some(preview.id);
-        if let Some(destination) = link {
+        if let Some(equation) = link
+            .as_deref()
+            .and_then(|destination| destination.strip_prefix(document::TUTOR_LINK))
+        {
+            self.assistant.scope = crate::assistant::Scope::Note;
+            self.assistant.prompt = format!(
+                "{}\n\nThe step checker flagged this equation:\n$${equation}$$",
+                crate::assistant::TUTOR_HINT
+            );
+            self.assistant.open = true;
+        } else if let Some(destination) = link {
             self.follow_note_link(&destination, ui.ctx().content_rect().width());
             ui.ctx().request_repaint();
         }
@@ -568,6 +605,10 @@ impl App {
                             });
                     });
                 }
+                if !self.reader.focus_mode && ui.available_width() > 420. {
+                    ui.add_space(4.);
+                    self.note_icons(ui);
+                }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     if self.reader.editing {
                         self.note_title(ui, view.with("title"));
@@ -581,28 +622,319 @@ impl App {
                 });
             },
         );
+        if !self.reader.focus_mode {
+            self.note_meta(ui, doc);
+        }
         if self.reader.editing {
             self.format_toolbar(ui, view.with("source"));
-        }
-        if !self.reader.editing {
-            if !self.editor.tags.is_empty() || self.editor.pinned || self.editor.important {
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(6., 6.);
-                    let hover = egui::Sense::hover();
-                    if self.editor.pinned {
-                        crate::widgets::chip(ui, "Pinned", None, false, hover);
-                    }
-                    if self.editor.important {
-                        let danger = ui.visuals().error_fg_color;
-                        crate::widgets::chip(ui, "Important", Some(danger), false, hover);
-                    }
-                    for tag in self.editor.tag_list().take(12) {
-                        crate::widgets::chip(ui, &format!("#{tag}"), None, false, hover);
-                    }
-                });
-            }
+        } else {
             self.annotation_tools(ui, self.editor.id);
         }
+    }
+
+    /// Notes that share words and tags with this one but aren't linked yet.
+    fn related_notes(&mut self, ui: &mut egui::Ui) {
+        if self.editor.id == 0 {
+            return;
+        }
+        let key = {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            self.editor.id.hash(&mut hasher);
+            for note in &self.workspace.notes {
+                (note.id, note.revision).hash(&mut hasher);
+            }
+            hasher.finish()
+        };
+        if self
+            .reader
+            .related
+            .as_ref()
+            .is_none_or(|(cached, _)| *cached != key)
+        {
+            let found = crate::related::related(&self.workspace.notes, self.editor.id, 4);
+            self.reader.related = Some((key, found));
+        }
+        let Some((_, suggestions)) = &self.reader.related else {
+            return;
+        };
+        if suggestions.is_empty() {
+            return;
+        }
+        let mut open = None;
+        let mut link = None;
+        ui.add_space(20.);
+        theme::tracking(ui, "RELATED NOTES", 10., 1.0);
+        ui.add_space(4.);
+        for suggestion in suggestions {
+            egui::Frame::new()
+                .inner_margin(egui::Margin::symmetric(12, 8))
+                .fill(ui.visuals().faint_bg_color)
+                .corner_radius(6)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.set_width((ui.available_width() - 130.).max(120.));
+                            if ui.link(RichText::new(&suggestion.title).strong()).clicked() {
+                                open = Some(suggestion.id);
+                            }
+                            ui.add(
+                                egui::Label::new(RichText::new(&suggestion.reason).small().weak())
+                                    .truncate(),
+                            );
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .button("Link")
+                                .on_hover_text(
+                                    "Adds a [[link]] under “Related” at the end of this note",
+                                )
+                                .clicked()
+                            {
+                                link = Some(suggestion.title.clone());
+                            }
+                        });
+                    });
+                });
+            ui.add_space(4.);
+        }
+        if let Some(title) = link {
+            add_related_link(&mut self.editor.content, &title);
+            self.changed();
+        }
+        if let Some(id) = open {
+            self.open_note(id);
+        }
+    }
+
+    /// Icon actions beside the title, as in the web editor's header.
+    fn note_icons(&mut self, ui: &mut egui::Ui) {
+        use crate::widgets::{Icon, toggle_icon};
+        let saved = self.editor.id != 0;
+        if ui
+            .add_enabled_ui(saved, |ui| {
+                toggle_icon(ui, false, Icon::Trash, "Move to Trash…")
+            })
+            .inner
+            .clicked()
+        {
+            self.explorer.delete_note = Some(self.editor.id);
+        }
+        if ui
+            .add_enabled_ui(saved, |ui| {
+                toggle_icon(ui, self.versions_open, Icon::History, "Version history")
+            })
+            .inner
+            .clicked()
+        {
+            self.send(focusflow_application::Command::Versions(self.editor.id));
+        }
+        let focus = shortcuts::hint(ui.ctx(), Action::Focus);
+        if toggle_icon(
+            ui,
+            self.reader.focus_mode,
+            Icon::Focus,
+            &format!("Reading focus ({focus})"),
+        )
+        .clicked()
+        {
+            self.toggle_reading_focus();
+        }
+        if toggle_icon(
+            ui,
+            !self.reader.plain_headings,
+            Icon::Highlight,
+            "Highlight headings & bullet points",
+        )
+        .clicked()
+        {
+            self.toggle_highlight();
+        }
+    }
+
+    pub fn toggle_highlight(&mut self) {
+        self.reader.plain_headings = !self.reader.plain_headings;
+        self.send(focusflow_application::Command::SetSetting {
+            key: HIGHLIGHT_SETTING.into(),
+            value: if self.reader.plain_headings {
+                "off"
+            } else {
+                "on"
+            }
+            .into(),
+        });
+    }
+
+    /// Pin, importance and tags under the title, editable in place like the web app.
+    fn note_meta(&mut self, ui: &mut egui::Ui, doc: Option<&Document>) {
+        use crate::widgets::{Icon, TagClick, flag_chip, tag_chip};
+        let mut changed = false;
+        let mut filter = None;
+        let mut remove = None;
+        ui.add_space(2.);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(6., 6.);
+            let accent = ui.visuals().hyperlink_color;
+            let pinned = self.editor.pinned;
+            if flag_chip(
+                ui,
+                pinned,
+                Icon::Pin,
+                if pinned { "Pinned" } else { "Pin" },
+                accent,
+            )
+            .on_hover_text("Pinned notes stay at the top of their folder")
+            .clicked()
+            {
+                self.editor.pinned = !pinned;
+                changed = true;
+            }
+            let important = self.editor.important;
+            if flag_chip(ui, important, Icon::Star, "Important", theme::IMPORTANT)
+                .on_hover_text("Important notes are starred in the Explorer")
+                .clicked()
+            {
+                self.editor.important = !important;
+                changed = true;
+            }
+            for tag in self.editor.tag_list() {
+                match tag_chip(ui, tag, "Show notes with this tag") {
+                    TagClick::Clicked => filter = Some(tag.to_owned()),
+                    TagClick::Remove => remove = Some(tag.to_owned()),
+                    TagClick::None => {}
+                }
+            }
+            changed |= self.add_tag_menu(ui);
+            let flagged = doc.map(Document::flagged_steps).unwrap_or_default();
+            if let Some(&first) = flagged.first() {
+                let label = match flagged.len() {
+                    1 => "1 step to recheck".to_owned(),
+                    n => format!("{n} steps to recheck"),
+                };
+                if flag_chip(ui, true, Icon::Warning, &label, theme::IMPORTANT)
+                    .on_hover_text(
+                        "The step checker found a line that doesn't follow. Click to see it.",
+                    )
+                    .clicked()
+                {
+                    if self.reader.editing {
+                        self.toggle_note_editing();
+                    }
+                    if let Some(section) = doc.and_then(|doc| doc.section_of(first)) {
+                        self.reader.collapsed.remove(&section);
+                    }
+                    self.reader.jump = Some(first);
+                }
+            }
+        });
+        if let Some(tag) = remove {
+            let tags: Vec<&str> = self.editor.tag_list().filter(|t| *t != tag).collect();
+            self.editor.tags = tags.join(", ");
+            changed = true;
+        }
+        if let Some(tag) = filter {
+            self.explorer
+                .show_tag(&tag, ui.ctx().content_rect().width());
+        }
+        if changed {
+            self.changed();
+        }
+    }
+
+    /// The "+ Tag" dropdown: type a new tag or pick one the workspace already uses.
+    fn add_tag_menu(&mut self, ui: &mut egui::Ui) -> bool {
+        let id = pane_id().with("add-tag");
+        let field = id.with("field");
+        let was_open = egui::Popup::is_id_open(ui.ctx(), id);
+        let button = crate::widgets::chip(ui, "+ Tag", None, was_open, egui::Sense::click())
+            .on_hover_text("Add a tag");
+        if button.clicked() && !was_open {
+            self.reader.tag_draft.clear();
+        }
+        let mut add = None;
+        egui::Popup::menu(&button)
+            .id(id)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .width(240.)
+            .show(|ui| {
+                ui.set_min_width(240.);
+                if !was_open {
+                    ui.memory_mut(|memory| memory.request_focus(field));
+                }
+                outline_inputs(ui);
+                let input = ui.add(
+                    crate::widgets::field(&mut self.reader.tag_draft)
+                        .id(field)
+                        .hint_text("New tag, then Enter")
+                        .desired_width(ui.available_width())
+                        .char_limit(60),
+                );
+                if input.lost_focus()
+                    && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                    && !self.reader.tag_draft.trim().is_empty()
+                {
+                    add = Some(std::mem::take(&mut self.reader.tag_draft));
+                    ui.memory_mut(|memory| memory.request_focus(field));
+                }
+                let draft = self
+                    .reader
+                    .tag_draft
+                    .trim()
+                    .trim_start_matches('#')
+                    .to_lowercase();
+                let present: Vec<String> = self.editor.tag_list().map(str::to_lowercase).collect();
+                let suggestions: Vec<&(String, usize)> = self
+                    .explorer
+                    .tags()
+                    .iter()
+                    .filter(|(tag, _)| {
+                        let tag = tag.to_lowercase();
+                        !present.contains(&tag) && tag.contains(&draft)
+                    })
+                    .take(8)
+                    .collect();
+                if !suggestions.is_empty() {
+                    ui.add_space(4.);
+                    ui.label(RichText::new("Existing tags").small().weak());
+                    for (tag, count) in suggestions {
+                        if ui
+                            .add(
+                                egui::Button::new(format!("#{tag}"))
+                                    .shortcut_text(count.to_string())
+                                    .frame_when_inactive(false),
+                            )
+                            .clicked()
+                        {
+                            add = Some(tag.clone());
+                        }
+                    }
+                }
+            });
+        add.is_some_and(|text| self.add_tags(&text))
+    }
+
+    /// Adds comma-separated tags the note doesn't have yet.
+    fn add_tags(&mut self, text: &str) -> bool {
+        let mut tags: Vec<String> = self.editor.tag_list().map(str::to_owned).collect();
+        let before = tags.len();
+        for tag in text
+            .split(',')
+            .map(|tag| tag.trim().trim_start_matches('#').trim())
+            .filter(|tag| !tag.is_empty())
+        {
+            if !tags
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(tag))
+            {
+                tags.push(tag.to_owned());
+            }
+        }
+        if tags.len() == before {
+            return false;
+        }
+        self.editor.tags = tags.join(", ");
+        true
     }
 
     fn library(&mut self, ui: &mut egui::Ui) {
@@ -1158,26 +1490,39 @@ impl App {
 
     /// The web editor's LaTeX template popover, with rendered previews and search.
     fn latex_menu(&mut self, ui: &mut egui::Ui, source_id: egui::Id) {
+        let id = pane_id().with("latex-popup");
+        let was_open = egui::Popup::is_id_open(ui.ctx(), id);
         let button = ui
             .add(
-                egui::Button::new("∑")
+                egui::Button::new(RichText::new("∑     "))
                     .frame_when_inactive(false)
-                    .min_size(egui::vec2(28., 26.)),
+                    .selected(was_open)
+                    .min_size(egui::vec2(38., 26.)),
             )
             .on_hover_text("LaTeX templates");
-        let id = pane_id().with("latex-popup");
+        // The UI font has no ▾, so draw the dropdown caret.
+        let caret = egui::pos2(button.rect.right() - 11., button.rect.center().y);
+        ui.painter().add(egui::Shape::line(
+            vec![
+                caret + egui::vec2(-3., -1.5),
+                caret + egui::vec2(0., 1.5),
+                caret + egui::vec2(3., -1.5),
+            ],
+            egui::Stroke::new(1.25_f32, ui.visuals().text_color()),
+        ));
         let search = id.with("search");
-        let was_open = egui::Popup::is_id_open(ui.ctx(), id);
         if button.clicked() && !was_open {
             self.reader.latex_query.clear();
         }
         let mut chosen = None;
-        let width = (ui.ctx().content_rect().width() - 32.).clamp(260., 460.);
+        let mut pick_first = None;
+        let mut circuit = None;
         egui::Popup::menu(&button)
             .id(id)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-            .width(width)
+            .width(300.)
             .show(|ui| {
+                ui.set_min_width(300.);
                 if !was_open {
                     ui.memory_mut(|memory| memory.request_focus(search));
                 }
@@ -1188,76 +1533,120 @@ impl App {
                     )
                 });
                 outline_inputs(ui);
-                ui.label(theme::display("LaTeX templates", 15.));
-                ui.label(
-                    RichText::new(
-                        "Click: inline · Shift+click: block · In an equation: adds the command",
-                    )
-                    .small()
-                    .weak(),
+                ui.add(
+                    crate::widgets::field(&mut self.reader.latex_query)
+                        .id(search)
+                        .hint_text("Search LaTeX templates")
+                        .desired_width(ui.available_width())
+                        .char_limit(40),
                 );
-                ui.horizontal(|ui| {
-                    ui.add(
-                        crate::widgets::field(&mut self.reader.latex_query)
-                            .id(search)
-                            .hint_text("Search by name or command")
-                            .desired_width(ui.available_width() - 150.)
-                            .char_limit(40),
-                    );
-                    ui.checkbox(&mut self.reader.latex_block, "Insert as block");
-                });
-                let query = self.reader.latex_query.clone();
-                let matches: Vec<&'static crate::latex::Template> = crate::latex::TEMPLATES
-                    .iter()
-                    .filter(|template| template.matches(&query))
-                    .collect();
-                if let Some(first) = matches.first()
-                    && (enter || shift_enter)
-                {
-                    chosen = Some((first.source, shift_enter));
-                    ui.close();
-                }
-                if matches.is_empty() {
-                    ui.label(RichText::new("No matching templates").weak());
-                }
-                let highlight = (!query.trim().is_empty())
-                    .then(|| matches.first().map(|t| t.name))
-                    .flatten();
-                egui::ScrollArea::vertical()
-                    .max_height(360.)
-                    .show(ui, |ui| {
-                        let columns = if ui.available_width() < 400. { 2. } else { 3. };
-                        let width =
-                            ((ui.available_width() - 4. * (columns - 1.)) / columns).floor();
-                        let mut groups: Vec<&str> = Vec::new();
-                        for template in &matches {
-                            if !groups.contains(&template.group) {
-                                groups.push(template.group);
+                ui.checkbox(&mut self.reader.latex_block, "Insert as a block ($$)")
+                    .on_hover_text("Shift+click inserts one template as a block");
+                ui.separator();
+                let query = self.reader.latex_query.trim().to_owned();
+                let mut pick = |ui: &mut egui::Ui, template: &crate::latex::Template, first| {
+                    if latex_row(ui, template, first).clicked() {
+                        let shift = ui.input(|input| input.modifiers.shift);
+                        chosen = Some((template.source, shift));
+                        ui.close();
+                    }
+                };
+                if query.is_empty() {
+                    // Categories open as submenus, like the web app's grouped gallery.
+                    let mut groups: Vec<&str> = Vec::new();
+                    for template in crate::latex::TEMPLATES {
+                        if !groups.contains(&template.group) {
+                            groups.push(template.group);
+                        }
+                    }
+                    let circuits = crate::circuit::TEMPLATES.len();
+                    ui.menu_button(format!("Circuits (CircuiTikZ)  ({circuits})"), |ui| {
+                        ui.set_min_width(240.);
+                        for (name, source) in crate::circuit::TEMPLATES {
+                            if ui
+                                .button(*name)
+                                .on_hover_text("Inserts a circuitikz block that previews here and exports to LaTeX")
+                                .clicked()
+                            {
+                                circuit = Some(*source);
+                                ui.close();
                             }
                         }
-                        for group in groups {
-                            ui.add_space(4.);
-                            ui.label(RichText::new(group).small().weak());
-                            ui.horizontal_wrapped(|ui| {
-                                ui.spacing_mut().item_spacing = egui::vec2(4., 4.);
-                                for template in matches.iter().filter(|t| t.group == group) {
-                                    let response = latex_tile(
-                                        ui,
-                                        template,
-                                        egui::vec2(width, 72.),
-                                        highlight == Some(template.name),
-                                    );
-                                    if response.clicked() {
-                                        let shift = ui.input(|input| input.modifiers.shift);
-                                        chosen = Some((template.source, shift));
-                                        ui.close();
-                                    }
-                                }
-                            });
-                        }
                     });
+                    for group in groups {
+                        let count = crate::latex::TEMPLATES
+                            .iter()
+                            .filter(|template| template.group == group)
+                            .count();
+                        ui.menu_button(format!("{group}  ({count})"), |ui| {
+                            ui.set_min_width(300.);
+                            egui::ScrollArea::vertical()
+                                .max_height(420.)
+                                .show(ui, |ui| {
+                                    for template in crate::latex::TEMPLATES
+                                        .iter()
+                                        .filter(|template| template.group == group)
+                                    {
+                                        pick(ui, template, false);
+                                    }
+                                });
+                        });
+                    }
+                } else {
+                    let matches: Vec<&'static crate::latex::Template> = crate::latex::TEMPLATES
+                        .iter()
+                        .filter(|template| template.matches(&query))
+                        .collect();
+                    if let Some(first) = matches.first()
+                        && (enter || shift_enter)
+                    {
+                        let shift = shift_enter;
+                        pick_first = Some((first.source, shift));
+                        ui.close();
+                    }
+                    let lower = query.to_lowercase();
+                    let circuits: Vec<_> = crate::circuit::TEMPLATES
+                        .iter()
+                        .filter(|(name, _)| {
+                            name.to_lowercase().contains(&lower)
+                                || "circuit circuitikz".contains(&lower)
+                        })
+                        .collect();
+                    if matches.is_empty() && circuits.is_empty() {
+                        ui.label(RichText::new("No matching templates").weak());
+                    }
+                    for (name, source) in circuits {
+                        if ui.button(format!("Circuit · {name}")).clicked() {
+                            circuit = Some(*source);
+                            ui.close();
+                        }
+                    }
+                    egui::ScrollArea::vertical()
+                        .max_height(340.)
+                        .show(ui, |ui| {
+                            for (index, template) in matches.iter().enumerate() {
+                                pick(ui, template, index == 0);
+                            }
+                        });
+                    ui.label(
+                        RichText::new("Enter inserts the first match · Shift+Enter as a block")
+                            .small()
+                            .weak(),
+                    );
+                }
             });
-        if let Some((source, shift)) = chosen {
+        if let Some(example) = circuit {
+            self.reader.block_trigger = None;
+            self.apply_insert(
+                ui.ctx(),
+                source_id,
+                Insert::Markdown {
+                    prefix: "\n\n```circuitikz\n",
+                    example,
+                    suffix: "\n```\n\n",
+                },
+            );
+        } else if let Some((source, shift)) = chosen.or(pick_first) {
             self.reader.block_trigger = None;
             let block = Some(shift || self.reader.latex_block);
             self.apply_insert(ui.ctx(), source_id, Insert::Latex { source, block });
@@ -1488,6 +1877,26 @@ fn reading_column(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
             },
         );
     });
+}
+
+#[cfg(test)]
+mod related_link_tests {
+    use super::add_related_link;
+
+    #[test]
+    fn related_links_gather_in_one_section() {
+        let mut content = "## Idea\n\nText".to_owned();
+        add_related_link(&mut content, "Norton");
+        assert_eq!(content, "## Idea\n\nText\n\n## Related\n\n- [[Norton]]\n");
+        add_related_link(&mut content, "Ohm");
+        assert_eq!(
+            content,
+            "## Idea\n\nText\n\n## Related\n\n- [[Norton]]\n- [[Ohm]]\n"
+        );
+        let mut middle = "## Related\n\n- [[A]]\n\n## Later\nmore".to_owned();
+        add_related_link(&mut middle, "B");
+        assert_eq!(middle, "## Related\n\n- [[A]]\n- [[B]]\n\n## Later\nmore");
+    }
 }
 
 #[cfg(test)]

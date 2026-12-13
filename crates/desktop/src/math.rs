@@ -25,17 +25,35 @@ struct Cache {
 }
 
 fn render(formula: &Formula) -> anyhow::Result<ColorImage> {
+    let size = if formula.display { 21. } else { 16. };
+    let [r, g, b, _] = formula.color.to_array();
+    let bytes = png(&formula.source, formula.display, [r, g, b], size, 2.)?;
+    let image = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)?.into_rgba8();
+    Ok(ColorImage::from_rgba_unmultiplied(
+        [image.width() as usize, image.height() as usize],
+        image.as_raw(),
+    ))
+}
+
+/// Renders an equation to a transparent PNG with `ratio` pixels per point, for embedding
+/// in generated figures such as circuit labels.
+pub fn png(
+    source: &str,
+    display: bool,
+    [r, g, b]: [u8; 3],
+    size: f32,
+    ratio: f32,
+) -> anyhow::Result<Vec<u8>> {
     anyhow::ensure!(
-        !formula.source.trim().is_empty() && formula.source.len() <= 2048,
+        !source.trim().is_empty() && source.len() <= 2048,
         "Equation is empty or exceeds 2 KiB"
     );
-    let parsed = ratex_parser::parse(&formula.source).map_err(|e| anyhow::anyhow!("{e}"))?;
-    let style = if formula.display {
+    let parsed = ratex_parser::parse(source).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let style = if display {
         MathStyle::Display
     } else {
         MathStyle::Text
     };
-    let [r, g, b, _] = formula.color.to_array();
     let layout = ratex_layout::layout(
         &parsed,
         &ratex_layout::LayoutOptions {
@@ -46,27 +64,21 @@ fn render(formula: &Formula) -> anyhow::Result<ColorImage> {
     );
     ratex_layout::validate_layout(&layout).map_err(|e| anyhow::anyhow!("{e}"))?;
     let list = ratex_layout::to_display_list(&layout);
-    let size = if formula.display { 21. } else { 16. };
     anyhow::ensure!(
-        list.width * size <= 1800. && (list.height + list.depth) * size <= 240.,
+        list.width * size as f64 <= 1800. && (list.height + list.depth) * size as f64 <= 240.,
         "Equation is too large to preview"
     );
-    let bytes = ratex_render::render_to_png(
+    ratex_render::render_to_png(
         &list,
         &ratex_render::RenderOptions {
-            font_size: size as f32,
+            font_size: size,
             padding: 2.,
-            device_pixel_ratio: 2.,
+            device_pixel_ratio: ratio,
             background_color: Color::new(0., 0., 0., 0.),
             ..Default::default()
         },
     )
-    .map_err(|error| anyhow::anyhow!(error))?;
-    let image = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)?.into_rgba8();
-    Ok(ColorImage::from_rgba_unmultiplied(
-        [image.width() as usize, image.height() as usize],
-        image.as_raw(),
-    ))
+    .map_err(|error| anyhow::anyhow!(error))
 }
 
 pub fn show(ui: &mut egui::Ui, source: &str, display: bool) {

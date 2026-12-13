@@ -57,6 +57,7 @@ impl App {
             ui.ctx().copy_text(self.editor.content.clone());
             ui.close();
         }
+        ui.menu_button("Export", |ui| self.export_menu(ui));
         ui.menu_button("Paper", |ui| {
             for (paper, label, key) in crate::reader::Paper::ALL {
                 if ui
@@ -71,6 +72,13 @@ impl App {
                 }
             }
         });
+        let mut highlight = !self.reader.plain_headings;
+        if ui
+            .checkbox(&mut highlight, "Highlight headings & bullets")
+            .changed()
+        {
+            self.toggle_highlight();
+        }
         ui.menu_button("Focus timer", |ui| {
             if ui
                 .button(if self.timer_started.is_some() {
@@ -135,18 +143,103 @@ impl App {
         if ui
             .add_enabled(
                 !self.dirty() && !self.saving && self.editor.id != 0,
-                egui::Button::new("Move to Trash"),
+                egui::Button::new(
+                    RichText::new("Move to Trash…").color(ui.visuals().error_fg_color),
+                ),
             )
             .clicked()
         {
-            self.deleting_note = true;
-            self.send(Command::DeleteNote {
-                id: self.editor.id,
-                revision: self.editor.revision,
-            });
+            self.explorer.delete_note = Some(self.editor.id);
             ui.close();
         }
         changed
+    }
+
+    fn export_menu(&mut self, ui: &mut egui::Ui) {
+        let title = if self.editor.title.trim().is_empty() {
+            "Untitled note".to_owned()
+        } else {
+            self.editor.title.clone()
+        };
+        let file_name: String = title
+            .chars()
+            .map(|c| {
+                if c.is_alphanumeric() || c == ' ' || c == '-' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let save = |extension: &str, label: &str| {
+            rfd::FileDialog::new()
+                .set_file_name(format!("{}.{extension}", file_name.trim()))
+                .add_filter(label, &[extension])
+                .save_file()
+        };
+        if ui.button("Markdown (.md)").clicked() {
+            ui.close();
+            if let Some(path) = save("md", "Markdown") {
+                let text = format!("# {title}\n\n{}", self.editor.content);
+                match std::fs::write(&path, text) {
+                    Ok(()) => self.info(format!("Exported {}", path.display())),
+                    Err(error) => self.fail(error.to_string()),
+                }
+            }
+        }
+        if ui
+            .button("LaTeX (.tex)")
+            .on_hover_text("A standalone article: equations stay LaTeX, plots become pgfplots")
+            .clicked()
+        {
+            ui.close();
+            if let Some(path) = save("tex", "LaTeX") {
+                match std::fs::write(&path, crate::export::latex(&title, &self.editor.content)) {
+                    Ok(()) => self.info(format!("Exported {}", path.display())),
+                    Err(error) => self.fail(error.to_string()),
+                }
+            }
+        }
+        let engine = crate::export::engine();
+        let pdf = ui
+            .add_enabled(engine.is_some(), egui::Button::new("PDF (via LaTeX)"))
+            .on_hover_text(match engine {
+                Some(engine) => format!("Typeset with {engine}"),
+                None => "Install tectonic or TeX Live to export PDFs".to_owned(),
+            })
+            .on_disabled_hover_text("Install tectonic or TeX Live to export PDFs");
+        if pdf.clicked() {
+            ui.close();
+            if let Some(path) = save("pdf", "PDF") {
+                let source = crate::export::latex(&title, &self.editor.content);
+                let results = self.export_results.clone();
+                let ctx = ui.ctx().clone();
+                self.info("Typesetting the PDF…");
+                std::thread::spawn(move || {
+                    let result = crate::export::pdf(&source, &path)
+                        .map(|()| format!("Exported {}", path.display()));
+                    if let Ok(mut results) = results.lock() {
+                        results.push(result);
+                    }
+                    ctx.request_repaint();
+                });
+            }
+        }
+    }
+
+    /// Reports PDF exports that finished in the background.
+    pub fn poll_exports(&mut self) {
+        let finished: Vec<_> = self
+            .export_results
+            .lock()
+            .map(|mut results| results.drain(..).collect())
+            .unwrap_or_default();
+        for result in finished {
+            match result {
+                Ok(message) => self.info(message),
+                Err(message) => self.fail(message),
+            }
+        }
     }
 
     pub fn note_history(&mut self, ctx: &egui::Context) {
@@ -313,5 +406,5 @@ impl App {
 }
 /// Compact Markdown rendering for review cards and assistant output.
 pub fn markdown(ui: &mut egui::Ui, source: &str) {
-    crate::document::Document::parse(source).show(ui, &mut Default::default(), None, false);
+    crate::document::Document::parse(source).show(ui, &mut Default::default(), None, false, false);
 }

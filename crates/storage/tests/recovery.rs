@@ -74,3 +74,35 @@ fn trash_preserves_relationships_blocks_stale_writes_and_survives_backup() {
     assert!(restored.restore_note(note.id, trashed.revision).is_err());
     restored.check().unwrap();
 }
+
+#[test]
+fn note_flags_change_without_touching_content_and_reject_stale_revisions() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(&dir.path().join("workspace.db")).unwrap();
+    let note = store
+        .save_note(&Note {
+            title: "Kirchhoff".into(),
+            content: "Loop rule".into(),
+            tags: "circuits, exam".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    let pinned = store
+        .set_note_flags(note.id, note.revision, true, true)
+        .unwrap();
+    assert!(pinned.pinned && pinned.important);
+    assert_eq!(pinned.revision, note.revision + 1);
+    assert_eq!(
+        (pinned.content.as_str(), pinned.tags.as_str()),
+        ("Loop rule", "circuits, exam")
+    );
+    assert!(
+        store
+            .set_note_flags(note.id, note.revision, false, false)
+            .is_err()
+    );
+    let unchanged = store
+        .set_note_flags(pinned.id, pinned.revision, true, true)
+        .unwrap();
+    assert_eq!(unchanged.revision, pinned.revision);
+}

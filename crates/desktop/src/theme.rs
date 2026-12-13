@@ -23,6 +23,8 @@ pub struct Palette {
 }
 /// Fallback for palettes without a destructive color.
 pub const DANGER: Color32 = Color32::from_rgb(220, 38, 38);
+/// The amber star the web app uses for important notes; readable on light and dark paper.
+pub const IMPORTANT: Color32 = Color32::from_rgb(217, 152, 24);
 pub fn themes() -> &'static [Theme] {
     static THEMES: OnceLock<Vec<Theme>> = OnceLock::new();
     THEMES.get_or_init(|| {

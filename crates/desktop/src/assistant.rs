@@ -1,8 +1,13 @@
 use crate::app::{App, Page};
 use eframe::egui::{self, RichText};
-use focusflow_ai::{Cancellation, Event, Protocol, Provider, Request};
+use focusflow_ai::{Cancellation, Event, Provider, Request};
 use focusflow_application::Command;
 use std::{sync::mpsc, thread};
+/// A tutor's nudge rather than a solution, as Derive's checker gives.
+pub const TUTOR_HINT: &str = "Act as a patient tutor. Find the first step in my working that is wrong and give one sentence that points at the mistake. Do not give the answer or the corrected step. If every step is right, say so briefly.";
+/// Exam-style questions drawn from the student's own notes.
+pub const PRACTICE_EXAM: &str = "Write a practice exam from this material: six exam-style questions of increasing difficulty, mixing short answers, calculations and one explain-why question, with marks for each. Put the worked answers after a heading \"Answers\" so I can try the questions first.";
+
 #[derive(PartialEq)]
 pub enum Scope {
     None,
@@ -12,6 +17,8 @@ pub enum Scope {
 pub struct Assistant {
     pub open: bool,
     pub providers: Vec<Provider>,
+    /// The offline local model is the default; otherwise `selected` names a connection.
+    pub local: bool,
     pub selected: usize,
     pub editing: Provider,
     pub session_key: String,
@@ -34,6 +41,7 @@ impl Default for Assistant {
         Self {
             open: false,
             providers: vec![],
+            local: true,
             selected: 0,
             editing: Provider::default(),
             session_key: String::new(),
@@ -122,29 +130,59 @@ impl App {
         );
         ui.separator();
         if self.assistant.providers.is_empty() {
-            ui.label("Add a local or hosted AI connection in Settings.");
-            if ui.button("Configure connection").clicked() {
-                self.settings_section = crate::views::SettingsSection::Ai;
-                self.page = Page::Settings;
-            }
-            return;
+            self.assistant.local = true;
         }
         self.assistant.selected = self
             .assistant
             .selected
-            .min(self.assistant.providers.len() - 1);
-        egui::ComboBox::from_id_salt("active_provider")
-            .selected_text(&self.assistant.providers[self.assistant.selected].name)
-            .show_ui(ui, |ui| {
-                for (i, p) in self.assistant.providers.iter().enumerate() {
-                    if ui
-                        .selectable_value(&mut self.assistant.selected, i, &p.name)
-                        .changed()
-                    {
-                        self.assistant.session_key.clear();
+            .min(self.assistant.providers.len().saturating_sub(1));
+        let local_name = match self.local_ai.chat_model() {
+            Some(model) => format!("Local AI · {model} (offline)"),
+            None => "Local AI (offline)".into(),
+        };
+        let selected_name = if self.assistant.local {
+            local_name.clone()
+        } else {
+            self.assistant.providers[self.assistant.selected]
+                .name
+                .clone()
+        };
+        ui.horizontal(|ui| {
+            egui::ComboBox::from_id_salt("active_provider")
+                .selected_text(selected_name)
+                .width((ui.available_width() - 34.).max(120.))
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.assistant.local, true, local_name);
+                    for (i, p) in self.assistant.providers.iter().enumerate() {
+                        let chosen = !self.assistant.local && self.assistant.selected == i;
+                        if ui.selectable_label(chosen, &p.name).clicked() {
+                            self.assistant.local = false;
+                            self.assistant.selected = i;
+                            self.assistant.session_key.clear();
+                        }
                     }
-                }
-            });
+                });
+            if crate::widgets::icon_button(ui, crate::widgets::Icon::Settings, "AI settings")
+                .clicked()
+            {
+                self.settings_section = crate::views::SettingsSection::Ai;
+                self.page = Page::Settings;
+            }
+        });
+        let provider = if self.assistant.local {
+            if !crate::local_ai::setup_card(ui, &mut self.local_ai, false) {
+                return;
+            }
+            self.local_ai.chat_provider()
+        } else {
+            self.assistant
+                .providers
+                .get(self.assistant.selected)
+                .cloned()
+        };
+        let Some(provider) = provider else {
+            return;
+        };
         ui.horizontal_wrapped(|ui| {
             ui.label("Context");
             ui.selectable_value(&mut self.assistant.scope, Scope::None, "None");
@@ -172,7 +210,7 @@ impl App {
                     ui.label(&context);
                 });
         });
-        ui.horizontal_wrapped(|ui|{for (label,prompt) in [("Explain","Explain the selected material clearly."),("Summarize","Summarize the material, citing note IDs where present."),("Recall cards","Create question and answer pairs to help me recall this material."),("Diagram","Create a clear ASCII diagram of this material. Preserve alignment and output plain text."),("Improve","Suggest a clearer version of the selected writing.")]{if ui.small_button(label).clicked(){self.assistant.prompt=prompt.into();}}});
+        ui.horizontal_wrapped(|ui|{for (label,prompt) in [("Explain","Explain the selected material clearly."),("Summarize","Summarize the material, citing note IDs where present."),("Recall cards","Create question and answer pairs to help me recall this material."),("Diagram","Create a clear ASCII diagram of this material. Preserve alignment and output plain text."),("Improve","Suggest a clearer version of the selected writing."),("Hint",TUTOR_HINT),("Practice exam",PRACTICE_EXAM)]{if ui.small_button(label).clicked(){self.assistant.prompt=prompt.into();}}});
         ui.add(
             egui::TextEdit::multiline(&mut self.assistant.prompt)
                 .desired_rows(4)
@@ -187,8 +225,11 @@ impl App {
                 )
                 .clicked()
             {
-                let provider = self.assistant.providers[self.assistant.selected].clone();
-                let key = self.assistant.session_key.clone();
+                let key = if self.assistant.local {
+                    String::new()
+                } else {
+                    self.assistant.session_key.clone()
+                };
                 let request = Request {
                     prompt: self.assistant.prompt.clone(),
                     context: context.clone(),
@@ -254,93 +295,7 @@ impl App {
                 });
         }
     }
-    pub fn provider_settings(&mut self, ui: &mut egui::Ui) {
-        ui.heading("AI connections");
-        ui.label("Connect a local model or a hosted text provider. Models and endpoints are configurable.");
-        for (i, p) in self.assistant.providers.clone().iter().enumerate() {
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(&p.name)
-                        .strong()
-                        .color(ui.visuals().hyperlink_color),
-                );
-                ui.label(&p.model);
-                if ui.small_button("Edit").clicked() {
-                    self.assistant.editing = p.clone();
-                }
-                if ui.small_button("Remove").clicked() {
-                    self.assistant.providers.remove(i);
-                    self.assistant.session_key.clear();
-                    self.save_providers();
-                }
-            });
-        }
-        ui.separator();
-        let p = &mut self.assistant.editing;
-        egui::Grid::new("provider_fields")
-            .num_columns(2)
-            .spacing([18., 12.])
-            .show(ui, |ui| {
-                ui.label("Name");
-                ui.add(crate::widgets::field(&mut p.name));
-                ui.end_row();
-                ui.label("Protocol");
-                egui::ComboBox::from_id_salt("protocol")
-                    .selected_text(format!("{:?}", p.protocol))
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(
-                            &mut p.protocol,
-                            Protocol::OpenAiCompatible,
-                            "OpenAI-compatible",
-                        );
-                        ui.selectable_value(&mut p.protocol, Protocol::Ollama, "Ollama");
-                        ui.selectable_value(&mut p.protocol, Protocol::Anthropic, "Anthropic");
-                    });
-                ui.end_row();
-                ui.label("Base URL");
-                ui.add(crate::widgets::field(&mut p.base_url).desired_width(360.));
-                ui.end_row();
-                ui.label("Model ID");
-                ui.add(crate::widgets::field(&mut p.model));
-                ui.end_row();
-                ui.label("Credential variable");
-                ui.add(
-                    crate::widgets::field(&mut p.key_env)
-                        .hint_text("Optional environment variable name"),
-                );
-                ui.end_row();
-            });
-        ui.label(RichText::new("Compatible / Anthropic base URLs usually end in /v1. Ollama uses http://127.0.0.1:11434. Credentials are never stored in connection profiles.").small().color(ui.visuals().weak_text_color()));
-        if ui.button("Save connection").clicked() {
-            match self.assistant.editing.endpoint() {
-                Ok(_) => {
-                    if let Some(p) = self
-                        .assistant
-                        .providers
-                        .iter_mut()
-                        .find(|p| p.name == self.assistant.editing.name)
-                    {
-                        *p = self.assistant.editing.clone();
-                    } else {
-                        self.assistant
-                            .providers
-                            .push(self.assistant.editing.clone());
-                    }
-                    self.save_providers();
-                }
-                Err(e) => self.fail(e.to_string()),
-            }
-        }
-        ui.add_space(12.);
-        ui.label("Session key for the currently selected assistant connection");
-        ui.add(
-            crate::widgets::field(&mut self.assistant.session_key)
-                .password(true)
-                .desired_width(400.)
-                .hint_text("Optional; kept only until the app closes"),
-        );
-    }
-    fn save_providers(&self) {
+    pub(crate) fn save_providers(&self) {
         if let Ok(value) = serde_json::to_string(&self.assistant.providers) {
             self.send(Command::SetSetting {
                 key: "ai.providers".into(),

@@ -5,7 +5,8 @@
 //!   cargo test -p focusflow-desktop --locked capture_pages -- --ignored
 //! ```
 //!
-//! The database is opened directly, so point this at a disposable copy.
+//! The database is opened directly, so point this at a disposable copy. Set
+//! `FOCUSFLOW_SCREENSHOT_SEED=1` with a path that doesn't exist yet to start from a demo workspace.
 use crate::app::{App, Page};
 use eframe::egui;
 use egui_kittest::Harness;
@@ -44,10 +45,144 @@ fn capture(harness: &mut Harness<'_, App>, directory: &std::path::Path, name: &s
         .expect("write screenshot");
 }
 
+/// Fills a new database with a small, representative workspace.
+fn seed_demo(path: &std::path::Path) {
+    use focusflow_domain::{Folder, Note};
+    let mut store = focusflow_storage::Store::open(path).expect("open demo database");
+    for (name, parent, color) in [
+        ("Physics", None, "#4f92c9"),
+        ("Labs", Some("Physics"), "#58a55c"),
+        ("Research", None, "#d6962a"),
+    ] {
+        let parent = parent.map(|parent| {
+            let workspace = store.workspace().unwrap();
+            workspace
+                .folders
+                .iter()
+                .find(|f| f.name == parent)
+                .unwrap()
+                .id
+        });
+        store.create_folder(name, parent).unwrap();
+        let workspace = store.workspace().unwrap();
+        let folder = workspace.folders.iter().find(|f| f.name == name).unwrap();
+        store
+            .update_folder(&Folder {
+                color: Some(color.into()),
+                ..folder.clone()
+            })
+            .unwrap();
+    }
+    let folder = |store: &mut focusflow_storage::Store, name: &str| {
+        let workspace = store.workspace().unwrap();
+        workspace
+            .folders
+            .iter()
+            .find(|f| f.name == name)
+            .map(|f| f.id)
+    };
+    let notes = [
+        (
+            "Equivalent circuit",
+            Some("Physics"),
+            "circuits, exam",
+            true,
+            false,
+            "## Thevenin equivalent\n\nAny linear network seen from two terminals behaves like a **voltage source** in series with a resistance. See [[Kirchhoff laws]] and [[Lab 3 — RC transients]].\n\n> [!tip] Exam shortcut\n> Short every independent voltage source to find R_th.\n\n## Steps\n\n1. Remove the load.\n2. Measure the open-circuit voltage $V_{th}$.\n3. Find $R_{th}$ with sources deactivated.\n\n- Works for any linear network\n- Keeps the load current unchanged\n  - even for nonlinear loads\n\n| Trial | Voltage | Current |\n| --- | --- | --- |\n| A | 2.0 V | 0.40 mA |\n| B | 3.1 V | 0.62 mA |\n\n$$V_{th} = I_{sc} \\cdot R_{th}$$\n\n## Derivation\n\n$$\\begin{aligned}(x+1)^2 - (x-1)^2 &= x^2 + 2x + 1 - (x^2 - 2x + 1) \\\\ &= 4x \\\\ &= 2(2x+1)\\end{aligned}$$\n\n```python\ndef thevenin(v_oc, i_sc):\n    return v_oc, v_oc / i_sc\n\nprint(thevenin(5.0, 0.002))\n```\n\n- [x] Derive the formula\n- [ ] Check with the lab data\n",
+        ),
+        (
+            "Kirchhoff laws",
+            Some("Physics"),
+            "circuits",
+            false,
+            true,
+            "## Current law\n\nThe currents into a node sum to zero.\n\n$$\\sum_k I_k = 0$$\n\n## Voltage law\n\nThe voltages around a loop sum to zero.\n",
+        ),
+        (
+            "Lab 3 — RC transients",
+            Some("Labs"),
+            "lab, circuits",
+            false,
+            false,
+            "## Circuit\n\n\\begin{circuitikz}\n\\draw (0,0) to[sV, l=$v_s$] (0,2) to[R=$R$, i=$i$] (3,2) to[C=$C$, v^=$v_C$] (3,0) -- (0,0);\n\\draw (3,0) node[ground]{};\n\\end{circuitikz}\n\n## Charging curve\n\n```plot\ny = 5*(1 - exp(-x/2))\ny = 5*exp(-x/2)\nx from 0 to 10\n```\n\n## Solving for the time constant\n\n$$2t + 3 = 7$$\n\n$$2t = 4$$\n\n$$t = 3$$\n",
+        ),
+        (
+            "Literature review outline",
+            Some("Research"),
+            "research",
+            false,
+            false,
+            "## Question\n\nHow do students use worked examples?\n\n## Sources\n\n- Sweller 1985\n- Renkl 2014\n",
+        ),
+        (
+            "Weekly reflection",
+            None,
+            "",
+            false,
+            true,
+            "## What went well\n\nFinished the circuits problem set.\n",
+        ),
+    ];
+    for (title, place, tags, pinned, important, content) in notes {
+        let folder_id = place.and_then(|name| folder(&mut store, name));
+        store
+            .save_note(&Note {
+                title: title.into(),
+                content: content.into(),
+                folder_id,
+                tags: tags.into(),
+                pinned,
+                important,
+                ..Default::default()
+            })
+            .unwrap();
+    }
+    let workspace = store.workspace().unwrap();
+    let id = |title: &str| {
+        workspace
+            .notes
+            .iter()
+            .find(|n| n.title == title)
+            .map(|n| n.id)
+    };
+    for (question, answer, note) in [
+        (
+            "What two quantities define a Thevenin equivalent?",
+            "$V_{th}$ and $R_{th}$.",
+            "Equivalent circuit",
+        ),
+        (
+            "How do you find $R_{th}$?",
+            "Deactivate independent sources and measure the resistance at the terminals.",
+            "Equivalent circuit",
+        ),
+        (
+            "State Kirchhoff's current law.",
+            "The currents into a node sum to zero.",
+            "Kirchhoff laws",
+        ),
+        (
+            "State Kirchhoff's voltage law.",
+            "The voltages around a closed loop sum to zero.",
+            "Kirchhoff laws",
+        ),
+        (
+            "What is the RC time constant?",
+            "$\\tau = RC$",
+            "Lab 3 — RC transients",
+        ),
+    ] {
+        store.create_card(question, answer, id(note)).unwrap();
+    }
+}
+
 #[test]
 #[ignore = "writes screenshots; run explicitly with FOCUSFLOW_SCREENSHOT_DB and _DIR"]
 fn capture_pages() {
     let path = PathBuf::from(std::env::var("FOCUSFLOW_SCREENSHOT_DB").expect("database path"));
+    if std::env::var_os("FOCUSFLOW_SCREENSHOT_SEED").is_some() && !path.exists() {
+        seed_demo(&path);
+    }
     let directory =
         PathBuf::from(std::env::var("FOCUSFLOW_SCREENSHOT_DIR").expect("output directory"));
     std::fs::create_dir_all(&directory).unwrap();
@@ -72,6 +207,19 @@ fn capture_pages() {
             harness.state_mut().page = page;
             capture(&mut harness, &directory, &format!("{name}{suffix}"));
         }
+        for (section, name) in [
+            (crate::views::SettingsSection::Ai, "settings-ai"),
+            (crate::views::SettingsSection::Notes, "settings-notes"),
+            (crate::views::SettingsSection::Editor, "settings-editor"),
+        ] {
+            harness.state_mut().page = Page::Settings;
+            harness.state_mut().settings_section = section;
+            capture(&mut harness, &directory, &format!("{name}{suffix}"));
+        }
+        harness.state_mut().settings_section = Default::default();
+        harness.state_mut().handwriting.open = true;
+        capture(&mut harness, &directory, &format!("handwriting{suffix}"));
+        harness.state_mut().handwriting.open = false;
         let id = {
             let app = harness.state();
             note.as_deref()
@@ -89,6 +237,9 @@ fn capture_pages() {
             let pane = egui::Id::new("note-pane");
             egui::Popup::open_id(&harness.ctx, pane.with("latex-popup"));
             capture(&mut harness, &directory, &format!("latex-gallery{suffix}"));
+            harness.state_mut().reader.latex_query = "frac".into();
+            capture(&mut harness, &directory, &format!("latex-search{suffix}"));
+            harness.state_mut().reader.latex_query.clear();
             egui::Popup::close_id(&harness.ctx, pane.with("latex-popup"));
 
             // Put the cursor inside the first equation to show the live preview.
@@ -111,5 +262,57 @@ fn capture_pages() {
             }
             harness.state_mut().toggle_note_editing();
         }
+
+        let lab = harness
+            .state()
+            .workspace
+            .notes
+            .iter()
+            .find(|note| note.title.starts_with("Lab 3"))
+            .map(|note| note.id);
+        if let (Some(id), Some(lab)) = (id, lab) {
+            // A plot and a flagged step, with tabs for both notes and the first one beside.
+            harness.state_mut().open_note(lab);
+            capture(&mut harness, &directory, &format!("note-plot{suffix}"));
+            harness.state_mut().open_beside(id);
+            capture(&mut harness, &directory, &format!("note-beside{suffix}"));
+            harness.state_mut().open_beside(id);
+            harness.state_mut().open_note(id);
+            let content = harness.state().editor.content.clone();
+            let flagged = crate::document::Document::parse(&content).flagged_steps();
+            harness.state_mut().reader.jump = flagged.first().copied();
+            capture(&mut harness, &directory, &format!("note-check{suffix}"));
+        }
+        if let Some(id) = id {
+            // Hover actions on an Explorer row, then the delete confirmation.
+            harness.state_mut().open_note(id);
+            harness
+                .input_mut()
+                .events
+                .push(egui::Event::PointerMoved(egui::pos2(120., 240.)));
+            capture(&mut harness, &directory, &format!("explorer-hover{suffix}"));
+            harness.state_mut().explorer.delete_note = Some(id);
+            capture(&mut harness, &directory, &format!("confirm-delete{suffix}"));
+            harness.state_mut().explorer.delete_note = None;
+            harness.state_mut().reader.plain_headings = true;
+            capture(&mut harness, &directory, &format!("note-plain{suffix}"));
+            harness.state_mut().reader.plain_headings = false;
+        }
+
+        // Creating a folder and a note from the Explorer header.
+        harness.state_mut().page = Page::Notes;
+        harness.state_mut().explorer.start_folder(None);
+        capture(
+            &mut harness,
+            &directory,
+            &format!("explorer-new-folder{suffix}"),
+        );
+        harness.state_mut().explorer.new_folder = None;
+        harness.state_mut().open_note(0);
+        capture(
+            &mut harness,
+            &directory,
+            &format!("explorer-new-note{suffix}"),
+        );
     }
 }

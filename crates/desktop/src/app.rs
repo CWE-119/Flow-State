@@ -34,7 +34,11 @@ pub struct App {
     pub annotations: crate::annotations::Annotations,
     pub catalog: crate::catalog::Catalog,
     pub reader: crate::reader::Reader,
+    pub tabs: crate::tabs::Tabs,
+    pub exam: crate::exam::Exam,
     pub handwriting: crate::handwriting::Handwriting,
+    pub local_ai: crate::local_ai::LocalAi,
+    pub settings_state: crate::settings::SettingsState,
     pub focus_title: bool,
     pub activity_year: i32,
     pub selected_date: Option<String>,
@@ -65,6 +69,8 @@ pub struct App {
     pub results: Option<std::collections::HashSet<i64>>,
     pub versions: Vec<Note>,
     pub versions_open: bool,
+    /// PDF exports finished on a background thread, waiting to be reported.
+    pub export_results: std::sync::Arc<std::sync::Mutex<Vec<Result<String, String>>>>,
     pub drafts: Vec<Note>,
     pub trash: Vec<Note>,
     pub trash_open: bool,
@@ -129,7 +135,11 @@ impl App {
             annotations: Default::default(),
             catalog: Default::default(),
             reader: crate::reader::Reader::new(&ctx),
+            tabs: Default::default(),
+            exam: Default::default(),
             handwriting: Default::default(),
+            local_ai: Default::default(),
+            settings_state: Default::default(),
             focus_title: false,
             activity_year: chrono::Datelike::year(&chrono::Local::now()),
             selected_date: None,
@@ -160,6 +170,7 @@ impl App {
             results: None,
             versions: vec![],
             versions_open: false,
+            export_results: Default::default(),
             drafts: vec![],
             trash: vec![],
             trash_open: false,
@@ -216,6 +227,11 @@ impl App {
         app.send(Command::LoadCalendarSettings);
         app.send(Command::GetSetting("continuity.auto".into()));
         app.send(Command::GetSetting("ui.note.paper".into()));
+        app.send(Command::GetSetting(crate::reader::HIGHLIGHT_SETTING.into()));
+        app.send(Command::GetSetting(crate::tabs::SESSION_SETTING.into()));
+        app.send(Command::GetSetting(crate::local_ai::VISION_SETTING.into()));
+        app.send(Command::GetSetting(crate::local_ai::CHAT_SETTING.into()));
+        app.send(Command::GetSetting(crate::settings::FONT_SETTING.into()));
         app.send(Command::GetSetting(crate::vim::SETTING.into()));
         app.send(Command::GetSetting("ui.updates.auto".into()));
         app
@@ -551,6 +567,23 @@ impl App {
                         if key == "ui.note.paper" {
                             self.reader.paper = crate::reader::Paper::from_key(&value);
                         }
+                        if key == crate::tabs::SESSION_SETTING {
+                            self.tabs.restore_from(&value);
+                        }
+                        if key == crate::reader::HIGHLIGHT_SETTING {
+                            self.reader.plain_headings = value == "off";
+                        }
+                        if key == crate::local_ai::VISION_SETTING {
+                            self.local_ai.vision = value.clone();
+                        }
+                        if key == crate::local_ai::CHAT_SETTING {
+                            self.local_ai.chat = value.clone();
+                        }
+                        if key == crate::settings::FONT_SETTING
+                            && let Ok(size) = value.parse::<f32>()
+                        {
+                            self.font_size = size.clamp(12., 26.);
+                        }
                         if key == crate::vim::SETTING
                             && let Err(error) = self.reader.vim.restore(&value)
                         {
@@ -833,11 +866,13 @@ impl eframe::App for App {
                 });
             });
         self.note_windows(ctx);
+        self.local_ai.poll(ctx);
         self.handwriting_window(ctx);
         self.dialogs(ctx);
         self.dashboard_dialogs(ctx);
         self.task_dialogs(ctx);
         self.folder_dialogs(ctx);
+        self.poll_exports();
         self.glossary_window(ctx);
         self.study_dialogs(ctx);
         self.continuity_window(ctx);

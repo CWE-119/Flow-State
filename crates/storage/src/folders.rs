@@ -167,6 +167,26 @@ impl Store {
         Ok(note)
     }
 
+    pub fn set_note_flags(
+        &mut self,
+        id: i64,
+        revision: i64,
+        pinned: bool,
+        important: bool,
+    ) -> Result<Note> {
+        let mut note = self.note(id)?;
+        ensure!(
+            note.revision == revision,
+            "Note changed while it was being updated"
+        );
+        if note.pinned != pinned || note.important != important {
+            note.pinned = pinned;
+            note.important = important;
+            note = self.save_note(&note)?;
+        }
+        Ok(note)
+    }
+
     pub fn mark_note_viewed(&self, id: i64) -> Result<String> {
         let now = Utc::now().to_rfc3339();
         self.db.execute("UPDATE notes SET lastViewedAt=?1 WHERE id=?2 AND id NOT IN (SELECT note_id FROM native_trash)", params![now, id])?;

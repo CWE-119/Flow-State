@@ -19,6 +19,18 @@ pub enum Icon {
     More,
     Flag,
     Clock,
+    Trash,
+    Pin,
+    Star,
+    Check,
+    Warning,
+    Highlight,
+    History,
+    Focus,
+    Sparkle,
+    Calendar,
+    Pen,
+    Speaker,
 }
 pub fn draw(ui: &egui::Ui, rect: egui::Rect, icon: Icon, color: Color32) {
     let p = ui.painter();
@@ -134,6 +146,103 @@ pub fn draw(ui: &egui::Ui, rect: egui::Rect, icon: Icon, color: Color32) {
             p.circle_stroke(at(12., 12.), rect.width() * 0.4, s);
             line(&[(12., 7.), (12., 12.), (15.5, 14.)]);
         }
+        Icon::Trash => {
+            line(&[(4., 6.), (20., 6.)]);
+            line(&[(9., 6.), (9., 3.5), (15., 3.5), (15., 6.)]);
+            line(&[(6., 6.), (7., 21.), (17., 21.), (18., 6.)]);
+            line(&[(10., 10.), (10., 17.)]);
+            line(&[(14., 10.), (14., 17.)]);
+        }
+        Icon::Pin => {
+            line(&[(8., 3.), (16., 3.)]);
+            line(&[
+                (10., 3.),
+                (10., 9.),
+                (6.5, 14.),
+                (17.5, 14.),
+                (14., 9.),
+                (14., 3.),
+            ]);
+            line(&[(12., 14.), (12., 21.)]);
+        }
+        Icon::Star => {
+            let points: Vec<_> = (0..=10)
+                .map(|i| {
+                    let radius = if i % 2 == 0 { 9.5 } else { 4. };
+                    let angle = std::f32::consts::PI * (i as f32 / 5. - 0.5);
+                    at(12. + radius * angle.cos(), 13. + radius * angle.sin())
+                })
+                .collect();
+            p.add(egui::Shape::line(points, s));
+        }
+        Icon::Check => line(&[(5., 12.5), (10., 17.5), (19., 7.)]),
+        Icon::Warning => {
+            line(&[(12., 3.), (22., 20.), (2., 20.), (12., 3.)]);
+            line(&[(12., 9.), (12., 14.)]);
+            p.circle_filled(at(12., 17.), rect.width() / 18., color);
+        }
+        Icon::Highlight => {
+            line(&[(9., 15.), (16., 4.), (20., 8.), (11., 17.), (9., 15.)]);
+            line(&[(9., 15.), (6., 18.), (8., 20.), (11., 17.)]);
+            line(&[(3., 21.5), (21., 21.5)]);
+        }
+        Icon::History => {
+            p.circle_stroke(at(12., 12.), rect.width() * 0.36, s);
+            line(&[(12., 7.5), (12., 12.), (15., 14.)]);
+            line(&[(2.5, 4.), (3.5, 8.5), (8., 7.5)]);
+        }
+        Icon::Focus => {
+            line(&[(3., 8.), (3., 3.), (8., 3.)]);
+            line(&[(16., 3.), (21., 3.), (21., 8.)]);
+            line(&[(21., 16.), (21., 21.), (16., 21.)]);
+            line(&[(8., 21.), (3., 21.), (3., 16.)]);
+            p.circle_stroke(at(12., 12.), rect.width() * 0.13, s);
+        }
+        Icon::Sparkle => {
+            line(&[
+                (12., 3.),
+                (13.8, 10.2),
+                (21., 12.),
+                (13.8, 13.8),
+                (12., 21.),
+                (10.2, 13.8),
+                (3., 12.),
+                (10.2, 10.2),
+                (12., 3.),
+            ]);
+            line(&[(19., 3.), (19., 7.)]);
+            line(&[(17., 5.), (21., 5.)]);
+        }
+        Icon::Calendar => {
+            line(&[(4., 6.), (20., 6.), (20., 21.), (4., 21.), (4., 6.)]);
+            line(&[(4., 10.5), (20., 10.5)]);
+            line(&[(8.5, 3.), (8.5, 8.)]);
+            line(&[(15.5, 3.), (15.5, 8.)]);
+        }
+        Icon::Pen => {
+            line(&[
+                (4., 20.),
+                (5., 15.),
+                (16., 4.),
+                (20., 8.),
+                (9., 19.),
+                (4., 20.),
+            ]);
+            line(&[(13.5, 6.5), (17.5, 10.5)]);
+        }
+        Icon::Speaker => {
+            line(&[
+                (4., 9.),
+                (8., 9.),
+                (13., 4.5),
+                (13., 19.5),
+                (8., 15.),
+                (4., 15.),
+                (4., 9.),
+            ]);
+            line(&[(16.5, 9.), (17.5, 12.), (16.5, 15.)]);
+            line(&[(19.5, 6.5), (21., 12.), (19.5, 17.5)]);
+        }
         Icon::File => line(&[
             (5., 3.),
             (15., 3.),
@@ -157,6 +266,265 @@ pub fn icon_button(ui: &mut egui::Ui, icon: Icon, hint: &str) -> Response {
     }
     draw(ui, rect.shrink(8.), icon, ui.visuals().text_color());
     response.on_hover_text(hint)
+}
+
+/// A compact icon button at a fixed rectangle, for actions overlaid on list rows.
+pub fn icon_at(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    id: egui::Id,
+    icon: Icon,
+    hint: &str,
+    color: Option<Color32>,
+) -> Response {
+    let response = ui.interact(rect, id, egui::Sense::click());
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), hint));
+    let visuals = ui.visuals();
+    if response.hovered() || response.has_focus() {
+        let fill = crate::theme::surface(visuals.panel_fill, visuals.text_color(), 0.12);
+        ui.painter().rect_filled(rect, 4., fill);
+    }
+    let color = color.unwrap_or(visuals.text_color());
+    draw(ui, rect.shrink(rect.width() * 0.2), icon, color);
+    response
+        .on_hover_text(hint)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// A 28-point icon button; `on` shows the filled, selected state like the web toolbar.
+pub fn toggle_icon(ui: &mut egui::Ui, on: bool, icon: Icon, hint: &str) -> Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(28.), egui::Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), on, hint)
+    });
+    let visuals = ui.visuals();
+    let (fill, ink) = if on {
+        (visuals.text_color(), visuals.panel_fill)
+    } else if response.hovered() || response.has_focus() {
+        (
+            crate::theme::surface(visuals.panel_fill, visuals.text_color(), 0.1),
+            visuals.text_color(),
+        )
+    } else {
+        (Color32::TRANSPARENT, visuals.text_color())
+    };
+    ui.painter().rect_filled(rect, 5., fill);
+    draw(ui, rect.shrink(7.), icon, ink);
+    response
+        .on_hover_text(hint)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// A filled button in the danger color for destructive confirmations.
+pub fn danger_button(ui: &mut egui::Ui, text: &str, enabled: bool) -> Response {
+    let fill = ui.visuals().error_fg_color;
+    ui.add_enabled(
+        enabled,
+        egui::Button::new(egui::RichText::new(text).color(Color32::WHITE).strong())
+            .fill(fill)
+            .stroke(Stroke::new(1.0f32, fill))
+            .corner_radius(6.)
+            .min_size(Vec2::new(0., 32.)),
+    )
+}
+
+/// A cautionary confirmation for destructive actions, like the web app's delete dialogs.
+///
+/// Returns `Some(true)` to go ahead, `Some(false)` to cancel and `None` while undecided.
+/// Escape and clicks outside the dialog cancel.
+pub fn confirm_delete(
+    ctx: &egui::Context,
+    id: egui::Id,
+    title: &str,
+    subject: &str,
+    detail: &str,
+    confirm: &str,
+    enabled: bool,
+) -> Option<bool> {
+    let mut answer = None;
+    let modal = egui::Modal::new(id).show(ctx, |ui| {
+        ui.set_width(400f32.min(ctx.content_rect().width() - 64.).max(220.));
+        let danger = ui.visuals().error_fg_color;
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(Vec2::splat(40.), egui::Sense::hover());
+            ui.painter().circle_filled(
+                rect.center(),
+                20.,
+                crate::theme::surface(ui.visuals().panel_fill, danger, 0.14),
+            );
+            draw(
+                ui,
+                egui::Rect::from_center_size(rect.center() - Vec2::new(0., 1.), Vec2::splat(22.)),
+                Icon::Warning,
+                danger,
+            );
+            ui.vertical(|ui| {
+                ui.label(egui::RichText::new(title).strong().size(17.).color(danger));
+                ui.add(egui::Label::new(egui::RichText::new(subject).strong()).truncate());
+            });
+        });
+        ui.add_space(10.);
+        ui.label(egui::RichText::new(detail).color(ui.visuals().weak_text_color()));
+        ui.add_space(16.);
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if danger_button(ui, confirm, enabled).clicked() {
+                    answer = Some(true);
+                }
+                let cancel = ui.add(egui::Button::new("Cancel").min_size(Vec2::new(0., 32.)));
+                if cancel.clicked() {
+                    answer = Some(false);
+                }
+                // Keyboard users land on the safe choice.
+                if !ctx.memory(|m| m.focused().is_some()) {
+                    cancel.request_focus();
+                }
+            });
+        });
+    });
+    if answer.is_none() && modal.should_close() {
+        answer = Some(false);
+    }
+    answer
+}
+
+/// A rounded on/off chip with an icon, for note flags such as pinned and important.
+pub fn flag_chip(ui: &mut egui::Ui, on: bool, icon: Icon, label: &str, color: Color32) -> Response {
+    let visuals = ui.visuals();
+    let paper = visuals.panel_fill;
+    let ink = if on {
+        crate::theme::surface(color, visuals.text_color(), 0.35)
+    } else {
+        visuals.weak_text_color()
+    };
+    let galley =
+        ui.painter()
+            .layout_no_wrap(label.to_owned(), egui::FontId::proportional(12.), ink);
+    let size = Vec2::new(galley.size().x + 40., 24.);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), on, label)
+    });
+    if ui.is_rect_visible(rect) {
+        let visuals = ui.visuals();
+        let hovered = response.hovered() || response.has_focus();
+        let fill = if on {
+            crate::theme::surface(paper, color, if hovered { 0.24 } else { 0.16 })
+        } else if hovered {
+            crate::theme::surface(paper, visuals.text_color(), 0.06)
+        } else {
+            Color32::TRANSPARENT
+        };
+        let stroke = if on {
+            crate::theme::surface(paper, color, 0.5)
+        } else {
+            visuals.widgets.noninteractive.bg_stroke.color
+        };
+        ui.painter().rect(
+            rect,
+            12.,
+            fill,
+            Stroke::new(1.0f32, stroke),
+            egui::StrokeKind::Inside,
+        );
+        let mid = rect.center().y;
+        draw(
+            ui,
+            egui::Rect::from_center_size(Pos2::new(rect.left() + 17., mid), Vec2::splat(14.)),
+            icon,
+            if on { color } else { ink },
+        );
+        ui.painter().galley(
+            Pos2::new(rect.left() + 29., mid - galley.size().y * 0.5),
+            galley,
+            ink,
+        );
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// The color a tag keeps everywhere it appears.
+pub fn tag_color(tag: &str) -> Color32 {
+    const TONES: [Color32; 6] = [
+        Color32::from_rgb(79, 146, 201),
+        Color32::from_rgb(120, 160, 70),
+        Color32::from_rgb(214, 150, 40),
+        Color32::from_rgb(132, 120, 205),
+        Color32::from_rgb(205, 96, 120),
+        Color32::from_rgb(60, 160, 150),
+    ];
+    let hash = tag.to_lowercase().bytes().fold(5381u32, |hash, byte| {
+        hash.wrapping_mul(33) ^ u32::from(byte)
+    });
+    TONES[hash as usize % TONES.len()]
+}
+
+/// An editable tag: clicking the body returns `Clicked`, the × returns `Remove`.
+pub enum TagClick {
+    None,
+    Clicked,
+    Remove,
+}
+
+pub fn tag_chip(ui: &mut egui::Ui, tag: &str, hint: &str) -> TagClick {
+    let paper = ui.visuals().panel_fill;
+    let text = ui.visuals().text_color();
+    let color = tag_color(tag);
+    let ink = crate::theme::surface(color, text, 0.4);
+    let galley =
+        ui.painter()
+            .layout_no_wrap(format!("#{tag}"), egui::FontId::proportional(12.), ink);
+    let size = Vec2::new(galley.size().x + 36., 24.);
+    let (rect, body) = ui.allocate_exact_size(size, egui::Sense::click());
+    let cross = egui::Rect::from_center_size(
+        Pos2::new(rect.right() - 13., rect.center().y),
+        Vec2::splat(16.),
+    );
+    let remove = ui.interact(cross, body.id.with("remove"), egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        let hot = body.hovered() || remove.hovered();
+        ui.painter().rect(
+            rect,
+            12.,
+            crate::theme::surface(paper, color, if hot { 0.22 } else { 0.14 }),
+            Stroke::new(1.0f32, crate::theme::surface(paper, color, 0.4)),
+            egui::StrokeKind::Inside,
+        );
+        ui.painter().galley(
+            Pos2::new(rect.left() + 10., rect.center().y - galley.size().y * 0.5),
+            galley,
+            ink,
+        );
+        if remove.hovered() {
+            ui.painter().circle_filled(
+                cross.center(),
+                8.,
+                crate::theme::surface(paper, color, 0.4),
+            );
+        }
+        let x = Stroke::new(1.25f32, if remove.hovered() { text } else { ink });
+        let c = cross.center();
+        ui.painter()
+            .line_segment([c + Vec2::new(-3., -3.), c + Vec2::new(3., 3.)], x);
+        ui.painter()
+            .line_segment([c + Vec2::new(-3., 3.), c + Vec2::new(3., -3.)], x);
+    }
+    if remove
+        .on_hover_text(format!("Remove #{tag}"))
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+    {
+        TagClick::Remove
+    } else if body
+        .on_hover_text(hint)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+    {
+        TagClick::Clicked
+    } else {
+        TagClick::None
+    }
 }
 
 /// An icon button that opens a menu, used for per-row actions.
@@ -443,4 +811,60 @@ mod tests {
         );
         assert_eq!(friendly_when("not a date", today), None);
     }
+}
+
+/// A tinted notice with an accent bar, for warnings and privacy notes.
+pub fn callout(ui: &mut egui::Ui, color: egui::Color32, text: &str) {
+    let fill = color.gamma_multiply(0.12);
+    let response = egui::Frame::new()
+        .fill(fill)
+        .corner_radius(6)
+        .inner_margin(egui::Margin {
+            left: 12,
+            right: 10,
+            top: 7,
+            bottom: 7,
+        })
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(text);
+        })
+        .response;
+    let bar = egui::Rect::from_min_size(response.rect.min, egui::vec2(3., response.rect.height()));
+    ui.painter().rect_filled(bar, 2., color);
+}
+
+/// An on/off switch that animates between states.
+pub fn switch(ui: &mut egui::Ui, on: &mut bool) -> Response {
+    let size = egui::vec2(38., 22.);
+    let (rect, mut response) = ui.allocate_exact_size(size, egui::Sense::click());
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), *on, "")
+    });
+    let t = ui.ctx().animate_bool_responsive(response.id, *on);
+    let visuals = ui.visuals();
+    let off = visuals.widgets.inactive.bg_fill;
+    let accent = visuals.selection.bg_fill;
+    let track = Color32::from_rgba_premultiplied(
+        egui::lerp(off.r() as f32..=accent.r() as f32, t) as u8,
+        egui::lerp(off.g() as f32..=accent.g() as f32, t) as u8,
+        egui::lerp(off.b() as f32..=accent.b() as f32, t) as u8,
+        255,
+    );
+    let radius = rect.height() / 2.;
+    ui.painter().rect(
+        rect,
+        radius,
+        track,
+        visuals.widgets.inactive.bg_stroke,
+        egui::StrokeKind::Inside,
+    );
+    let x = egui::lerp(rect.left() + radius..=rect.right() - radius, t);
+    ui.painter()
+        .circle_filled(egui::pos2(x, rect.center().y), radius - 3., Color32::WHITE);
+    response
 }

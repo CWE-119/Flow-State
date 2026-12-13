@@ -12,6 +12,12 @@ const COMPACT_WIDTH: f32 = 680.;
 const ROW_HEIGHT: f32 = 28.;
 const INDENT: f32 = 16.;
 const MAX_VISIBLE_INDENT: usize = 9;
+/// Width of one hover action on a row.
+const ACTION: f32 = 24.;
+/// Horizontal padding `widgets::field` adds around its text, outside the desired width.
+const FIELD_PADDING: f32 = 16.;
+/// Tags offered as filters above the tree.
+const TAG_FILTERS: usize = 12;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Entry {
@@ -27,11 +33,23 @@ struct Row {
     last: bool,
 }
 
+struct NoteMeta {
+    title: String,
+    folder: Option<i64>,
+    pinned: bool,
+    important: bool,
+    tags: Vec<String>,
+}
+
 #[derive(Default)]
 struct Tree {
     folders: HashMap<i64, Folder>,
-    notes: HashMap<i64, (String, Option<i64>, bool)>,
+    notes: HashMap<i64, NoteMeta>,
     children: HashMap<Option<i64>, Vec<Entry>>,
+    /// Notes in each folder, subfolders included.
+    counts: HashMap<i64, usize>,
+    /// Tags by how many notes use them, most used first.
+    tags: Vec<(String, usize)>,
 }
 
 impl Tree {
@@ -82,16 +100,59 @@ impl Tree {
         }
         let mut notes: Vec<_> = workspace.notes.iter().collect();
         notes.sort_by_cached_key(|note| (!note.pinned, note.title.to_lowercase(), note.id));
+        let mut tags: HashMap<String, (String, usize)> = HashMap::new();
         for note in notes {
             let parent = note.folder_id.filter(|id| folder_ids.contains(id));
-            tree.notes
-                .insert(note.id, (note.title.clone(), parent, note.pinned));
+            let path: Vec<i64> = tree.ancestors(parent).map(|folder| folder.id).collect();
+            for folder in path {
+                *tree.counts.entry(folder).or_default() += 1;
+            }
+            let note_tags: Vec<String> = note.tag_list().map(str::to_owned).collect();
+            for tag in &note_tags {
+                tags.entry(tag.to_lowercase())
+                    .or_insert_with(|| (tag.clone(), 0))
+                    .1 += 1;
+            }
+            tree.notes.insert(
+                note.id,
+                NoteMeta {
+                    title: note.title.clone(),
+                    folder: parent,
+                    pinned: note.pinned,
+                    important: note.important,
+                    tags: note_tags,
+                },
+            );
             tree.children
                 .entry(parent)
                 .or_default()
                 .push(Entry::Note(note.id));
         }
+        tree.tags = tags.into_values().collect();
+        tree.tags.sort_by(|a, b| {
+            b.1.cmp(&a.1)
+                .then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase()))
+        });
         tree
+    }
+
+    /// Notes carrying `tag`, or any tag starting with it when `prefix` is set.
+    fn tagged(&self, tag: &str, prefix: bool) -> HashSet<i64> {
+        let tag = tag.trim().trim_start_matches('#').to_lowercase();
+        self.notes
+            .iter()
+            .filter(|(_, note)| {
+                note.tags.iter().any(|candidate| {
+                    let candidate = candidate.to_lowercase();
+                    if prefix {
+                        candidate.starts_with(&tag)
+                    } else {
+                        candidate == tag
+                    }
+                })
+            })
+            .map(|(id, _)| *id)
+            .collect()
     }
 
     fn ancestors(&self, folder: Option<i64>) -> impl Iterator<Item = &Folder> {
@@ -103,7 +164,7 @@ impl Tree {
     fn title(&self, entry: Entry) -> &str {
         match entry {
             Entry::Folder(id) => &self.folders[&id].name,
-            Entry::Note(id) => &self.notes[&id].0,
+            Entry::Note(id) => &self.notes[&id].title,
         }
     }
 
@@ -111,7 +172,7 @@ impl Tree {
         let mut ancestors = HashSet::new();
         if let Some(matches) = matches {
             for id in matches {
-                let parent = self.notes.get(id).and_then(|note| note.1);
+                let parent = self.notes.get(id).and_then(|note| note.folder);
                 for folder in self.ancestors(parent) {
                     if !ancestors.insert(folder.id) {
                         break;
@@ -166,14 +227,18 @@ pub struct Explorer {
     tree: Tree,
     rows: Option<Vec<Row>>,
     closed: HashSet<i64>,
-    new_folder: Option<(Option<i64>, String)>,
+    pub(crate) new_folder: Option<(Option<i64>, String)>,
     focus_new_folder: bool,
     focus_search: bool,
     cursor: Option<Entry>,
     reveal_note: Option<i64>,
     scroll_offset: f32,
     edit_folder: Option<Folder>,
-    remove_folder: Option<i64>,
+    pub(crate) remove_folder: Option<i64>,
+    /// A note waiting for the delete confirmation.
+    pub(crate) delete_note: Option<i64>,
+    tag: Option<String>,
+    all_tags: bool,
 }
 impl Default for Explorer {
     fn default() -> Self {
@@ -191,6 +256,9 @@ impl Default for Explorer {
             scroll_offset: 0.,
             edit_folder: None,
             remove_folder: None,
+            delete_note: None,
+            tag: None,
+            all_tags: false,
         }
     }
 }
@@ -250,10 +318,24 @@ impl Explorer {
             self.open = !self.open;
         }
     }
+    /// Tags in the workspace, most used first.
+    pub fn tags(&self) -> &[(String, usize)] {
+        &self.tree.tags
+    }
+    /// Filters the tree to one tag and makes sure the Explorer is showing.
+    pub fn show_tag(&mut self, tag: &str, width: f32) {
+        self.tag = Some(tag.to_owned());
+        self.invalidate_rows();
+        if width < COMPACT_WIDTH {
+            self.compact_open = true;
+        } else {
+            self.open = true;
+        }
+    }
     pub fn close_drawer(&mut self) {
         self.compact_open = false;
     }
-    fn start_folder(&mut self, parent: Option<i64>) {
+    pub(crate) fn start_folder(&mut self, parent: Option<i64>) {
         self.reveal(parent);
         self.new_folder = Some((parent, String::new()));
         self.focus_new_folder = true;
@@ -291,6 +373,10 @@ enum Action {
     ShiftFolder(i64, bool),
     RemoveFolder(i64),
     MoveNote(i64, Option<i64>),
+    DeleteNote(i64),
+    TogglePin(i64),
+    ToggleImportant(i64),
+    OpenBeside(i64),
 }
 
 #[derive(Clone, Copy)]
@@ -383,20 +469,68 @@ impl App {
                 self.explorer.remove_folder = None;
                 return;
             };
-            egui::Window::new("Remove folder?").resizable(false).show(ctx, |ui| {
-                ui.strong(title);
-                ui.label("Notes in this folder and its subfolders will move to Trash. Restored notes return to the workspace root.");
-                ui.horizontal(|ui| {
-                    if ui.button("Cancel").clicked() {
-                        self.explorer.remove_folder = None;
-                    }
-                    if ui.add_enabled(self.can_replace_editor(), egui::Button::new("Remove folder")).clicked() {
-                        self.explorer.remove_folder = None;
-                        self.deleting_note = true;
-                        self.send(Command::RemoveFolder(id));
-                    }
-                });
-            });
+            let notes = self.explorer.tree.counts.get(&id).copied().unwrap_or(0);
+            let detail = match notes {
+                0 => "The folder and its subfolders will be removed. This can't be undone.".into(),
+                1 => "The folder and its subfolders will be removed. Its note moves to Trash, and restoring it returns it to the workspace root.".into(),
+                n => format!("The folder and its subfolders will be removed. Its {n} notes move to Trash, and restoring them returns them to the workspace root."),
+            };
+            match widgets::confirm_delete(
+                ctx,
+                egui::Id::new("confirm-remove-folder"),
+                "Delete folder?",
+                &title,
+                &detail,
+                "Delete folder",
+                self.can_replace_editor(),
+            ) {
+                Some(true) => {
+                    self.explorer.remove_folder = None;
+                    self.deleting_note = true;
+                    self.send(Command::RemoveFolder(id));
+                }
+                Some(false) => self.explorer.remove_folder = None,
+                None => {}
+            }
+        }
+        if let Some(id) = self.explorer.delete_note {
+            let open = self.has_editor && self.editor.id == id;
+            let note = if open {
+                Some((self.editor.title.clone(), self.editor.revision))
+            } else {
+                self.workspace
+                    .notes
+                    .iter()
+                    .find(|note| note.id == id)
+                    .map(|note| (note.title.clone(), note.revision))
+            };
+            let Some((title, revision)) = note else {
+                self.explorer.delete_note = None;
+                return;
+            };
+            let busy = open && (self.dirty() || self.saving);
+            let detail = if busy {
+                "Wait for the note to finish saving, then delete it."
+            } else {
+                "It moves to Trash with its links, cards and annotations, and you can restore it from there."
+            };
+            match widgets::confirm_delete(
+                ctx,
+                egui::Id::new("confirm-delete-note"),
+                "Delete note?",
+                &title,
+                detail,
+                "Move to Trash",
+                !busy && !self.deleting_note,
+            ) {
+                Some(true) => {
+                    self.explorer.delete_note = None;
+                    self.deleting_note |= open;
+                    self.send(Command::DeleteNote { id, revision });
+                }
+                Some(false) => self.explorer.delete_note = None,
+                None => {}
+            }
         }
     }
 
@@ -428,7 +562,19 @@ impl App {
             .default_width(280.)
             .width_range(214.0..=(width * 0.4).clamp(250., 390.))
             .frame(egui::Frame::new().inner_margin(12).fill(fill))
-            .show(ctx, |ui| self.explorer_contents(ui));
+            .show(ctx, |ui| {
+                // A side panel widens to fit whatever it holds, and the strip it gains is left
+                // unpainted. Lay the explorer out in a child that can't push the panel wider.
+                let rect = ui.max_rect();
+                let mut contents = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(rect)
+                        .layout(egui::Layout::top_down(egui::Align::Min)),
+                );
+                self.explorer_contents(&mut contents);
+                let used = contents.min_rect().intersect(rect);
+                ui.advance_cursor_after_rect(used);
+            });
     }
     fn explorer_contents(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
@@ -445,11 +591,16 @@ impl App {
         let mut changed = false;
         ui.horizontal(|ui| {
             widgets::inline_icon(ui, Icon::Search, ui.visuals().weak_text_color());
+            let clear = if self.search.is_empty() {
+                0.
+            } else {
+                32. + ui.spacing().item_spacing.x
+            };
             let search = ui.add(
                 crate::widgets::field(&mut self.search)
-                    .hint_text("Search notes")
+                    .hint_text("Search notes or #tag")
                     .char_limit(240)
-                    .desired_width(ui.available_width() - 31.),
+                    .desired_width(ui.available_width() - FIELD_PADDING - clear),
             );
             changed |= search.changed();
             if std::mem::take(&mut self.explorer.focus_search) {
@@ -464,11 +615,13 @@ impl App {
         if changed {
             self.results = None;
             self.explorer.invalidate_rows();
-            if !self.search.trim().is_empty() {
+            let query = self.search.trim();
+            if !query.is_empty() && !query.starts_with('#') {
                 self.send(Command::Search(self.search.clone()));
             }
         }
-        ui.add_space(10.);
+        self.explorer_tags(ui);
+        ui.add_space(8.);
         self.explorer_folder_form(ui);
         ui.horizontal(|ui| {
             theme::tracking(ui, "WORKSPACE", 10., 1.0);
@@ -506,39 +659,105 @@ impl App {
         }
     }
 
+    fn explorer_tags(&mut self, ui: &mut egui::Ui) {
+        let explorer = &mut self.explorer;
+        if explorer.tree.tags.is_empty() {
+            return;
+        }
+        let shown = if explorer.all_tags {
+            explorer.tree.tags.len()
+        } else {
+            TAG_FILTERS
+        };
+        let mut pick = None;
+        ui.add_space(6.);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(4., 4.);
+            for (tag, count) in explorer.tree.tags.iter().take(shown) {
+                let selected = explorer
+                    .tag
+                    .as_deref()
+                    .is_some_and(|current| current.eq_ignore_ascii_case(tag));
+                if widgets::chip(ui, &format!("#{tag}"), None, selected, egui::Sense::click())
+                    .on_hover_text(match count {
+                        1 => "1 note".to_owned(),
+                        n => format!("{n} notes"),
+                    })
+                    .clicked()
+                {
+                    pick = Some((!selected).then(|| tag.clone()));
+                }
+            }
+            let hidden = explorer.tree.tags.len().saturating_sub(TAG_FILTERS);
+            if hidden > 0 {
+                let label = if explorer.all_tags {
+                    "Fewer".to_owned()
+                } else {
+                    format!("+{hidden}")
+                };
+                if widgets::chip(ui, &label, None, false, egui::Sense::click()).clicked() {
+                    explorer.all_tags = !explorer.all_tags;
+                }
+            }
+            if explorer.tag.is_some()
+                && ui
+                    .add(egui::Button::new(RichText::new("Clear").small()).frame(false))
+                    .clicked()
+            {
+                pick = Some(None);
+            }
+        });
+        if let Some(tag) = pick {
+            explorer.tag = tag;
+            explorer.invalidate_rows();
+        }
+    }
+
     fn explorer_folder_form(&mut self, ui: &mut egui::Ui) {
         let pending = self.pending_forms.contains(&FormKind::Folder);
-        let Some((parent, name)) = &mut self.explorer.new_folder else {
+        let Some(parent) = self.explorer.new_folder.as_ref().map(|form| form.0) else {
             return;
         };
-        let parent = *parent;
+        let place = self.explorer.folder_path(parent);
+        let Some((_, name)) = &mut self.explorer.new_folder else {
+            return;
+        };
+        ui.label(
+            RichText::new(if place.is_empty() {
+                "New folder".to_owned()
+            } else {
+                format!("New folder in {place}")
+            })
+            .small()
+            .weak(),
+        );
         let mut submit = false;
         let mut cancel = false;
         ui.horizontal(|ui| {
-            let label = if parent.is_some() {
-                "Subfolder name"
-            } else {
-                "Folder name"
-            };
+            // Leave room for the two icon buttons and the field's own padding, so the row
+            // never widens the panel.
+            let buttons = 2. * 28. + 2. * ui.spacing().item_spacing.x + FIELD_PADDING;
             let input = ui.add(
                 crate::widgets::field(name)
-                    .hint_text(label)
-                    .desired_width(ui.available_width() - 66.),
+                    .hint_text("Folder name")
+                    .desired_width((ui.available_width() - buttons).max(60.)),
             );
             if std::mem::take(&mut self.explorer.focus_new_folder) {
                 input.request_focus();
             }
             let enter = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let ready = !pending && !name.trim().is_empty();
             let save = ui
-                .add_enabled(
-                    !pending && !name.trim().is_empty(),
-                    egui::Button::new("Add"),
-                )
+                .add_enabled_ui(ready, |ui| {
+                    widgets::toggle_icon(ui, false, Icon::Check, "Create folder (Enter)")
+                })
+                .inner
                 .clicked();
-            submit = !pending && !name.trim().is_empty() && (enter || save);
-            cancel = icon_button(ui, Icon::Close, "Cancel new folder").clicked()
+            submit = ready && (enter || save);
+            cancel = widgets::toggle_icon(ui, false, Icon::Close, "Cancel (Esc)").clicked()
                 || (input.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)));
         });
+        ui.add_space(6.);
         if cancel && !pending {
             self.explorer.new_folder = None;
         } else if submit {
@@ -551,18 +770,32 @@ impl App {
     }
 
     fn explorer_tree(&mut self, ui: &mut egui::Ui) {
-        let searching = !self.search.trim().is_empty();
-        if searching && self.results.is_none() {
+        let query = self.search.trim();
+        let tag_query = query.strip_prefix('#');
+        let text_search = !query.is_empty() && tag_query.is_none();
+        if text_search && self.results.is_none() {
             ui.label(RichText::new("Searching…").weak());
             return;
         }
+        let searching = !query.is_empty() || self.explorer.tag.is_some();
         let explorer = &mut self.explorer;
         let tree = &explorer.tree;
+        let results = &self.results;
         let rows = explorer.rows.get_or_insert_with(|| {
-            tree.visible(
-                &explorer.closed,
-                self.results.as_ref().filter(|_| searching),
-            )
+            let mut matches = results.clone().filter(|_| text_search);
+            let mut narrow = |found: HashSet<i64>| {
+                matches = Some(match matches.take() {
+                    Some(current) => current.intersection(&found).copied().collect(),
+                    None => found,
+                });
+            };
+            if let Some(tag) = tag_query {
+                narrow(tree.tagged(tag, true));
+            }
+            if let Some(tag) = &explorer.tag {
+                narrow(tree.tagged(tag, false));
+            }
+            tree.visible(&explorer.closed, matches.as_ref())
         });
         if rows.is_empty() {
             ui.label(
@@ -648,6 +881,10 @@ impl App {
         }
         let vertical_spacing = ui.spacing().item_spacing.y;
         ui.spacing_mut().item_spacing.y = 0.;
+        let dragging = ui.ctx().dragged_id().is_some();
+        let danger = ui.visuals().error_fg_color;
+        let muted = ui.visuals().weak_text_color();
+        let accent = ui.visuals().hyperlink_color;
         let scroll = area.show_rows(ui, ROW_HEIGHT, rows.len(), |ui, range| {
             for &row in &rows[range] {
                 let expanded = searching
@@ -662,7 +899,146 @@ impl App {
                 } else {
                     None
                 };
-                let response = paint_row(ui, row, title, expanded, selected, color);
+                let reserve = match row.entry {
+                    Entry::Folder(id) => [
+                        if tree.counts.contains_key(&id) {
+                            26.
+                        } else {
+                            0.
+                        },
+                        3. * ACTION + 4.,
+                    ],
+                    Entry::Note(id) => {
+                        let note = &tree.notes[&id];
+                        [
+                            f32::from(u8::from(note.pinned) + u8::from(note.important)) * 16.,
+                            3. * ACTION + 4.,
+                        ]
+                    }
+                };
+                let (response, hot) = paint_row(ui, row, title, expanded, selected, color, reserve);
+                let rect = response.rect;
+                let slot = |index: usize| {
+                    Rect::from_center_size(
+                        Pos2::new(
+                            rect.right() - 4. - ACTION * (index as f32 + 0.5),
+                            rect.center().y,
+                        ),
+                        Vec2::splat(ACTION - 2.),
+                    )
+                };
+                let id = row_id(row.entry);
+                if hot && !dragging {
+                    let mut button = |index, salt, icon, hint: &str, color, chosen| {
+                        if widgets::icon_at(ui, slot(index), id.with(salt), icon, hint, color)
+                            .clicked()
+                        {
+                            action = Some(chosen);
+                        }
+                    };
+                    match row.entry {
+                        Entry::Folder(folder) => {
+                            button(
+                                0,
+                                "delete",
+                                Icon::Trash,
+                                "Delete folder…",
+                                Some(danger),
+                                Action::RemoveFolder(folder),
+                            );
+                            button(
+                                1,
+                                "folder",
+                                Icon::FolderPlus,
+                                "New subfolder",
+                                None,
+                                Action::NewFolder(folder),
+                            );
+                            button(
+                                2,
+                                "note",
+                                Icon::FilePlus,
+                                "New note in this folder",
+                                None,
+                                Action::NewNote(Some(folder)),
+                            );
+                        }
+                        Entry::Note(note) => {
+                            let meta = &tree.notes[&note];
+                            button(
+                                0,
+                                "delete",
+                                Icon::Trash,
+                                "Move to Trash…",
+                                Some(danger),
+                                Action::DeleteNote(note),
+                            );
+                            button(
+                                1,
+                                "important",
+                                Icon::Star,
+                                if meta.important {
+                                    "Unmark important"
+                                } else {
+                                    "Mark important"
+                                },
+                                meta.important.then_some(theme::IMPORTANT),
+                                Action::ToggleImportant(note),
+                            );
+                            button(
+                                2,
+                                "pin",
+                                Icon::Pin,
+                                if meta.pinned { "Unpin" } else { "Pin to top" },
+                                meta.pinned.then_some(accent),
+                                Action::TogglePin(note),
+                            );
+                        }
+                    }
+                } else {
+                    match row.entry {
+                        Entry::Folder(folder) => {
+                            if let Some(count) = tree.counts.get(&folder) {
+                                ui.painter().text(
+                                    Pos2::new(rect.right() - 8., rect.center().y),
+                                    egui::Align2::RIGHT_CENTER,
+                                    count.to_string(),
+                                    egui::FontId::proportional(11.),
+                                    muted,
+                                );
+                            }
+                        }
+                        Entry::Note(note) => {
+                            let meta = &tree.notes[&note];
+                            let mut x = rect.right() - 12.;
+                            for (on, icon, color) in [
+                                (meta.important, Icon::Star, theme::IMPORTANT),
+                                (meta.pinned, Icon::Pin, muted),
+                            ] {
+                                if on {
+                                    widgets::draw(
+                                        ui,
+                                        Rect::from_center_size(
+                                            Pos2::new(x, rect.center().y),
+                                            Vec2::splat(13.),
+                                        ),
+                                        icon,
+                                        color,
+                                    );
+                                    x -= 16.;
+                                }
+                            }
+                        }
+                    }
+                }
+                if response.has_focus()
+                    && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Delete))
+                {
+                    action = Some(match row.entry {
+                        Entry::Folder(folder) => Action::RemoveFolder(folder),
+                        Entry::Note(note) => Action::DeleteNote(note),
+                    });
+                }
                 match row.entry {
                     Entry::Note(id) => response.dnd_set_drag_payload(DraggedNote(id)),
                     Entry::Folder(id) => {
@@ -706,7 +1082,7 @@ impl App {
                             ("Name, color and location…", Action::EditFolder(id)),
                             ("Move up", Action::ShiftFolder(id, false)),
                             ("Move down", Action::ShiftFolder(id, true)),
-                            ("Remove folder…", Action::RemoveFolder(id)),
+                            ("Delete folder…", Action::RemoveFolder(id)),
                         ] {
                             if ui.button(label).clicked() {
                                 action = Some(command);
@@ -719,12 +1095,44 @@ impl App {
                             action = Some(Action::Open(id));
                             ui.close();
                         }
+                        if ui.button("Open beside").clicked() {
+                            action = Some(Action::OpenBeside(id));
+                            ui.close();
+                        }
                         if ui.button("Copy note link").clicked() {
                             action = Some(Action::CopyLink(id));
                             ui.close();
                         }
-                        if tree.notes[&id].1.is_some() && ui.button("Move to root").clicked() {
+                        if tree.notes[&id].folder.is_some() && ui.button("Move to root").clicked() {
                             action = Some(Action::MoveNote(id, None));
+                            ui.close();
+                        }
+                        let meta = &tree.notes[&id];
+                        ui.separator();
+                        if ui
+                            .button(if meta.pinned { "Unpin" } else { "Pin to top" })
+                            .clicked()
+                        {
+                            action = Some(Action::TogglePin(id));
+                            ui.close();
+                        }
+                        if ui
+                            .button(if meta.important {
+                                "Unmark important"
+                            } else {
+                                "Mark important"
+                            })
+                            .clicked()
+                        {
+                            action = Some(Action::ToggleImportant(id));
+                            ui.close();
+                        }
+                        ui.separator();
+                        if ui
+                            .button(RichText::new("Move to Trash…").color(danger))
+                            .clicked()
+                        {
+                            action = Some(Action::DeleteNote(id));
                             ui.close();
                         }
                     }
@@ -749,6 +1157,16 @@ impl App {
             }
             Some(Action::ShiftFolder(id, later)) => self.send(Command::ShiftFolder { id, later }),
             Some(Action::RemoveFolder(id)) => self.explorer.remove_folder = Some(id),
+            Some(Action::DeleteNote(id)) => self.explorer.delete_note = Some(id),
+            Some(Action::TogglePin(id)) => self.flip_note_flag(id, true),
+            Some(Action::ToggleImportant(id)) => self.flip_note_flag(id, false),
+            Some(Action::OpenBeside(id)) => {
+                if !self.has_editor {
+                    self.open_note(id);
+                } else {
+                    self.open_beside(id);
+                }
+            }
             Some(Action::MoveNote(id, folder)) => {
                 if self.has_editor && self.editor.id == id && !self.deleting_note {
                     self.editor.folder_id = folder;
@@ -764,6 +1182,29 @@ impl App {
                 self.explorer.reveal(folder);
             }
             None => {}
+        }
+    }
+}
+
+impl App {
+    /// Toggles a note's pin (`pin`) or importance flag, through the editor when it's open.
+    pub(crate) fn flip_note_flag(&mut self, id: i64, pin: bool) {
+        if self.has_editor && self.editor.id == id && !self.deleting_note {
+            let flag = if pin {
+                &mut self.editor.pinned
+            } else {
+                &mut self.editor.important
+            };
+            *flag = !*flag;
+            self.changed();
+            self.save();
+        } else if let Some(note) = self.workspace.notes.iter().find(|note| note.id == id) {
+            self.send(Command::SetNoteFlags {
+                id,
+                revision: note.revision,
+                pinned: note.pinned ^ pin,
+                important: note.important ^ !pin,
+            });
         }
     }
 }
@@ -784,7 +1225,9 @@ fn paint_row(
     expanded: bool,
     selected: bool,
     folder_color: Option<Color32>,
-) -> egui::Response {
+    // Width kept free at the right for the idle details and the hover actions.
+    reserve: [f32; 2],
+) -> (egui::Response, bool) {
     let (_, rect) = ui.allocate_space(Vec2::new(ui.available_width(), ROW_HEIGHT));
     let sense = if matches!(row.entry, Entry::Note(_)) {
         egui::Sense::click_and_drag()
@@ -792,6 +1235,8 @@ fn paint_row(
         egui::Sense::click()
     };
     let response = ui.interact(rect, row_id(row.entry), sense);
+    // The pointer stays "on the row" while it is over one of the row's own action buttons.
+    let hot = ui.rect_contains_pointer(rect);
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, title)
     });
@@ -799,7 +1244,7 @@ fn paint_row(
     let fg = ui.visuals().text_color();
     let muted = ui.visuals().weak_text_color();
     let fill = ui.visuals().panel_fill;
-    if selected || response.hovered() || response.has_focus() {
+    if selected || hot || response.has_focus() {
         painter.rect_filled(
             rect,
             5.,
@@ -887,7 +1332,8 @@ fn paint_row(
     let text_pos = Pos2::new(x + 30., mid);
     let mut job =
         egui::text::LayoutJob::simple_singleline(title.into(), egui::FontId::proportional(13.), fg);
-    job.wrap.max_width = (rect.right() - text_pos.x - 5.).max(1.);
+    let reserve = if hot { reserve[1] } else { reserve[0] };
+    job.wrap.max_width = (rect.right() - reserve - text_pos.x - 5.).max(1.);
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;
     let galley = painter.layout_job(job);
@@ -895,11 +1341,12 @@ fn paint_row(
     painter
         .with_clip_rect(rect.shrink2(Vec2::new(5., 0.)))
         .galley(text_pos - Vec2::new(0., galley.size().y * 0.5), galley, fg);
-    if truncated {
+    let response = if truncated {
         response.on_hover_text(title)
     } else {
         response
-    }
+    };
+    (response, hot)
 }
 
 #[cfg(test)]
