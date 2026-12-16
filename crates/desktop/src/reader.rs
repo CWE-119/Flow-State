@@ -21,6 +21,7 @@ pub struct Reader {
     pub editing: bool,
     pub(crate) single_pane: bool,
     live: layout::LivePreview,
+    tour: tour::Tour,
     pub focus_mode: bool,
     pub paper: Paper,
     /// Turns off the colored heading bands and circled list markers.
@@ -251,6 +252,30 @@ const MARKDOWN_INSERTS: &[(&str, &str, &str, &str)] = &[
     ("Equation", "\n\n$$\n", "E = mc^2", "\n$$\n\n"),
     ("Inline equation", "$", "x^2", "$"),
     ("Code block", "\n\n```\n", "code", "\n```\n\n"),
+    (
+        "Plot with sliders",
+        "\n\n```plot\n",
+        "a = 2 from 0 to 4\ny = a*sin(x)\nx from -2*pi to 2*pi",
+        "\n```\n\n",
+    ),
+    (
+        "Calculus plot",
+        "\n\n```plot\n",
+        "c = 1 from -2 to 2\ny = x^2\nderivative of x^2\ntangent to x^2 at c\nintegral of x^2 from 0 to c\nx from -3 to 3",
+        "\n```\n\n",
+    ),
+    (
+        "Vector field plot",
+        "\n\n```plot\n",
+        "field (-y, x)\n(2*cos(t), 2*sin(t))\nx from -3 to 3\ny from -3 to 3",
+        "\n```\n\n",
+    ),
+    (
+        "3D surface plot",
+        "\n\n```plot\n",
+        "a = 1 from 0.3 to 2\nz = sin(a*x)*cos(a*y)\nx from -4 to 4\ny from -4 to 4",
+        "\n```\n\n",
+    ),
     (
         "Mermaid diagram",
         "\n\n```mermaid\n",
@@ -730,7 +755,7 @@ impl App {
                     && let Some(doc) = doc
                     && doc.headings().next().is_some()
                 {
-                    self.outline_menu(ui, doc, "Outline");
+                    Self::outline_menu(ui, doc, "Outline", &mut self.reader.jump);
                 }
                 if !self.reader.editing && !self.reader.focus_mode && ui.available_width() > 420. {
                     ui.add_space(4.);
@@ -1066,7 +1091,7 @@ impl App {
         true
     }
 
-    fn outline_menu(&mut self, ui: &mut egui::Ui, doc: &Document, label: &str) {
+    fn outline_menu(ui: &mut egui::Ui, doc: &Document, label: &str, jump: &mut Option<usize>) {
         ui.menu_button(label, |ui| {
             egui::ScrollArea::vertical()
                 .max_height(300.)
@@ -1078,7 +1103,7 @@ impl App {
                                 .add(egui::Button::new(title).frame(false).wrap())
                                 .clicked()
                             {
-                                self.reader.jump = Some(index);
+                                *jump = Some(index);
                                 ui.close();
                             }
                         });

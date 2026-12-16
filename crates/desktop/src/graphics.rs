@@ -398,6 +398,73 @@ pub(crate) mod tests {
         assert!(render(Kind::Svg, "<svg").is_err());
     }
 
+    /// The editor tour is the showcase: every example in it must draw without an error.
+    #[test]
+    fn every_block_in_the_editor_tour_draws() {
+        use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
+        let tour = include_str!("../assets/editor-tour.md");
+        let (ink, paper) = ([20, 20, 20], [255, 255, 255]);
+        let mut block: Option<(String, String)> = None;
+        let mut seen = Vec::new();
+        for event in Parser::new(tour) {
+            match event {
+                Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(language))) => {
+                    block = Some((language.to_string(), String::new()));
+                }
+                Event::Text(text) => {
+                    if let Some((_, body)) = block.as_mut() {
+                        body.push_str(&text);
+                    }
+                }
+                Event::End(TagEnd::CodeBlock) => {
+                    let (language, text) = block.take().unwrap();
+                    let kind = match language.as_str() {
+                        "plot" => {
+                            let figure = crate::plots::spec::parse(&text);
+                            assert!(figure.is_ok(), "{text}\n{:?}", figure.err());
+                            None
+                        }
+                        "openscad" => {
+                            let model = crate::cad::scad::evaluate(&text);
+                            assert!(model.is_ok(), "{text}\n{:?}", model.err());
+                            assert!(crate::cad::named_material(&text).is_some());
+                            None
+                        }
+                        "mermaid" => Some(Kind::Mermaid),
+                        "dbml" => Some(Kind::Dbml),
+                        "svg" => Some(Kind::Svg),
+                        "circuitikz" => Some(Kind::Circuit { ink, paper }),
+                        "wavedrom" => Some(Kind::WaveDrom { ink, paper }),
+                        "schemdraw" => Some(Kind::Schemdraw { ink, paper }),
+                        _ => None,
+                    };
+                    if let Some(kind) = kind {
+                        let image = render(kind, &text);
+                        assert!(image.is_ok(), "{text}\n{:?}", image.err());
+                        assert!(image.unwrap().pixels.iter().any(|pixel| pixel.a() != 0));
+                    }
+                    seen.push(language);
+                }
+                _ => {}
+            }
+        }
+        for language in [
+            "plot",
+            "openscad",
+            "mermaid",
+            "dbml",
+            "svg",
+            "circuitikz",
+            "wavedrom",
+            "schemdraw",
+            "python",
+            "javascript",
+            "text",
+        ] {
+            assert!(seen.iter().any(|seen| seen == language), "{language}");
+        }
+    }
+
     #[test]
     fn renders_mermaid_dbml_and_board_png() {
         let mermaid = render(Kind::Mermaid, "flowchart LR\nA[Lecture] --> B[Review]").unwrap();
@@ -428,6 +495,7 @@ pub(crate) mod tests {
         let Ok(dir) = std::env::var("FLOWSTATE_DIAGRAM_DIR") else {
             return;
         };
+        std::fs::create_dir_all(&dir).expect("create preview directory");
         let (ink, paper) = ([230, 230, 230], [27, 27, 31]);
         let samples = [
             (
@@ -487,6 +555,7 @@ pub(crate) mod tests {
         let Ok(dir) = std::env::var("FLOWSTATE_CIRCUIT_DIR") else {
             return;
         };
+        std::fs::create_dir_all(&dir).expect("create preview directory");
         let mut sources: Vec<(String, String)> = crate::circuit::TEMPLATES
             .iter()
             .map(|(name, source)| (name.to_string(), source.to_string()))

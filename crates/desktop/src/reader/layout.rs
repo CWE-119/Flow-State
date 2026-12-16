@@ -427,10 +427,11 @@ mod tests {
         assert!(app.reader.live.active && app.dirty());
         assert_eq!(cursor(&harness), 0);
         let doc = app.reader.cached.as_ref().unwrap();
-        assert!(doc.flagged_steps().is_empty());
+        // The tour shows the step checker catching one deliberate slip.
+        assert_eq!(doc.flagged_steps().len(), 1);
         assert!(
             doc.headings()
-                .any(|(_, _, name)| name == "Voltage over time")
+                .any(|(_, _, name)| name == "Graphs you can play with")
         );
         assert!(app.editor.content.contains("```circuitikz"));
         let text = app.editor.content.clone();

@@ -37,6 +37,8 @@ enum ReminderAction {
 /// The name of a page that has no tab of its own in the header.
 fn secondary_title(page: Page) -> Option<&'static str> {
     match page {
+        Page::Features => Some("Features"),
+        Page::Tour => Some("Editor tour"),
         Page::Diagrams => Some("ASCII diagrams"),
         Page::Tasks => Some("Tasks"),
         Page::Sharing => Some("Share & backups"),
@@ -188,6 +190,7 @@ impl App {
     }
     fn tools_menu(&mut self, ui: &mut egui::Ui) {
         for (label, page) in [
+            ("Features", Page::Features),
             ("Study & research", Page::Learning),
             ("Active recall", Page::Study),
             ("Canvas", Page::Canvas),

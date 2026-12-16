@@ -141,7 +141,7 @@ pub struct Symbols {
     pub names: Vec<String>,
 }
 impl Symbols {
-    fn index(&mut self, name: &str) -> usize {
+    pub(crate) fn index(&mut self, name: &str) -> usize {
         self.names
             .iter()
             .position(|n| n == name)
@@ -931,66 +931,6 @@ pub fn check(blocks: &[&str]) -> Vec<Finding> {
     findings
 }
 
-/// Curves of a ```plot block: `y = …` lines in `x`, and an optional `x from a to b`.
-pub struct Plot {
-    pub curves: Vec<(String, Expr)>,
-    pub variable: usize,
-    pub range: (f64, f64),
-    pub symbols: Symbols,
-}
-
-pub fn plot(source: &str) -> Result<Plot, String> {
-    let mut symbols = Symbols::default();
-    let variable = symbols.index("x");
-    let mut curves = Vec::new();
-    let mut range = (-10., 10.);
-    for line in source
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-    {
-        if let Some(rest) = line
-            .strip_prefix("x from ")
-            .or_else(|| line.strip_prefix("x in "))
-        {
-            let bounds: Vec<f64> = rest
-                .split(|c: char| c == ',' || c == '[' || c == ']' || c.is_whitespace())
-                .filter(|part| !part.is_empty() && *part != "to")
-                .filter_map(|part| {
-                    let mut scratch = Symbols::default();
-                    parse(part, Syntax::Plain, &mut scratch)
-                        .ok()
-                        .map(|expr| expr.eval(&[]))
-                })
-                .collect();
-            match bounds[..] {
-                [low, high] if low < high => range = (low, high),
-                _ => return Err(format!("Couldn't read the range in \"{line}\"")),
-            }
-            continue;
-        }
-        let formula = line
-            .split_once('=')
-            .map_or(line, |(_, formula)| formula)
-            .trim();
-        let expr = parse(formula, Syntax::Plain, &mut symbols)
-            .map_err(|_| format!("Couldn't read \"{formula}\""))?;
-        curves.push((formula.to_owned(), expr));
-    }
-    if curves.is_empty() {
-        return Err("Add a curve such as y = sin(x)".into());
-    }
-    if let Some(extra) = symbols.names.iter().find(|name| *name != "x") {
-        return Err(format!("Only x can vary; \"{extra}\" has no value"));
-    }
-    Ok(Plot {
-        curves,
-        variable,
-        range,
-        symbols,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1075,13 +1015,5 @@ mod tests {
         );
         // On its own, a two-sided line may be an equation to solve, not a claimed identity.
         assert!(check(&["x(x - 2) = x^2 + 2x"]).is_empty());
-    }
-
-    #[test]
-    fn plots_read_curves_and_ranges() {
-        let plot = plot("y = 5*(1 - exp(-x/2))\nx from 0 to 10").unwrap();
-        assert_eq!(plot.range, (0., 10.));
-        assert_eq!(plot.curves.len(), 1);
-        assert!(super::plot("y = a*x").is_err());
     }
 }

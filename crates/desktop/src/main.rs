@@ -18,6 +18,7 @@ mod document;
 mod exam;
 mod explorer;
 mod export;
+mod features;
 mod forms;
 mod glossary;
 mod graph;

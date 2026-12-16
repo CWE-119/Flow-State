@@ -214,6 +214,7 @@ fn capture_pages() {
         for (page, name) in [
             (Page::Home, "home"),
             (Page::Notes, "notes"),
+            (Page::Features, "features"),
             (Page::Graph, "graph"),
             (Page::Tasks, "tasks"),
             (Page::Learning, "learning"),
@@ -387,6 +388,27 @@ fn capture_pages() {
                     .input_mut()
                     .events
                     .push(egui::Event::PointerMoved(egui::pos2(5., 5.)));
+            }
+            // Jump to the showcase sections through the outline.
+
+            for (section, name) in [
+                ("Text, lists and tasks", "tour-lists"),
+                ("A simple curve", "tour-plot"),
+                ("Sliders and animation", "tour-sliders"),
+                ("Calculus: slope, tangent and area", "tour-calculus"),
+                ("Inequalities", "tour-regions"),
+                ("Vector fields", "tour-field"),
+                ("Surfaces in 3D", "tour-surface"),
+                ("Circuits", "tour-circuits"),
+                ("Timing diagrams and registers", "tour-wavedrom"),
+                ("Flowcharts, sequences and charts", "tour-mermaid"),
+                ("CAD parts", "tour-cad"),
+            ] {
+                harness.state_mut().open_editor_tour(Some(section));
+                for _ in 0..4 {
+                    harness.step();
+                }
+                capture(&mut harness, &directory, &format!("{name}{suffix}"));
             }
             harness.state_mut().start_editor_tour_copy();
             capture(&mut harness, &directory, &format!("tour-edit{suffix}"));

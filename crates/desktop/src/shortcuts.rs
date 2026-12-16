@@ -123,6 +123,8 @@ const COMMANDS: &[Command] = &[
     menu(Action::Page(Page::Sharing), "Share and backups"),
     menu(Action::Page(Page::Plugins), "Plugins"),
     menu(Action::AiConnections, "AI connections"),
+    menu(Action::Page(Page::Features), "Explore features"),
+    menu(Action::Page(Page::Tour), "Open editor tour"),
     menu(Action::EditorTour, "New note from editor tour"),
     menu(Action::EditorSettings, "Vim and editor settings"),
 ];
@@ -270,6 +272,7 @@ impl App {
 
     fn run_action(&mut self, ctx: &egui::Context, action: Action) {
         match action {
+            Action::Page(Page::Tour) => self.open_editor_tour(None),
             Action::Page(page) => self.page = page,
             Action::NewNote => self.open_note(0),
             Action::EditorTour => self.start_editor_tour_copy(),

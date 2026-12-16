@@ -11,6 +11,8 @@ use std::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     Home,
+    Features,
+    Tour,
     Notes,
     Diagrams,
     Tasks,
@@ -26,6 +28,7 @@ pub struct App {
     pub appearance: crate::appearance::Appearance,
     pub continuity: crate::continuity::Continuity,
     pub updates: crate::updates::Updates,
+    pub features: crate::features::Features,
     pub help_open: bool,
     pub settings_section: crate::views::SettingsSection,
     pub explorer: crate::explorer::Explorer,
@@ -136,6 +139,7 @@ impl App {
             appearance: crate::appearance::Appearance::new(&ctx),
             continuity: Default::default(),
             updates: Default::default(),
+            features: Default::default(),
             help_open: false,
             settings_section: Default::default(),
             explorer: Default::default(),
@@ -921,7 +925,7 @@ impl eframe::App for App {
         if !reading_focus && matches!(self.page, Page::Notes | Page::Graph) {
             self.notes_sidebar(ctx);
         }
-        let central_margin = if matches!(self.page, Page::Home | Page::Notes) {
+        let central_margin = if matches!(self.page, Page::Home | Page::Notes | Page::Tour) {
             0
         } else {
             24
@@ -935,6 +939,8 @@ impl eframe::App for App {
             .show(ctx, |ui| {
                 ui.add_enabled_ui(self.ready, |ui| match self.page {
                     Page::Home => self.home(ui),
+                    Page::Features => self.feature_gallery(ui),
+                    Page::Tour => self.library(ui),
                     Page::Notes => self.read_note(ui),
                     Page::Diagrams => self.diagrams(ui),
                     Page::Tasks => self.tasks(ui),
@@ -1107,6 +1113,8 @@ mod tests {
         for width in [1280., 520.] {
             for (page, heading) in [
                 (Page::Home, "SESSION TIMER"),
+                (Page::Features, "Explore FlowState"),
+                (Page::Tour, "Editor tour"),
                 (Page::Notes, "Equivalent circuit"),
                 (Page::Graph, "Connected notes · Double-click to open"),
                 (Page::Diagrams, "ASCII diagrams"),

@@ -4,7 +4,16 @@ use super::{
     reading_column, shortcuts, theme,
 };
 use eframe::egui;
-use std::sync::OnceLock;
+use std::{collections::HashSet, sync::OnceLock};
+
+/// The tour can open over an active draft. Give it its own folds and jump target.
+#[derive(Default)]
+pub(super) struct Tour {
+    jump: Option<usize>,
+    collapsed: HashSet<usize>,
+    top: bool,
+    section: Option<usize>,
+}
 
 const TITLE: &str = "Editor tour";
 const SOURCE: &str = include_str!("../../assets/editor-tour.md");
@@ -15,6 +24,18 @@ fn example() -> &'static Document {
 }
 
 impl App {
+    pub(crate) fn open_editor_tour(&mut self, section: Option<&str>) {
+        let jump = section.and_then(|name| {
+            example()
+                .headings()
+                .find(|(_, _, title)| *title == name)
+                .map(|(index, _, _)| index)
+        });
+        self.reader.tour.jump = jump;
+        self.reader.tour.top = jump.is_none();
+        self.page = Page::Tour;
+    }
+
     pub(crate) fn start_editor_tour_copy(&mut self) {
         if !self.can_replace_editor() {
             self.fail("Save the current note before starting the editor tour");
@@ -34,26 +55,47 @@ impl App {
             number += 1;
             title = format!("{} {number}", TITLE);
         }
+        let start = (self.page == Page::Tour)
+            .then_some(self.reader.tour.section)
+            .flatten()
+            .and_then(|index| example().headings().find(|(id, _, _)| *id == index))
+            .and_then(|(_, level, title)| {
+                SOURCE.find(&format!("{} {title}\n", "#".repeat(usize::from(level))))
+            })
+            .map_or(0, |byte| SOURCE[..byte].chars().count());
         self.open_note_in_folder(0, folder);
         self.editor.title = title;
         self.editor.content = SOURCE.into();
         self.reader.templates = false;
         self.focus_title = false;
-        // The normal editor opens at the end. The tour starts at its first example.
+        // Start at the example the user is viewing, even with Unicode above it.
         let mut state = egui::text_edit::TextEditState::default();
         state
             .cursor
-            .set_char_range(Some(CCursorRange::one(CCursor::new(0))));
+            .set_char_range(Some(CCursorRange::one(CCursor::new(start))));
         state.store(&self.reader.ctx, pane_id().with("source"));
+        self.reader.blocks.scroll_to_cursor = start != 0;
         self.changed();
     }
 
-    pub(super) fn library(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn library(&mut self, ui: &mut egui::Ui) {
         let doc = example();
         egui::Frame::new()
             .inner_margin(egui::Margin::symmetric(20, 10))
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
+                    if self.page == Page::Tour {
+                        if ui.button("Features").clicked() {
+                            if self.history.last() == Some(&Page::Features) {
+                                self.go_back();
+                            } else {
+                                self.page = Page::Features;
+                            }
+                        }
+                        Self::outline_menu(ui, doc, "Jump to", &mut self.reader.tour.jump);
+                        self.copy_tour_button(ui);
+                        return;
+                    }
                     if ui.available_width() > 450. {
                         ui.heading("Notes");
                         ui.add_space(8.);
@@ -103,16 +145,23 @@ impl App {
             });
         ui.add(egui::Separator::default().spacing(1.));
         let mut tops = Vec::new();
-        let scroll = egui::ScrollArea::vertical()
+        let mut area = egui::ScrollArea::vertical()
             .id_salt("editor-tour")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                egui::Frame::new()
-                    .inner_margin(egui::Margin::symmetric(20, 0))
-                    .show(ui, |ui| {
-                        reading_column(ui, |ui| tops = self.tour_body(ui, doc))
-                    });
-            });
+            .auto_shrink([false, false]);
+        if std::mem::take(&mut self.reader.tour.top) {
+            area = area.vertical_scroll_offset(0.);
+        }
+        let scroll = area.show(ui, |ui| {
+            egui::Frame::new()
+                .inner_margin(egui::Margin {
+                    left: 20,
+                    right: 38,
+                    ..Default::default()
+                })
+                .show(ui, |ui| {
+                    reading_column(ui, |ui| tops = self.tour_body(ui, doc))
+                });
+        });
         let outline = self.outline_rail(
             ui.ctx(),
             doc,
@@ -124,56 +173,76 @@ impl App {
                 tabs: false,
             },
         );
-        self.apply_outline(ui.ctx(), outline);
+        self.reader.tour.section = tops
+            .iter()
+            .rev()
+            .find(|(_, top)| *top <= scroll.inner_rect.top() + 50.)
+            .map(|(index, _)| *index);
+        if let Some(super::outline::OutlineAction::Jump(index)) = outline {
+            self.reader.tour.jump = Some(index);
+            ui.ctx().request_repaint();
+        }
+    }
+
+    fn copy_tour_button(&mut self, ui: &mut egui::Ui) {
+        let ink = ui.visuals().text_color();
+        let paper = ui.visuals().panel_fill;
+        if ui
+            .add(egui::Button::new(RichText::new("Edit a copy").color(paper)).fill(ink))
+            .clicked()
+        {
+            self.start_editor_tour_copy();
+        }
     }
 
     /// Draws the tour and returns where its headings are on screen.
     fn tour_body(&mut self, ui: &mut egui::Ui, doc: &Document) -> Vec<(usize, f32)> {
         let compact = ui.available_width() < 540.;
         ui.add_space(if compact { 16. } else { 30. });
-        theme::tracking(ui, "EDITOR TOUR", 11., 1.3);
-        ui.label(theme::display(
-            "The charging capacitor",
-            if compact { 30. } else { 44. },
-        ));
-        ui.label(
-            RichText::new(
-                "Explore a worked lab note. Edit a copy to try the examples in your own workspace.",
-            )
-            .weak(),
-        );
-        ui.add_space(6.);
-        ui.horizontal_wrapped(|ui| {
-            let ink = ui.visuals().text_color();
-            let paper = ui.visuals().panel_fill;
-            if ui
-                .add(egui::Button::new(RichText::new("Edit a copy").color(paper)).fill(ink))
-                .clicked()
-            {
-                self.start_editor_tour_copy();
-            }
-            self.outline_menu(ui, doc, "Jump to");
-            if ui
-                .button("Capture handwriting")
-                .on_hover_text(shortcuts::hint(ui.ctx(), Action::Handwriting))
-                .clicked()
-            {
-                self.handwriting.open = true;
-            }
-        });
+        theme::tracking(ui, "FLOWSTATE", 11., 1.3);
+        ui.label(theme::display(TITLE, if compact { 30. } else { 44. }));
+        if self.page != Page::Tour {
+            ui.add_space(6.);
+            ui.horizontal_wrapped(|ui| {
+                self.copy_tour_button(ui);
+                Self::outline_menu(ui, doc, "Jump to", &mut self.reader.tour.jump);
+                if ui.button("Features").clicked() {
+                    self.page = Page::Features;
+                }
+                if ui
+                    .button("Capture handwriting")
+                    .on_hover_text(shortcuts::hint(ui.ctx(), Action::Handwriting))
+                    .clicked()
+                {
+                    self.handwriting.open = true;
+                }
+            });
+        }
         ui.add_space(16.);
-        let jump = self.reader.jump.take();
+        let jump = self.reader.tour.jump.take();
         let plain = self.reader.plain_headings;
-        let collapsed = &mut self.reader.collapsed;
+        let collapsed = &mut self.reader.tour.collapsed;
         let (target, tops) =
             crate::document::heading_positions(|| doc.show(ui, collapsed, jump, true, !plain));
         if let Some(section) = target.as_deref().and_then(|s| s.strip_prefix('#')) {
             let key = heading_key(section);
-            self.reader.jump = doc
+            self.reader.tour.jump = doc
                 .headings()
                 .find(|(_, _, title)| heading_key(title) == key)
                 .map(|(index, _, _)| index);
             ui.ctx().request_repaint();
+        } else if let Some(equation) = target
+            .as_deref()
+            .and_then(|s| s.strip_prefix(crate::document::TUTOR_LINK))
+        {
+            self.assistant.scope = crate::assistant::Scope::None;
+            self.assistant.prompt = format!("{}\n\n$ {} $", crate::assistant::TUTOR_HINT, equation);
+            self.assistant.open = true;
+        } else if target
+            .as_deref()
+            .is_some_and(|s| s.starts_with(crate::cad::APPLY_LINK))
+        {
+            self.info("Choose Edit a copy to write CAD values into a note.");
         }
         ui.add_space(32.);
         tops

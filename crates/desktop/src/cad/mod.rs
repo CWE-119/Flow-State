@@ -1381,6 +1381,7 @@ mod tests {
         let Ok(dir) = std::env::var("FLOWSTATE_DIAGRAM_DIR") else {
             return;
         };
+        std::fs::create_dir_all(&dir).expect("create preview directory");
         let dir = std::path::Path::new(&dir);
         let built = build_preview(PLATE, RESOLUTION, &AtomicBool::new(false)).expect("builds");
         let svg = drawing(&built, "Mounting plate", Some("Aluminium 6061"), Some(2.7)).unwrap();

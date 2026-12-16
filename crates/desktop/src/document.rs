@@ -204,6 +204,10 @@ impl Build {
     fn consume(&mut self, event: Event<'_>) {
         match event {
             Event::Start(tag) => match tag {
+                Tag::FootnoteDefinition(name) => {
+                    self.paragraph();
+                    self.text(&format!("[{name}]  "), false);
+                }
                 Tag::Heading { level, .. } => {
                     self.paragraph();
                     self.heading = Some(level as u8);
@@ -851,7 +855,7 @@ impl Document {
                     ui.hyperlink_to("Play video in browser", source);
                 }
                 Block::Code { language, text } if language == "plot" => {
-                    crate::plots::show(ui, text);
+                    crate::plots::show(ui, index, text);
                 }
                 Block::Code { language, text } if crate::cad::is_cad(language) => {
                     if let Some(link) = crate::cad::show(ui, index, text) {
@@ -1135,7 +1139,12 @@ fn list_item(
     ui.horizontal_top(|ui| {
         let spacing = ui.spacing().item_spacing.x;
         ui.spacing_mut().item_spacing.x = 0.;
-        ui.add_space(f32::from(depth) * 24.);
+        // Let nested markers line up just past their parent's text. Keep enough
+        // space for wrapped lines in narrow split panes, even six levels deep.
+        let step = ((ui.available_width() - 150.) / 6.).clamp(14., 32.);
+        if depth > 0 {
+            ui.add_space(f32::from(depth) * step);
+        }
         let (rect, _) = ui.allocate_exact_size(egui::vec2(30., 25.), egui::Sense::hover());
         if let Some(marker) = marker {
             paint_marker(ui, rect, marker, depth, style);
@@ -1406,6 +1415,43 @@ mod tests {
                 }),
                 "table cell wraps or is missing: {label}"
             );
+        }
+    }
+
+    #[test]
+    fn nested_list_markers_indent_at_each_level_and_siblings_align() {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let doc = Document::parse("- Parent\n  - Child\n    - [x] Grandchild\n  - Peer\n- Last");
+        for (width, highlight) in [(500., true), (290., false)] {
+            let out = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 450.),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        doc.show(ui, &mut Default::default(), None, true, highlight);
+                    });
+                },
+            );
+            let x = |name| {
+                out.shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(t) if t.galley.job.text == name => Some(t.pos.x),
+                        _ => None,
+                    })
+                    .unwrap()
+            };
+            assert_eq!(x("Parent"), x("Last"));
+            assert_eq!(x("Child"), x("Peer"));
+            let step = x("Child") - x("Parent");
+            assert!((16. ..=32.).contains(&step));
+            assert!((x("Grandchild") - x("Child") - step).abs() < 1.);
         }
     }
 

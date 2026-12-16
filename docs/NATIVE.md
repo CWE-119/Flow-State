@@ -101,7 +101,11 @@ Click a folder to expand or collapse its branch. Hover a folder to add a note or
 
 ### Editor tour
 
-When no note is open, **Notes** shows a worked lab example with a plot, equations, code, diagrams, study prompts and shortcuts. **Jump to** goes straight to a section. **Edit a copy** creates a separate note that autosaves normally. Reading the tour leaves the workspace untouched. If a previous note reopens, press **F1** and choose **New note from editor tour** to try the example. **New note** still starts blank.
+Open **More → Features** or press **F1** and choose **Explore features**. Select a category or search for a topic such as `vector fields`. **Try it →** jumps to a working example, and **Open →** takes you to the tool. Press Enter in the search field to open the first match.
+
+When no note is open, **Notes** shows the editor tour. With a note open, use **F1 → Open editor tour** to browse examples without replacing your draft. Choose **Jump to** to switch sections. In a long note, hover over the marks on the right edge to see the section outline and click a heading to jump there.
+
+**Edit a copy** creates a separate note that autosaves normally. When you open an example from Features, the cursor starts at that section in the copy. **F1 → New note from editor tour** also creates a copy. **New note** starts blank.
 
 ### Edit and live preview
 
@@ -133,7 +137,26 @@ Each run of display equations is checked as a derivation. A line such as `= 4x` 
 
 A fenced code block in Python, JavaScript, Bash, Ruby, Lua, Perl, R or Julia gets a **Run** button in Preview. The code runs on this computer with that language's interpreter. Output and errors appear under the block, and a run stops after 20 seconds. Nothing runs until you press **Run**.
 
-A ```` ```plot ```` block draws graphs. Write one curve per line, such as `y = sin(x)` or `y = 5*(1 - exp(-x/2))`, and optionally a range such as `x from 0 to 10`. Hover the plot to read values.
+#### Interactive plots
+
+In Edit, type `/plot` on a blank line and choose a starter. You can also paste this block into a note and move the slider in Preview to see how the tangent and shaded area change.
+
+```plot
+c = 1.5 from -2 to 2
+y = x^3/3 - x
+derivative of x^3/3 - x
+tangent to x^3/3 - x at c
+integral of x^3/3 - x from 0 to c
+x from -2.5 to 2.5
+```
+
+Press ▶ to animate a slider. Hover over a curve to read values, drag to pan, use Ctrl+scroll or pinch to zoom, and double-click to reset the view. Derivatives and integrals are numerical approximations.
+
+Write one expression per line. Try `y < x^2` for a shaded region, `(2, 1) A` for a labeled point, or `r = cos(4*theta)` for a polar curve. Combine `field (-y, x)` and `(cos(t), sin(t))` to draw a vector field and a circular path. For a 3D surface, put `z = sin(x)*cos(y)` in its own plot block and drag to rotate.
+
+#### Export
+
+Exported plots use the slider values written in the note. To keep a particular value, change the number after `=` in the slider definition before exporting.
 
 **Note → Export** saves the note as Markdown or as a standalone LaTeX article. In the LaTeX article, equations stay LaTeX, tables become `tabular`, code becomes `listings`, and plots become `pgfplots`. Export can also save a PDF typeset with tectonic, latexmk, xelatex or pdflatex, whichever is installed.
 
@@ -215,6 +238,9 @@ Open **More → Commands & shortcuts**, press F1, or press Ctrl/Cmd+K. Search by
 
 | Shortcut | Action |
 | --- | --- |
+| Alt+Left / Alt+Right | Go back or forward when outside a text field |
+| Ctrl/Cmd+, | Open Settings |
+| Ctrl/Cmd+Q | Quit FlowState |
 | Ctrl/Cmd+Shift+D / N / B | Open Focus, Notes, or Canvas |
 | Ctrl/Cmd+B | Toggle the Explorer in Notes or the note graph |
 | Ctrl/Cmd+E | Switch an open note between Edit and Preview |
@@ -260,7 +286,7 @@ Each top-level list, table, callout, or fenced code block moves as a unit. A hea
 - **Appearance**: theme swatches, the paper style, and **Highlight headings & bullet points**.
 - **Editor**: the editor font size and Vim mode.
 - **AI**: the status of offline AI and its vision and chat models. Each can stay on **Automatic** or use a specific installed model. **Download** fetches the suggested vision model when you click it. Below that are your other connections. **Add connection** offers presets for OpenAI, Anthropic, OpenRouter, LM Studio and Ollama, and checks the address as you type. Removing a connection asks first.
-- **Updates & data**: the installed version, update checks, and the path of the workspace database.
+- **Updates & data** shows the installed version and the path to the workspace database. Use **More → Check for updates** to check for a new release. When the original source checkout is available, **Update from source** pulls the current branch with `git pull --ff-only`, builds a release and installs it. Choose **Restart now** to use the new version.
 
 ## Drawing canvas
 

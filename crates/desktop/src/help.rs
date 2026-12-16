@@ -46,7 +46,12 @@ impl App {
             .open(&mut open)
             .default_width(520.)
             .show(ctx, |ui| {
-                commands = ui.button("Commands & shortcuts").clicked();
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Explore features").clicked() {
+                        navigate = Some(Page::Features);
+                    }
+                    commands = ui.button("Commands & shortcuts").clicked();
+                });
                 ui.separator();
                 egui::ScrollArea::vertical()
                     .max_height(440.)
@@ -67,7 +72,7 @@ impl App {
                                 ui.collapsing("Links, equations and code", |ui| {
                                     ui.label("Link notes with [[Note title]] or a folder path. Right-click a note in Explorer to open a reference beside it.");
                                     ui.label("Write inline math as $x^2$ or \\(x^2\\) and display math in $$ or \\[ \\] blocks. Use ∑ to insert LaTeX. The step checker flags possible slips and Why? shows the numbers.");
-                                    ui.label("A fenced plot block draws curves. Run code with an installed interpreter using the Run button. Note → Export saves LaTeX or PDF.");
+                                    ui.label("Explore interactive graphs in More → Features → Math. Add a plot block for curves, sliders, calculus, vector fields or 3D surfaces. Run code with an installed interpreter using the Run button. Note → Export saves LaTeX or PDF.");
                                 });
                                 ui.collapsing("Diagrams and engineering drawings", |ui| {
                                     ui.label("Fenced blocks draw without a browser or TeX: circuitikz circuits, schemdraw circuits, wavedrom timing diagrams and bit fields, svg, mermaid and dbml. Insert lists a starting example for each.");

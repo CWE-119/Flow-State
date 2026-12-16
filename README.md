@@ -38,14 +38,21 @@ The native app is an [egui](https://github.com/emilk/egui) desktop program for
 Linux, Windows and macOS. Everything runs on your computer; AI features use a
 local model by default.
 
+Open **More → Features** or press **F1** and choose **Explore features**.
+Search for a tool or try an example in the editor tour. **Edit a copy** turns
+the tour into your own note and puts the cursor at the selected example.
+
 ### What it can do
 
 - **Notes for science and engineering.** Markdown notes with live preview, tabs,
   a nested Explorer, tags, backlinks, version history and Vim mode.
   - **Math:** LaTeX equations (`$…$`, `$$…$$`, `\(…\)`, `\[…\]`), a templates
     dropdown, and a step checker that flags the line where a derivation goes wrong.
+  - **Interactive plots** let you animate parameters, explore slopes and areas,
+    shade inequalities, trace vector fields and rotate 3D surfaces. Type `/plot`
+    on a blank line to insert a [working example](docs/NATIVE.md#interactive-plots).
   - **Diagrams:** CircuiTikZ circuits drawn without a TeX installation, Schemdraw
-    and WaveDrom timing diagrams, Mermaid, DBML, `plot` blocks and plain SVG.
+    and WaveDrom timing diagrams, Mermaid, DBML and plain SVG.
   - **CAD models:** an `openscad` block becomes a 3D part you can turn, resize with
     sliders, weigh in 20 materials, and export as STL or an A4 drawing.
     **New engineering project** creates linked requirements, calculations,

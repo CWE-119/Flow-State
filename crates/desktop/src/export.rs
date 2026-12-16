@@ -49,23 +49,173 @@ fn listing_language(label: &str) -> Option<&'static str> {
     })
 }
 
-/// A pgfplots figure for a ```plot block, or `None` when it doesn't parse.
+/// A pgfplots figure for a ```plot block, or `None` when it doesn't parse. Sliders keep
+/// their starting values. Sampled coordinates use the preview evaluator.
 fn plot_figure(source: &str) -> Option<String> {
-    let plot = crate::checker::plot(source).ok()?;
-    let (low, high) = plot.range;
-    let mut figure = format!(
-        "\\begin{{center}}\n\\begin{{tikzpicture}}\n\\begin{{axis}}[width=0.8\\linewidth, height=6cm, axis lines=middle, grid=major, samples=200, domain={low}:{high}, trig format plots=rad, legend pos=outer north east]\n"
+    use crate::plots::spec::{self, Item, integral, slope};
+    let figure = spec::parse(source).ok()?;
+    let mut values = figure.values(&figure.params.iter().map(|p| p.value).collect::<Vec<_>>());
+    // Substitute the saved defaults, independent of temporary slider positions.
+    let words = regex::Regex::new(r"[A-Za-z_][A-Za-z0-9_]*").ok()?;
+    let tex = |text: &str| -> String {
+        let text = text
+            .replace("**", "^")
+            .replace('θ', "theta")
+            .replace('π', "pi");
+        words
+            .replace_all(&text, |found: &regex::Captures| {
+                let word = &found[0];
+                if let Some(param) = figure.params.iter().find(|param| param.name == word) {
+                    format!("({})", param.value)
+                } else {
+                    word.to_owned()
+                }
+            })
+            .into_owned()
+    };
+    let formula = |label: &str| {
+        label
+            .split_once('=')
+            .map_or(label, |(_, right)| right)
+            .trim()
+            .to_owned()
+    };
+    let (low, high) = figure.x_range;
+    let three = figure.is_3d();
+    let mut out = format!(
+        "\\begin{{center}}\n\\begin{{tikzpicture}}\n\\begin{{axis}}[width=0.8\\linewidth, height=6cm, {}grid=major, samples={}, domain={low}:{high}, {}trig format plots=rad, legend pos=outer north east]\n",
+        if three { "" } else { "axis lines=middle, " },
+        if three { 30 } else { 200 },
+        figure
+            .y_range
+            .filter(|_| three)
+            .map(|(a, b)| format!("y domain={a}:{b}, view={{35}}{{30}}, "))
+            .unwrap_or_default(),
     );
-    for (formula, _) in &plot.curves {
-        let expression = formula.replace("**", "^");
-        figure.push_str(&format!("\\addplot[thick] {{{expression}}};\n"));
-        figure.push_str(&format!(
-            "\\addlegendentry{{$y = {}$}}\n",
-            formula.replace('*', "\\cdot ")
-        ));
+    let [xmin, xmax, ymin, ymax] = crate::plots::fit(&figure, &mut values, 1.5);
+    if !three
+        && (figure.y_range.is_some()
+            || figure
+                .items
+                .iter()
+                .any(|item| matches!(item, Item::Field { .. } | Item::Region { .. })))
+    {
+        out = out.replacen(
+            "grid=major",
+            &format!("grid=major, xmin={xmin}, xmax={xmax}, ymin={ymin}, ymax={ymax}"),
+            1,
+        );
     }
-    figure.push_str("\\end{axis}\n\\end{tikzpicture}\n\\end{center}\n\n");
-    Some(figure)
+    for item in &figure.items {
+        let legend = escape(&item.label().replace('∫', "Integral of"));
+        let plot = match item {
+            Item::Curve { label, .. } => {
+                format!("\\addplot[thick] {{{}}};\n", tex(&formula(label)))
+            }
+            Item::Region { above, f, .. } => {
+                // Close the polygon along the corresponding edge, not along y=0.
+                let edge = if *above { ymax } else { ymin };
+                let mut points = format!("({xmin},{edge})");
+                for i in 0..=200 {
+                    let x = xmin + (xmax - xmin) * f64::from(i) / 200.;
+                    values[figure.x] = x;
+                    let y = f.eval(&values);
+                    if y.is_finite() {
+                        points.push_str(&format!(" ({x},{})", y.clamp(ymin, ymax)));
+                    }
+                }
+                format!(
+                    "\\addplot[fill, fill opacity=0.2, no marks] coordinates {{{points} ({xmax},{edge})}} \\closedcycle;\n"
+                )
+            }
+            Item::Surface { label, .. } => {
+                format!(
+                    "\\addplot3[surf, shader=interp] {{{}}};\n",
+                    tex(&formula(label))
+                )
+            }
+            Item::Area { f, from, to, label } => {
+                let (a, b) = (from.eval(&values), to.eval(&values));
+                let area = integral(f, &mut values, figure.x, a, b);
+                let inner = label
+                    .trim_start_matches("∫ ")
+                    .split(" dx from ")
+                    .next()
+                    .unwrap_or_default();
+                format!(
+                    "\\addplot[thick, fill=blue!20, domain={a}:{b}] {{{}}} \\closedcycle;\n% area = {area}\n",
+                    tex(inner)
+                )
+            }
+            Item::Tangent { f, at, .. } => {
+                let at = at.eval(&values);
+                values[figure.x] = at;
+                let y = f.eval(&values);
+                let m = slope(f, &mut values, figure.x, at);
+                format!("\\addplot[thick, dashed] {{{y} + {m}*(x - {at})}};\n")
+            }
+            Item::Derivative { f, .. } => {
+                let points: Vec<String> = (0..=100)
+                    .filter_map(|i| {
+                        let x = low + (high - low) * f64::from(i) / 100.;
+                        let y = slope(f, &mut values, figure.x, x);
+                        y.is_finite().then(|| format!("({x},{y})"))
+                    })
+                    .collect();
+                format!("\\addplot[thick] coordinates {{{}}};\n", points.join(" "))
+            }
+            Item::Parametric { .. } | Item::Polar { .. } => {
+                let points = crate::plots::trace(&figure, item, &mut values)
+                    .into_iter()
+                    .map(|(x, y)| {
+                        if x.is_finite() && y.is_finite() {
+                            format!("({x},{y})")
+                        } else {
+                            "(nan,nan)".into()
+                        }
+                    })
+                    .collect::<Vec<String>>();
+                format!(
+                    "\\addplot[thick, no marks, unbounded coords=jump] coordinates {{{}}};\n",
+                    points.join(" ")
+                )
+            }
+            Item::Point { x, y, label } => format!(
+                "\\addplot[only marks] coordinates {{({},{})}} node[above right] {{{}}};\n",
+                x.eval(&values),
+                y.eval(&values),
+                escape(label)
+            ),
+            Item::Field { p, q, .. } => {
+                // Draw unit arrows in data coordinates. Axis limits are set above.
+                for row in 0..10 {
+                    for col in 0..15 {
+                        let dx = (xmax - xmin) / 15.;
+                        let dy = (ymax - ymin) / 10.;
+                        let x = xmin + (f64::from(col) + 0.5) * dx;
+                        let y = ymin + (f64::from(row) + 0.5) * dy;
+                        values[figure.x] = x;
+                        values[figure.y] = y;
+                        let (u, v) = (p.eval(&values), q.eval(&values));
+                        let length = u.hypot(v);
+                        if length.is_finite() && length > 0. {
+                            let scale = 0.5 * dx.min(dy) / length;
+                            out.push_str(&format!(
+                                "\\draw[->, blue] (axis cs:{x},{y}) -- (axis cs:{},{});\n",
+                                x + u * scale,
+                                y + v * scale
+                            ));
+                        }
+                    }
+                }
+                continue;
+            }
+        };
+        out.push_str(&plot);
+        out.push_str(&format!("\\addlegendentry{{{legend}}}\n"));
+    }
+    out.push_str("\\end{axis}\n\\end{tikzpicture}\n\\end{center}\n\n");
+    Some(out)
 }
 
 /// The note as a standalone LaTeX article.
@@ -395,5 +545,23 @@ mod tests {
         );
         assert!(tex.contains("\\addplot[thick] {x^2};"));
         assert!(tex.contains("domain=0:2"));
+    }
+
+    #[test]
+    fn plot_exports_keep_data_and_escape_point_labels() {
+        let curves =
+            plot_figure("a=2 from 1 to 3\ny=a*x\n(2*cos(t),sin(t))\n(1,2) A_1 & B").unwrap();
+        assert!(curves.contains("{(2)*x}"));
+        assert!(curves.contains("coordinates {(2,0)"));
+        assert!(curves.contains(r"A\_1 \& B"));
+        let field = plot_figure("field (-y, x)\nx from -3 to 3\ny from -3 to 3").unwrap();
+        assert!(field.contains("axis cs:") && field.contains("ymin=-3"));
+        let region = plot_figure("y > x\ny from -4 to 4").unwrap();
+        assert!(region.contains("fill opacity") && region.contains("(-10,4)"));
+        assert!(
+            plot_figure("z=sin(x)*cos(y)")
+                .unwrap()
+                .contains(r"\addplot3")
+        );
     }
 }
