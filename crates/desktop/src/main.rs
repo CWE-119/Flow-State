@@ -204,8 +204,15 @@ fn main() -> Result<()> {
             let options = eframe::NativeOptions {
                 viewport: eframe::egui::ViewportBuilder::default()
                     .with_title("FlowState · Native Workspace")
+                    // Matches flowstate.desktop, so launchers and docks show the app's icon.
+                    .with_app_id("flowstate")
                     .with_inner_size([1360., 900.])
                     .with_min_inner_size([520., 600.]),
+                // With vsync, a frame drawn while the window is on a hidden workspace waits
+                // for the compositor forever (Wayland sends no frame callbacks to hidden
+                // windows), so the app stops answering and the desktop reports it as not
+                // responding. The app paces its own frames instead (see `App::pace`).
+                vsync: false,
                 ..Default::default()
             };
             let result = eframe::run_native(

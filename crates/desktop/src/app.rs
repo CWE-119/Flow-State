@@ -65,6 +65,8 @@ pub struct App {
     pub autosave_blocked: bool,
     pub last_edit: Instant,
     pub last_draft: Instant,
+    /// When the last frame started, to cap the frame rate (vsync is off).
+    last_frame: Instant,
     pub search: String,
     pub results: Option<std::collections::HashSet<i64>>,
     pub versions: Vec<Note>,
@@ -166,6 +168,7 @@ impl App {
             autosave_blocked: false,
             last_edit: Instant::now(),
             last_draft: Instant::now(),
+            last_frame: Instant::now(),
             search: String::new(),
             results: None,
             versions: vec![],
@@ -729,8 +732,24 @@ impl App {
     }
 }
 
+/// The shortest time between frames: about 120 frames a second.
+const FRAME: Duration = Duration::from_micros(8_333);
+
+impl App {
+    /// Keeps back-to-back frames, such as animations, at most 120 a second. Vsync is off so
+    /// a hidden window never blocks; this stops visible animations from drawing flat out.
+    fn pace(&mut self) {
+        let since = self.last_frame.elapsed();
+        if since < FRAME {
+            std::thread::sleep(FRAME - since);
+        }
+        self.last_frame = Instant::now();
+    }
+}
+
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.pace();
         self.events(ctx);
         self.appearance.refresh(ctx);
         self.poll_continuity(ctx);
