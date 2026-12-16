@@ -169,6 +169,8 @@ struct Parser<'a> {
     at: usize,
     syntax: Syntax,
     symbols: &'a mut Symbols,
+    depth: usize,
+    remaining: usize,
 }
 
 const GREEK: [&str; 33] = [
@@ -213,6 +215,8 @@ pub fn parse(source: &str, syntax: Syntax, symbols: &mut Symbols) -> Result<Expr
         at: 0,
         syntax,
         symbols,
+        depth: 0,
+        remaining: 256,
     };
     let expr = parser.sum()?;
     parser.space();
@@ -252,6 +256,27 @@ fn clean(source: &str) -> String {
 }
 
 impl Parser<'_> {
+    // Parsing, evaluating and dropping expressions all use the stack. Bound both
+    // nested calls and flat sequences that build a long single-sided tree.
+    fn take_node(&mut self) -> Result<(), Unsupported> {
+        self.remaining = self.remaining.checked_sub(1).ok_or(Unsupported)?;
+        Ok(())
+    }
+
+    fn nested(
+        &mut self,
+        parse: fn(&mut Self) -> Result<Expr, Unsupported>,
+    ) -> Result<Expr, Unsupported> {
+        self.take_node()?;
+        if self.depth >= 32 {
+            return Err(Unsupported);
+        }
+        self.depth += 1;
+        let result = parse(self);
+        self.depth -= 1;
+        result
+    }
+
     fn space(&mut self) {
         while self.chars.get(self.at).is_some_and(|c| c.is_whitespace()) {
             self.at += 1;
@@ -335,10 +360,10 @@ impl Parser<'_> {
     }
     fn unary(&mut self) -> Result<Expr, Unsupported> {
         if self.eat('-') {
-            return Ok(Expr::Neg(self.unary()?.into()));
+            return Ok(Expr::Neg(self.nested(Self::unary)?.into()));
         }
         if self.eat('+') {
-            return self.unary();
+            return self.nested(Self::unary);
         }
         self.power()
     }
@@ -348,6 +373,7 @@ impl Parser<'_> {
             let exponent = self.script()?;
             base = Expr::Pow(base.into(), exponent.into());
             while self.eat('!') {
+                self.take_node()?;
                 base = Expr::Factorial(base.into());
             }
         }
@@ -356,6 +382,7 @@ impl Parser<'_> {
     fn postfix(&mut self) -> Result<Expr, Unsupported> {
         let mut value = self.atom()?;
         while self.peek() == Some('!') && self.chars.get(self.at + 1) != Some(&'=') {
+            self.take_node()?;
             self.at += 1;
             value = Expr::Factorial(value.into());
         }
@@ -368,7 +395,7 @@ impl Parser<'_> {
             Some('(') if self.syntax == Syntax::Plain => self.atom(),
             Some('-') if self.syntax == Syntax::Plain => {
                 self.at += 1;
-                Ok(Expr::Neg(self.script()?.into()))
+                Ok(Expr::Neg(self.nested(Self::script)?.into()))
             }
             Some(c) if c.is_ascii_digit() && self.syntax == Syntax::Latex => {
                 self.at += 1;
@@ -464,6 +491,9 @@ impl Parser<'_> {
         })
     }
     fn atom(&mut self) -> Result<Expr, Unsupported> {
+        self.nested(Self::read_atom)
+    }
+    fn read_atom(&mut self) -> Result<Expr, Unsupported> {
         match self.peek().ok_or(Unsupported)? {
             '(' | '[' => {
                 let close = if self.chars[self.at] == '(' { ')' } else { ']' };
@@ -542,7 +572,16 @@ impl Parser<'_> {
                     }
                 }
                 Syntax::Plain => {
-                    let word = self.word();
+                    // Use the same identifier syntax as plot slider declarations.
+                    let start = self.at;
+                    while self
+                        .chars
+                        .get(self.at)
+                        .is_some_and(|c| c.is_ascii_alphanumeric() || *c == '_')
+                    {
+                        self.at += 1;
+                    }
+                    let word: String = self.chars[start..self.at].iter().collect();
                     match (word.as_str(), Func::named(&word)) {
                         ("pi", _) => Ok(Expr::Num(std::f64::consts::PI)),
                         ("e", _) => Ok(Expr::Num(std::f64::consts::E)),
@@ -943,6 +982,21 @@ mod tests {
             values[i] = x;
         }
         expr.eval(&values)
+    }
+
+    #[test]
+    fn deeply_nested_and_long_expressions_are_unsupported() {
+        for source in [
+            format!("{}x{}", "(".repeat(1_000), ")".repeat(1_000)),
+            format!("{}x", "-".repeat(1_000)),
+            format!("x^{}2", "-".repeat(1_000)),
+            format!("x{}", "!".repeat(1_000)),
+            format!("x{}", "+x".repeat(1_000)),
+        ] {
+            assert!(parse(&source, Syntax::Plain, &mut Symbols::default()).is_err());
+        }
+        let latex = format!("{}x{}", "{".repeat(1_000), "}".repeat(1_000));
+        assert!(parse(&latex, Syntax::Latex, &mut Symbols::default()).is_err());
     }
 
     #[test]

@@ -174,7 +174,7 @@ fn constant(text: &str) -> Option<f64> {
         .filter(|value| value.is_finite())
 }
 
-/// `a to b`, `[a, b]`, `a, b` or `[a:b]`.
+/// `a to b`, `[a, b]`, `a, b`, `[a:b]` or the original `a b` shorthand.
 fn bounds(text: &str) -> Option<(f64, f64)> {
     let text = text.trim();
     let text = text
@@ -189,7 +189,12 @@ fn bounds(text: &str) -> Option<(f64, f64)> {
     let (low, high) = text
         .split_once(" to ")
         .or_else(|| text.split_once(','))
-        .or_else(|| text.split_once(':'))?;
+        .or_else(|| text.split_once(':'))
+        .or_else(|| {
+            let mut parts = text.split_whitespace();
+            let limits = (parts.next()?, parts.next()?);
+            parts.next().is_none().then_some(limits)
+        })?;
     let (low, high) = (constant(low)?, constant(high)?);
     (low < high && (high - low).is_finite()).then_some((low, high))
 }
@@ -350,9 +355,11 @@ pub fn parse(source: &str) -> Result<Figure, String> {
             });
             continue;
         }
-        if line.starts_with('(') {
-            let (inside, name) = parenthesized(line).ok_or_else(unreadable)?;
-            let (first, second) = pair(inside).ok_or_else(unreadable)?;
+        // A leading group such as (x+1)^2 is a curve unless it contains a
+        // top-level comma separating two coordinates.
+        if let Some((inside, name)) = parenthesized(line)
+            && let Some((first, second)) = pair(inside)
+        {
             let (ex, ey) = (expr(first)?, expr(second)?);
             let uses_t = mentions(&ex, t) || mentions(&ey, t);
             items.push(if uses_t {
@@ -608,6 +615,34 @@ mod tests {
         let figure = parse("y = 5*(1 - exp(-x/2))\nx from 0 to 10").unwrap();
         assert_eq!(figure.x_range, (0., 10.));
         assert_eq!(figure.items.len(), 1);
+    }
+
+    #[test]
+    fn grouped_curves_are_distinct_from_coordinates() {
+        let figure = parse("(x+1)^2\n((x-1)/(x+1))\n((1+2), 4) A\nx in [-3 5]").unwrap();
+        assert_eq!(figure.x_range, (-3., 5.));
+        let [
+            Item::Curve { f, .. },
+            Item::Curve { .. },
+            Item::Point { label, .. },
+        ] = figure.items.as_slice()
+        else {
+            panic!("expected two curves and a labeled point")
+        };
+        assert_eq!(f.eval(&figure.values(&[])), 1.);
+        assert_eq!(label, "A");
+        assert!(parse("(x+1").is_err());
+    }
+
+    #[test]
+    fn slider_names_with_digits_and_underscores_bind_to_curves() {
+        let figure = parse("v_0 = 2\na1 = 3\ny = v_0 + a1*x").unwrap();
+        let Item::Curve { f, .. } = &figure.items[0] else {
+            panic!("expected a curve")
+        };
+        let mut values = figure.values(&[2., 3.]);
+        values[figure.x] = 4.;
+        assert_eq!(f.eval(&values), 14.);
     }
 
     #[test]
