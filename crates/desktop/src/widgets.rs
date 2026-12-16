@@ -790,29 +790,6 @@ pub fn inline_icon(ui: &mut egui::Ui, icon: Icon, color: Color32) {
     draw(ui, rect, icon, color);
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use chrono::NaiveDate;
-
-    #[test]
-    fn friendly_days_are_relative_near_today() {
-        let today = NaiveDate::from_ymd_opt(2026, 12, 8).unwrap();
-        let day = |offset| today + chrono::Days::new(offset);
-        assert_eq!(friendly_day(today, today), "Today");
-        assert_eq!(friendly_day(day(1), today), "Tomorrow");
-        assert_eq!(friendly_day(today.pred_opt().unwrap(), today), "Yesterday");
-        assert_eq!(friendly_day(day(4), today), "Sat");
-        assert_eq!(friendly_day(day(20), today), "Dec 28");
-        assert_eq!(friendly_day(day(40), today), "Jan 17, 2027");
-        assert_eq!(
-            friendly_when("2026-12-09", today).as_deref(),
-            Some("Tomorrow")
-        );
-        assert_eq!(friendly_when("not a date", today), None);
-    }
-}
-
 /// A tinted notice with an accent bar, for warnings and privacy notes.
 pub fn callout(ui: &mut egui::Ui, color: egui::Color32, text: &str) {
     let fill = color.gamma_multiply(0.12);
@@ -867,4 +844,27 @@ pub fn switch(ui: &mut egui::Ui, on: &mut bool) -> Response {
     ui.painter()
         .circle_filled(egui::pos2(x, rect.center().y), radius - 3., Color32::WHITE);
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::NaiveDate;
+
+    #[test]
+    fn friendly_days_are_relative_near_today() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 8).unwrap();
+        let day = |offset| today + chrono::Days::new(offset);
+        assert_eq!(friendly_day(today, today), "Today");
+        assert_eq!(friendly_day(day(1), today), "Tomorrow");
+        assert_eq!(friendly_day(today.pred_opt().unwrap(), today), "Yesterday");
+        assert_eq!(friendly_day(day(4), today), "Sat");
+        assert_eq!(friendly_day(day(20), today), "Dec 28");
+        assert_eq!(friendly_day(day(40), today), "Jan 17, 2027");
+        assert_eq!(
+            friendly_when("2026-12-09", today).as_deref(),
+            Some("Tomorrow")
+        );
+        assert_eq!(friendly_when("not a date", today), None);
+    }
 }

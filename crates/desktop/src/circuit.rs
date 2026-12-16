@@ -358,9 +358,7 @@ fn label_tex(text: &str) -> Option<String> {
 }
 
 fn escape_text(text: &str) -> String {
-    text.replace('\\', "")
-        .replace('{', "")
-        .replace('}', "")
+    text.replace(['\\', '{', '}'], "")
         .replace('#', "\\#")
         .replace('%', "\\%")
         .replace('&', "\\&")
@@ -1709,11 +1707,11 @@ impl Builder {
                 "begin" => {
                     let name = lexer.group('{', '}')?;
                     lexer.space();
-                    if matches!(name.trim(), "circuitikz" | "tikzpicture") {
-                        if lexer.peek() == Some('[') {
-                            for (key, value) in options(&lexer.group('[', ']')?) {
-                                self.style.apply(&key, value.as_deref());
-                            }
+                    if matches!(name.trim(), "circuitikz" | "tikzpicture")
+                        && lexer.peek() == Some('[')
+                    {
+                        for (key, value) in options(&lexer.group('[', ']')?) {
+                            self.style.apply(&key, value.as_deref());
                         }
                     }
                 }
