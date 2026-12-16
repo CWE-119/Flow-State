@@ -192,7 +192,7 @@ fn main() -> Result<()> {
                 viewport: eframe::egui::ViewportBuilder::default()
                     .with_title("FocusFlow · Native Workspace")
                     .with_inner_size([1360., 900.])
-                    .with_min_inner_size([900., 600.]),
+                    .with_min_inner_size([520., 600.]),
                 ..Default::default()
             };
             let result = eframe::run_native(

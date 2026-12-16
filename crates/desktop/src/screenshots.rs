@@ -180,7 +180,8 @@ fn seed_demo(path: &std::path::Path) {
 #[ignore = "writes screenshots; run explicitly with FOCUSFLOW_SCREENSHOT_DB and _DIR"]
 fn capture_pages() {
     let path = PathBuf::from(std::env::var("FOCUSFLOW_SCREENSHOT_DB").expect("database path"));
-    if std::env::var_os("FOCUSFLOW_SCREENSHOT_SEED").is_some() && !path.exists() {
+    let seeded = std::env::var_os("FOCUSFLOW_SCREENSHOT_SEED").is_some() && !path.exists();
+    if seeded {
         seed_demo(&path);
     }
     let directory =
@@ -330,5 +331,19 @@ fn capture_pages() {
             &directory,
             &format!("explorer-new-note{suffix}"),
         );
+
+        // Only create an editable example in a freshly seeded demo workspace.
+        if seeded {
+            let app = harness.state_mut();
+            app.clear_editor();
+            app.tabs = Default::default();
+            capture(&mut harness, &directory, &format!("tour{suffix}"));
+            harness.state_mut().start_editor_tour_copy();
+            capture(&mut harness, &directory, &format!("tour-edit{suffix}"));
+            if suffix.is_empty() {
+                harness.set_size(egui::vec2(1920., 1080.));
+                capture(&mut harness, &directory, "tour-edit-wide");
+            }
+        }
     }
 }

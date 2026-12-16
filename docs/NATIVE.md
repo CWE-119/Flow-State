@@ -12,7 +12,7 @@ cargo fmt --all -- --check
 cargo run -p focusflow-desktop -- smoke
 ```
 
-To compare pages with the web app, render them offscreen from a disposable copy of a workspace. The test writes PNGs at 1280 and 520 points wide and opens the named note in Preview and Edit:
+To compare pages with the web app, render them offscreen from a disposable copy of a workspace. The test writes PNGs at 1280 and 520 points wide and opens the named note in Preview and Edit. Set `FOCUSFLOW_SCREENSHOT_SEED=1` and use a new database path for a demo workspace and additional tour captures, including the 1920-point layout.
 
 ```sh
 FOCUSFLOW_SCREENSHOT_DB=/tmp/copy.db FOCUSFLOW_SCREENSHOT_DIR=/tmp/shots \
@@ -78,9 +78,19 @@ Load `examples/plugins/ascii-uppercase/plugin.json` in Plugins. Its WAT module t
 
 ## Notes Explorer
 
-Click a folder to expand or collapse its branch. Hover a folder to add a note or subfolder inside it, or to delete it. Hover a note to pin it, mark it important, or move it to Trash. Each delete asks for confirmation first, and Delete on a focused row does the same. A folder shows how many notes it holds, including subfolders. Pinned and important notes are marked in the tree. The tag chips under the search box filter the tree, and typing `#tag` in search does the same. Right-click a note to open it beside the current one. Search retains the folder path for each matching note. Use the arrow keys to navigate a focused tree and Enter to open a note. Ctrl/Cmd+P opens a note by title, and Ctrl/Cmd+B hides or shows the Explorer.
+Click a folder to expand or collapse its branch. Hover a folder to add a note or subfolder inside it, or to delete it. Hover a note to pin it, mark it important, or move it to Trash. Each delete asks for confirmation first, and Delete on a focused row does the same. A folder shows how many notes it holds, including subfolders. Pinned and important notes are marked in the tree. The tag chips under the search box filter the tree, and typing `#tag` in search does the same. Right-click a note to open it beside the current one. Search retains the folder path for each matching note. Use the arrow keys to navigate a focused tree and Enter to open a note. Ctrl/Cmd+P opens a note by title, and Ctrl/Cmd+B hides or shows the Explorer. The sidebar button sits just left of **EXPLORER**. On narrow screens, reopen the drawer with the button next to **Notes**.
 
-Notes always open as rendered pages. Use **Edit** and **Preview** or Ctrl/Cmd+E to switch modes in the same pane. While editing, the formatting toolbar applies bold, italic, strikethrough, inline code, headings, lists, task lists, quotes, rules, wiki links, links, tables, equations and code blocks to the selection. **Insert** at the end of the toolbar lists every block.
+### Editor tour
+
+When no note is open, **Notes** shows a worked lab example with a plot, equations, code, diagrams, study prompts and shortcuts. **Jump to** goes straight to a section. **Edit a copy** creates a separate note that autosaves normally. Reading the tour leaves the workspace untouched. If a previous note reopens, press **F1** and choose **New note from editor tour** to try the example. **New note** still starts blank.
+
+### Edit and live preview
+
+Saved notes open in Preview. Choose **Edit** or press Ctrl/Cmd+E to write. With at least 960 points available for the note, Markdown appears on the left and a live preview on the right. Both panes share a single draft, title and undo history. The note area stays centered up to 1920 points wide. **Sync scroll** follows the relative position of the source. Turn it off to keep a figure in view as you type elsewhere.
+
+Use **Split** or Ctrl/Cmd+Shift+E while editing to switch between side-by-side and full-width editing. The device remembers this choice. Narrowing the window, opening a reference note, or expanding a sidebar can reduce the space to a single pane. Ctrl/Cmd+E still switches between Edit and Preview. Widen the note area again to resume the preferred layout.
+
+The formatting toolbar applies bold, italic, strikethrough, inline code, headings, lists, task lists, quotes, rules, wiki links, links, tables, equations and code blocks to the selection. **Insert** at the end of the toolbar lists every block.
 
 ### Equations
 
@@ -88,7 +98,7 @@ Write inline math as `$x^2$` and display math as a `$$` block. Preview renders K
 
 **∑** in the Edit toolbar opens the LaTeX templates dropdown. Each category opens as a submenu that lists templates with a rendered preview. The list includes all of the web editor's templates plus piecewise functions, aligned equations, vectors, and other notation. Type in the dropdown's search field to get a flat list of matches by name or command. Click inserts inline math, while Shift+click or **Insert as block** inserts a `$$` block. Press Enter to insert the first match. Inside an existing equation, a template adds only its command. The first short argument is selected so you can type over it. Typing `/frac` or another template name on a blank line also finds templates.
 
-While the cursor is inside an equation in Edit, a rendered preview appears beside it, and any LaTeX error is shown there. **Outline** jumps to sections. Use `[[Note title]]` for a link, `[[Folder/Note title|label]]` to disambiguate titles, and **Backlinks** to see notes that link to the page. **Note** holds properties, history, recall card creation, capture, copying, and Trash. **Note → Reading focus** hides the workspace chrome. Press Escape or use **Exit focus** to return.
+In single-pane Edit, a rendered preview appears beside the equation under the cursor and shows any LaTeX error. In split mode, the right pane displays the result. **Outline** jumps to sections. Use `[[Note title]]` for a link, `[[Folder/Note title|label]]` to disambiguate titles, and **Backlinks** to see notes that link to the page. **Note** holds properties, history, recall card creation, capture, copying, and Trash. **Note → Reading focus** hides the workspace chrome. Press Escape or use **Exit focus** to return.
 
 Inline `$…$` and display `$$…$$` math render using RaTeX. The reader also supports highlighted code, Markdown callouts, Mermaid and DBML diagrams. Use **Note → Paper** to choose lined, grid or dot paper. Embedded PNG/JPEG images render locally. HTTPS images have a **Load preview** control, and video links open in the browser. [RaTeX documentation](https://github.com/erweixin/RaTeX)
 
@@ -110,7 +120,7 @@ A ```` ```plot ```` block draws graphs. Write one curve per line, such as `y = s
 
 ### Tabs, side by side, and related notes
 
-Notes you open become tabs above the page. Middle-click or × closes a tab. Right-click a tab, or a note in Explorer, and choose **Open beside** to read a second note next to the editor. **Edit** in that pane swaps the two notes. FocusFlow reopens your tabs and last note when it starts. Under each note, **Related notes** suggests unlinked notes that share rare words or tags, with the reason. **Link** adds them to a "Related" section.
+Notes you open become tabs above the page. Middle-click or × closes a tab. Right-click a tab, or a note in Explorer, and choose **Open beside** to read a second note next to the editor. **Edit** in that pane swaps the two notes. Below 800 points of available space, the reference moves into a compact bar. Select its title to swap or × to close it. FocusFlow reopens your tabs and last note when it starts. Under each note, **Related notes** suggests unlinked notes that share rare words or tags, with the reason. **Link** adds them to a "Related" section.
 
 ### Study numbers and practice exams
 
@@ -145,6 +155,7 @@ Open **More → Commands & shortcuts**, press F1, or press Ctrl/Cmd+K. Search by
 | Ctrl/Cmd+Shift+D / N / B | Open Focus, Notes, or Canvas |
 | Ctrl/Cmd+B | Toggle the Explorer in Notes or the note graph |
 | Ctrl/Cmd+E | Switch an open note between Edit and Preview |
+| Ctrl/Cmd+Shift+E | Toggle live split preview while editing a wide note |
 | Ctrl/Cmd+/ | Search for a block to insert while editing a note |
 | Alt+Up / Alt+Down | Move the current Markdown block up or down in Edit |
 | Alt+Shift+Down | Duplicate the current block in Edit |

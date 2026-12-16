@@ -1,6 +1,6 @@
 use crate::{
     app::App,
-    theme,
+    shortcuts, theme,
     widgets::{self, Icon, icon_button},
 };
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Stroke, Vec2};
@@ -534,6 +534,24 @@ impl App {
         }
     }
 
+    fn explorer_button(&mut self, ui: &mut egui::Ui, open: bool) {
+        let action = if open {
+            "Hide Explorer"
+        } else {
+            "Show Explorer"
+        };
+        let keys = shortcuts::hint(ui.ctx(), shortcuts::Action::Explorer);
+        if icon_button(ui, Icon::Sidebar, &format!("{action} · {keys}")).clicked() {
+            self.explorer.toggle_panel(ui.ctx().content_rect().width());
+        }
+    }
+
+    pub(crate) fn compact_explorer_button(&mut self, ui: &mut egui::Ui) {
+        if ui.ctx().content_rect().width() < COMPACT_WIDTH && !self.explorer.compact_open {
+            self.explorer_button(ui, false);
+        }
+    }
+
     pub fn notes_sidebar(&mut self, ctx: &egui::Context) {
         let width = ctx.content_rect().width();
         if width < COMPACT_WIDTH {
@@ -541,6 +559,7 @@ impl App {
                 let mut open = true;
                 egui::Window::new("Explorer")
                     .open(&mut open)
+                    .title_bar(false)
                     .collapsible(false)
                     .default_pos(egui::pos2(8., 52.))
                     .default_width((width - 32.).clamp(210., 320.))
@@ -550,14 +569,23 @@ impl App {
             }
             return;
         }
-        if !self.explorer.open {
-            return;
-        }
         let fill = theme::surface(
             ctx.style().visuals.panel_fill,
             ctx.style().visuals.text_color(),
             0.028,
         );
+        if !self.explorer.open {
+            egui::SidePanel::left("explorer-collapsed")
+                .resizable(false)
+                .exact_width(48.)
+                .frame(
+                    egui::Frame::new()
+                        .inner_margin(egui::Margin::symmetric(8, 12))
+                        .fill(fill),
+                )
+                .show(ctx, |ui| self.explorer_button(ui, false));
+            return;
+        }
         egui::SidePanel::left("workspace-explorer")
             .default_width(280.)
             .width_range(214.0..=(width * 0.4).clamp(250., 390.))
@@ -578,6 +606,8 @@ impl App {
     }
     fn explorer_contents(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.;
+            self.explorer_button(ui, true);
             theme::tracking(ui, "EXPLORER", 11., 1.1);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if icon_button(ui, Icon::FolderPlus, "New folder").clicked() {

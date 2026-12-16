@@ -228,6 +228,7 @@ impl App {
         app.send(Command::GetSetting("continuity.auto".into()));
         app.send(Command::GetSetting("ui.note.paper".into()));
         app.send(Command::GetSetting(crate::reader::HIGHLIGHT_SETTING.into()));
+        app.send(Command::GetSetting(crate::reader::SPLIT_SETTING.into()));
         app.send(Command::GetSetting(crate::tabs::SESSION_SETTING.into()));
         app.send(Command::GetSetting(crate::local_ai::VISION_SETTING.into()));
         app.send(Command::GetSetting(crate::local_ai::CHAT_SETTING.into()));
@@ -573,6 +574,9 @@ impl App {
                         if key == crate::reader::HIGHLIGHT_SETTING {
                             self.reader.plain_headings = value == "off";
                         }
+                        if key == crate::reader::SPLIT_SETTING {
+                            self.reader.single_pane = value == "off";
+                        }
                         if key == crate::local_ai::VISION_SETTING {
                             self.local_ai.vision = value.clone();
                         }
@@ -838,12 +842,11 @@ impl eframe::App for App {
         if !reading_focus && matches!(self.page, Page::Notes | Page::Graph) {
             self.notes_sidebar(ctx);
         }
-        let central_margin =
-            if self.page == Page::Home || (self.page == Page::Notes && self.has_editor) {
-                0
-            } else {
-                24
-            };
+        let central_margin = if matches!(self.page, Page::Home | Page::Notes) {
+            0
+        } else {
+            24
+        };
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()

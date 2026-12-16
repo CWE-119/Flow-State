@@ -195,6 +195,39 @@ impl App {
             return;
         };
         let (title, revision) = (note.title.clone(), note.revision);
+        let width = ui.available_width();
+        // Keep the reference accessible without squeezing the editor into a sliver.
+        if width < 800. {
+            let mut swap = false;
+            egui::Frame::new()
+                .inner_margin(egui::Margin::symmetric(16, 2))
+                .fill(ui.visuals().faint_bg_color)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        theme::tracking(ui, "REFERENCE", 10., 1.);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if widgets::icon_button(ui, widgets::Icon::Close, "Close side view")
+                                .clicked()
+                            {
+                                self.tabs.beside = None;
+                            }
+                            ui.with_layout(
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    swap = ui
+                                        .add(egui::Button::new(&title).truncate().frame(false))
+                                        .on_hover_text("Switch to this reference note")
+                                        .clicked();
+                                },
+                            );
+                        });
+                    });
+                });
+            if swap {
+                self.swap_reference(id);
+            }
+            return;
+        }
         let doc = match &self.tabs.beside_doc {
             Some((cached, cached_revision, doc))
                 if *cached == id && *cached_revision == revision =>
@@ -209,14 +242,13 @@ impl App {
                 doc
             }
         };
-        let width = ui.available_width();
         let mut link = None;
         let mut close = false;
         let mut swap = false;
         egui::SidePanel::right("note-beside")
             .resizable(true)
             .default_width(width * 0.45)
-            .width_range(260.0..=(width * 0.7).max(280.))
+            .width_range(300.0..=(width - 400.).min(width * 0.7))
             .frame(
                 egui::Frame::new()
                     .inner_margin(egui::Margin::symmetric(18, 12))
@@ -262,10 +294,7 @@ impl App {
         if close {
             self.tabs.beside = None;
         } else if swap {
-            let current = (self.has_editor && self.editor.id != 0).then_some(self.editor.id);
-            self.open_note(id);
-            self.tabs.beside = current;
-            self.tabs.beside_collapsed.clear();
+            self.swap_reference(id);
         }
         if let Some(destination) = link {
             let title = destination
@@ -281,6 +310,13 @@ impl App {
                 self.open_note(target);
             }
         }
+    }
+
+    fn swap_reference(&mut self, id: i64) {
+        let current = (self.has_editor && self.editor.id != 0).then_some(self.editor.id);
+        self.open_note(id);
+        self.tabs.beside = current;
+        self.tabs.beside_collapsed.clear();
     }
 }
 

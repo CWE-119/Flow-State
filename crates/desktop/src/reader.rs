@@ -1,4 +1,6 @@
 mod blocks;
+mod layout;
+mod tour;
 use crate::{
     app::{App, Page},
     document::{self, Document},
@@ -16,6 +18,8 @@ pub struct Reader {
     pub(crate) vim: crate::vim::Vim,
     blocks: blocks::Blocks,
     pub editing: bool,
+    pub(crate) single_pane: bool,
+    live: layout::LivePreview,
     pub focus_mode: bool,
     pub paper: Paper,
     /// Turns off the colored heading bands and circled list markers.
@@ -52,6 +56,8 @@ struct SlashTrigger {
 
 /// Device setting that turns heading bands and circled list markers off ("off") or on.
 pub const HIGHLIGHT_SETTING: &str = "ui.note.highlight";
+
+pub const SPLIT_SETTING: &str = "ui.note.split";
 
 fn pane_id() -> egui::Id {
     egui::Id::new("note-pane")
@@ -148,7 +154,11 @@ impl Reader {
         egui::Popup::close_id(&self.ctx, pane_id().with("insert-popup"));
         egui::Popup::close_id(&self.ctx, pane_id().with("latex-popup"));
         let fields = [pane_id().with("title"), pane_id().with("source")];
-        let scrolls = [self.edit_scroll.take(), self.preview_scroll.take()];
+        let scrolls = [
+            self.edit_scroll.take(),
+            self.preview_scroll.take(),
+            self.live.reset(),
+        ];
         self.ctx.data_mut(|data| {
             for id in fields {
                 data.remove::<egui::text_edit::TextEditState>(id);
@@ -470,33 +480,29 @@ impl App {
         }
         self.note_tabs(ui);
         self.beside_panel(ui);
-        // Parsed while editing too, so the step checker follows along as you write.
+        let full = ui.available_rect_before_wrap();
+        let mut area = full;
+        if area.width() > 1920. {
+            area.set_width(1920.);
+            area.set_center(full.center());
+        }
+        let mut page = ui.new_child(egui::UiBuilder::new().max_rect(area).id("note-page"));
+        page.shrink_clip_rect(area);
+        self.note_page(&mut page);
+        ui.advance_cursor_after_rect(full);
+    }
+
+    fn preview(&mut self, ui: &mut egui::Ui, live: bool) {
         let doc = self
             .reader
             .document(&self.editor.content, &self.glossary.index);
-        let view = pane_id();
-        let spacing = ui.spacing().item_spacing.y;
-        ui.spacing_mut().item_spacing.y = 0.;
-        egui::Frame::new()
-            .inner_margin(egui::Margin::symmetric(20, 10))
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = spacing;
-                self.note_header(ui, view, Some(&doc));
-            });
-        ui.add(egui::Separator::default().spacing(1.));
-
-        let scroll = egui::ScrollArea::vertical()
-            .id_salt(view.with(self.reader.editing))
+        let mut scroll = egui::ScrollArea::vertical()
+            .id_salt(pane_id().with("preview"))
             .min_scrolled_height(0.)
             .auto_shrink([false, false]);
-        if self.reader.editing {
-            let editor = scroll.show_viewport(ui, |ui, viewport| {
-                self.note_source(ui, view.with("source"), viewport.height());
-            });
-            self.reader.edit_scroll = Some(editor.id);
-            return;
+        if live {
+            scroll = self.reader.live.follow_source(scroll);
         }
-
         let note_id = self.editor.id;
         let jump = self.reader.jump.take().or_else(|| {
             if self
@@ -516,7 +522,6 @@ impl App {
         });
         let mut link = None;
         let preview = scroll.show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = spacing;
             egui::Frame::new()
                 .inner_margin(egui::Margin::symmetric(20, 0))
                 .show(ui, |ui| {
@@ -526,13 +531,22 @@ impl App {
                         let body_width = ui.available_width();
                         let paper = ui.painter().add(egui::Shape::Noop);
                         if self.editor.content.trim().is_empty() {
-                            if ui.link("Start writing").clicked() {
+                            if live {
+                                ui.label(
+                                    RichText::new("Your preview will appear here as you write.")
+                                        .weak(),
+                                );
+                            } else if ui.link("Start writing").clicked() {
                                 self.start_editing();
                             }
                         } else {
                             link = doc.show(
                                 ui,
-                                &mut self.reader.collapsed,
+                                if live {
+                                    &mut self.reader.live.collapsed
+                                } else {
+                                    &mut self.reader.collapsed
+                                },
                                 jump,
                                 true,
                                 !self.reader.plain_headings,
@@ -554,6 +568,10 @@ impl App {
                             paper,
                             self.reader.paper.paint(rect, ui.clip_rect(), paper_ink),
                         );
+                        if live {
+                            ui.add_space(24.);
+                            return;
+                        }
                         self.annotation_overlay(ui, note_id, rect);
                         ui.add_space(24.);
                         if self.editor.id != 0 && ui.link("References").clicked() {
@@ -564,7 +582,15 @@ impl App {
                     });
                 });
         });
-        self.reader.preview_scroll = Some(preview.id);
+        if live {
+            self.reader.live.rendered(
+                ui,
+                preview.id,
+                preview.content_size.y - preview.inner_rect.height(),
+            );
+        } else {
+            self.reader.preview_scroll = Some(preview.id);
+        }
         if let Some(equation) = link
             .as_deref()
             .and_then(|destination| destination.strip_prefix(document::TUTOR_LINK))
@@ -581,7 +607,13 @@ impl App {
         }
     }
 
-    fn note_header(&mut self, ui: &mut egui::Ui, view: egui::Id, doc: Option<&Document>) {
+    fn note_header(
+        &mut self,
+        ui: &mut egui::Ui,
+        view: egui::Id,
+        doc: Option<&Document>,
+        can_split: bool,
+    ) {
         let parent = self.explorer.folder_path(self.editor.folder_id);
         if !parent.is_empty() {
             ui.add(
@@ -626,6 +658,23 @@ impl App {
                 {
                     self.toggle_note_editing();
                 }
+                if self.reader.editing
+                    && can_split
+                    && ui
+                        .selectable_label(!self.reader.single_pane, "Split")
+                        .on_hover_text(format!(
+                            "{} · {}",
+                            if self.reader.single_pane {
+                                "Show Edit and Preview side by side"
+                            } else {
+                                "Use the full width for editing"
+                            },
+                            shortcuts::hint(ui.ctx(), Action::SplitEditor)
+                        ))
+                        .clicked()
+                {
+                    self.toggle_split_editor();
+                }
                 if self.reader.focus_mode && ui.button("Exit focus").on_hover_text("Esc").clicked()
                 {
                     self.toggle_reading_focus();
@@ -635,26 +684,9 @@ impl App {
                     && let Some(doc) = doc
                     && doc.headings().next().is_some()
                 {
-                    ui.menu_button("Outline", |ui| {
-                        egui::ScrollArea::vertical()
-                            .max_height(300.)
-                            .show(ui, |ui| {
-                                for (index, level, title) in doc.headings() {
-                                    ui.horizontal(|ui| {
-                                        ui.add_space(level.saturating_sub(2) as f32 * 10.);
-                                        if ui
-                                            .add(egui::Button::new(title).frame(false).wrap())
-                                            .clicked()
-                                        {
-                                            self.reader.jump = Some(index);
-                                            ui.close();
-                                        }
-                                    });
-                                }
-                            });
-                    });
+                    self.outline_menu(ui, doc, "Outline");
                 }
-                if !self.reader.focus_mode && ui.available_width() > 420. {
+                if !self.reader.editing && !self.reader.focus_mode && ui.available_width() > 420. {
                     ui.add_space(4.);
                     self.note_icons(ui);
                 }
@@ -675,7 +707,9 @@ impl App {
             self.note_meta(ui, doc);
         }
         if self.reader.editing {
-            self.format_toolbar(ui, view.with("source"));
+            if !can_split || self.reader.single_pane {
+                self.format_toolbar(ui, view.with("source"));
+            }
         } else {
             self.annotation_tools(ui, self.editor.id);
         }
@@ -986,50 +1020,31 @@ impl App {
         true
     }
 
-    fn library(&mut self, ui: &mut egui::Ui) {
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            reading_column(ui, |ui| {
-                let compact = ui.clip_rect().height() < 480.;
-                ui.add_space(if compact { 16. } else { 32. });
-                ui.label(theme::display("Notes", if compact { 52. } else { 64. }));
-                ui.horizontal_wrapped(|ui| {
-                    if ui.button("New note").clicked() {
-                        self.open_note(0);
-                    }
-                    if ui.button("Open note").on_hover_text("Ctrl/Cmd+P").clicked() {
-                        self.open_palette(true);
-                    }
-                    if ui.button("Capture handwriting").clicked() {
-                        self.handwriting.open = true;
+    fn outline_menu(&mut self, ui: &mut egui::Ui, doc: &Document, label: &str) {
+        ui.menu_button(label, |ui| {
+            egui::ScrollArea::vertical()
+                .max_height(300.)
+                .show(ui, |ui| {
+                    for (index, level, title) in doc.headings() {
+                        ui.horizontal(|ui| {
+                            ui.add_space(level.saturating_sub(2) as f32 * 10.);
+                            if ui
+                                .add(egui::Button::new(title).frame(false).wrap())
+                                .clicked()
+                            {
+                                self.reader.jump = Some(index);
+                                ui.close();
+                            }
+                        });
                     }
                 });
-                ui.add_space(if compact { 12. } else { 24. });
-                theme::tracking(ui, "TEMPLATES", 11., 1.15);
-                self.template_choices(ui);
-                let mut recent: Vec<_> = self
-                    .workspace
-                    .notes
-                    .iter()
-                    .filter(|note| !note.last_viewed_at.is_empty())
-                    .collect();
-                recent.sort_unstable_by(|a, b| b.last_viewed_at.cmp(&a.last_viewed_at));
-                let mut open = None;
-                if !recent.is_empty() {
-                    ui.add_space(18.);
-                    ui.strong("Recently opened");
-                    for note in recent.into_iter().take(6) {
-                        if ui.link(&note.title).clicked() {
-                            open = Some(note.id);
-                        }
-                    }
-                }
-                if let Some(id) = open {
-                    self.open_note(id);
-                }
-            });
         });
     }
+
     fn template_choices(&mut self, ui: &mut egui::Ui) {
+        if ui.button("Edit a copy of the editor tour").clicked() {
+            self.start_editor_tour_copy();
+        }
         for (index, template) in TEMPLATES.iter().enumerate() {
             ui.add_space(3.);
             if document::band(
@@ -1093,7 +1108,7 @@ impl App {
             egui::Window::new("Start from a template")
                 .open(&mut open)
                 .resizable(false)
-                .default_width(540.)
+                .default_width(540_f32.min((ctx.content_rect().width() - 48.).max(200.)))
                 .show(ctx, |ui| self.template_choices(ui));
             self.reader.templates &= open;
         }
@@ -1228,6 +1243,7 @@ impl App {
                 ui.scroll_to_rect(cursor_rect, None);
             }
             if !blocked
+                && !self.reader.live.active
                 && let Some((span, source)) =
                     crate::latex::math_at(&self.editor.content, range.primary.index)
             {
@@ -1414,12 +1430,20 @@ impl App {
                 ("{ }", "Code block"),
             ],
         ];
+        const COMPACT: &[&[(&str, &str)]] = &[
+            &[("B", "Bold"), ("I", "Italic"), ("</>", "Inline code")],
+            &[("H2", "Heading 2"), ("•", "Bullet list"), ("☐", "Task")],
+        ];
+        let groups = match ui.available_width() {
+            w if w < 360. => &COMPACT[..1],
+            w if w < 760. => COMPACT,
+            _ => GROUPS,
+        };
         let mut chosen = None;
-        ui.add_space(2.);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 4.;
             ui.spacing_mut().button_padding = egui::vec2(6., 3.);
-            for (group_index, group) in GROUPS.iter().enumerate() {
+            for (group_index, group) in groups.iter().enumerate() {
                 if group_index > 0 {
                     ui.add_space(4.);
                     ui.add(egui::Separator::default().vertical().spacing(6.));

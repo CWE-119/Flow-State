@@ -10,7 +10,7 @@ const WORKFLOWS: [(Page, &str, &str); 6] = [
     (
         Page::Notes,
         "Notes",
-        "Use Explorer to organize notes into folders. Open a note to read it and choose Edit for its Markdown source. Link related notes with [[Note title]], or use a folder path when titles repeat. Write equations as $x^2$ or $$ blocks; ∑ in the toolbar inserts LaTeX templates, and a preview appears while the cursor is inside an equation. Runs of display equations are step-checked: a slip gets a hint under it, and Why? shows the numbers. Fenced Python, JavaScript or Bash code gets a Run button, a ```plot block draws y = … curves, and Note → Export saves LaTeX or PDF. Right-click a note to open it beside the current one.",
+        "Open a note in Preview. Choose Edit or press Ctrl/Cmd+E to write. Wide windows show the Markdown and its live preview together. Use Split or Ctrl/Cmd+Shift+E while editing to switch layouts. On smaller windows, Edit and Preview share one pane. Press F1 and search for editor tour to try a worked example.",
     ),
     (
         Page::Learning,
@@ -64,6 +64,11 @@ impl App {
                             });
                             ui.label(description);
                             if page == Page::Notes {
+                                ui.collapsing("Links, equations and code", |ui| {
+                                    ui.label("Link notes with [[Note title]] or a folder path. Right-click a note in Explorer to open a reference beside it.");
+                                    ui.label("Write inline math as $x^2$ or display math in $$ blocks. Use ∑ to insert LaTeX. The step checker flags possible slips and Why? shows the numbers.");
+                                    ui.label("A fenced plot block draws curves. Run code with an installed interpreter using the Run button. Note → Export saves LaTeX or PDF.");
+                                });
                                 ui.collapsing("Block actions and Vim", |ui| {
                                     ui.label("In Edit, type / on a blank line to insert a block. Drag the six dots beside a block to move it. Click them to copy, duplicate or draft a recall card.");
                                     ui.label("Alt+Up and Alt+Down move a block. Alt+Shift+Down duplicates it. F1 lists the commands.");

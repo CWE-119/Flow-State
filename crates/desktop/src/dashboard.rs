@@ -45,19 +45,6 @@ impl App {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     let notes = matches!(self.page, Page::Notes | Page::Graph);
-                    if notes
-                        && icon_button(
-                            ui,
-                            Icon::Sidebar,
-                            &format!(
-                                "Toggle Explorer · {}",
-                                shortcuts::hint(ctx, Action::Explorer)
-                            ),
-                        )
-                        .clicked()
-                    {
-                        self.explorer.toggle_panel(ctx.content_rect().width());
-                    }
                     for (page, label, selected) in [
                         (Page::Home, "Focus", self.page == Page::Home),
                         (Page::Notes, "Notes", notes),
@@ -73,6 +60,9 @@ impl App {
                             .clicked()
                         {
                             self.page = page;
+                        }
+                        if notes && page == Page::Notes {
+                            self.compact_explorer_button(ui);
                         }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

@@ -6,8 +6,10 @@ use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, RichText};
 pub enum Action {
     Page(Page),
     NewNote,
+    EditorTour,
     OpenNote,
     Edit,
+    SplitEditor,
     InsertBlock,
     Block(BlockAction),
     Save,
@@ -55,6 +57,12 @@ const COMMANDS: &[Command] = &[
     command(Action::OpenNote, "Open note", CMD, Key::P),
     command(Action::NewNote, "New note", CMD, Key::N),
     command(Action::Edit, "Edit note", CMD, Key::E),
+    command(
+        Action::SplitEditor,
+        "Toggle split preview on wide screens",
+        SHIFT,
+        Key::E,
+    ),
     command(Action::InsertBlock, "Insert note block", CMD, Key::Slash),
     command(
         Action::Block(BlockAction::Up),
@@ -103,6 +111,7 @@ const COMMANDS: &[Command] = &[
     menu(Action::Page(Page::Plugins), "Plugins"),
     menu(Action::Page(Page::Settings), "Settings"),
     menu(Action::AiConnections, "AI connections"),
+    menu(Action::EditorTour, "New note from editor tour"),
     menu(Action::EditorSettings, "Vim and editor settings"),
 ];
 
@@ -233,6 +242,7 @@ impl App {
         match action {
             Action::Page(page) => self.page = page,
             Action::NewNote => self.open_note(0),
+            Action::EditorTour => self.start_editor_tour_copy(),
             Action::OpenNote | Action::Commands => {
                 let notes = action == Action::OpenNote;
                 if self.command_palette.mode
@@ -250,6 +260,7 @@ impl App {
             Action::Save if self.page == Page::Canvas => self.save_board(),
             Action::Save => self.save(),
             Action::Edit => self.toggle_note_editing(),
+            Action::SplitEditor => self.toggle_split_editor(),
             Action::InsertBlock => self.open_note_insert(),
             Action::Block(action) => self.edit_block(ctx, None, action),
             Action::Explorer if matches!(self.page, Page::Notes | Page::Graph) => {
