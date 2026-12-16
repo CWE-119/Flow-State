@@ -11,6 +11,8 @@ type CheckResult = Result<Option<Release>, String>;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 /// Hidden credit, revealed from Settings → Updates & data.
+/// Where the source is, as the AGPL asks interactive programs to say.
+const SOURCE: &str = "https://github.com/CWE-119/focus-flow-dashboard";
 const CREDIT: &str = "FlowState · crafted by I.E.S.S.A.C";
 
 #[derive(Default)]
@@ -90,6 +92,21 @@ impl App {
                     .color(ui.visuals().weak_text_color()),
             );
         }
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                egui::RichText::new(
+                    "FlowState is free software under the GNU AGPL v3 or later and comes with \
+                     no warranty.",
+                )
+                .small()
+                .color(ui.visuals().weak_text_color()),
+            );
+            ui.hyperlink_to(egui::RichText::new("Source code").small(), SOURCE);
+            ui.hyperlink_to(
+                egui::RichText::new("Licence").small(),
+                format!("{SOURCE}/blob/main/LICENSE"),
+            );
+        });
         if ui
             .checkbox(
                 &mut self.updates.automatic,
