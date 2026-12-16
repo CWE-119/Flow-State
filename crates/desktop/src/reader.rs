@@ -1,5 +1,6 @@
 mod blocks;
 mod layout;
+mod outline;
 mod tour;
 use crate::{
     app::{App, Page},
@@ -545,6 +546,7 @@ impl App {
             }
         });
         let mut link = None;
+        let mut tops = Vec::new();
         let preview = scroll.show(ui, |ui| {
             egui::Frame::new()
                 .inner_margin(egui::Margin::symmetric(20, 0))
@@ -564,17 +566,15 @@ impl App {
                                 self.start_editing();
                             }
                         } else {
-                            link = doc.show(
-                                ui,
-                                if live {
-                                    &mut self.reader.live.collapsed
-                                } else {
-                                    &mut self.reader.collapsed
-                                },
-                                jump,
-                                true,
-                                !self.reader.plain_headings,
-                            );
+                            let collapsed = if live {
+                                &mut self.reader.live.collapsed
+                            } else {
+                                &mut self.reader.collapsed
+                            };
+                            let plain = self.reader.plain_headings;
+                            (link, tops) = document::heading_positions(|| {
+                                doc.show(ui, collapsed, jump, true, !plain)
+                            });
                         }
                         if self.annotations.editing {
                             ui.set_min_height((body.y - ui.min_rect().min.y) + 170.);
@@ -615,6 +615,23 @@ impl App {
         } else {
             self.reader.preview_scroll = Some(preview.id);
         }
+        let title = if self.editor.title.trim().is_empty() {
+            "Untitled".to_owned()
+        } else {
+            self.editor.title.clone()
+        };
+        let outline = self.outline_rail(
+            ui.ctx(),
+            &doc,
+            &tops,
+            outline::Outline {
+                id: pane_id().with(if live { "live-outline" } else { "outline" }),
+                view: preview.inner_rect,
+                title: &title,
+                tabs: true,
+            },
+        );
+        self.apply_outline(ui.ctx(), outline);
         if let Some(equation) = link
             .as_deref()
             .and_then(|destination| destination.strip_prefix(document::TUTOR_LINK))

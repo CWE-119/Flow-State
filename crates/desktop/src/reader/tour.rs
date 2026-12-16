@@ -102,17 +102,33 @@ impl App {
                 });
             });
         ui.add(egui::Separator::default().spacing(1.));
-        egui::ScrollArea::vertical()
+        let mut tops = Vec::new();
+        let scroll = egui::ScrollArea::vertical()
             .id_salt("editor-tour")
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 egui::Frame::new()
                     .inner_margin(egui::Margin::symmetric(20, 0))
-                    .show(ui, |ui| reading_column(ui, |ui| self.tour_body(ui, doc)));
+                    .show(ui, |ui| {
+                        reading_column(ui, |ui| tops = self.tour_body(ui, doc))
+                    });
             });
+        let outline = self.outline_rail(
+            ui.ctx(),
+            doc,
+            &tops,
+            super::outline::Outline {
+                id: egui::Id::new("tour-outline"),
+                view: scroll.inner_rect,
+                title: TITLE,
+                tabs: false,
+            },
+        );
+        self.apply_outline(ui.ctx(), outline);
     }
 
-    fn tour_body(&mut self, ui: &mut egui::Ui, doc: &Document) {
+    /// Draws the tour and returns where its headings are on screen.
+    fn tour_body(&mut self, ui: &mut egui::Ui, doc: &Document) -> Vec<(usize, f32)> {
         let compact = ui.available_width() < 540.;
         ui.add_space(if compact { 16. } else { 30. });
         theme::tracking(ui, "EDITOR TOUR", 11., 1.3);
@@ -146,13 +162,11 @@ impl App {
             }
         });
         ui.add_space(16.);
-        let target = doc.show(
-            ui,
-            &mut self.reader.collapsed,
-            self.reader.jump.take(),
-            true,
-            !self.reader.plain_headings,
-        );
+        let jump = self.reader.jump.take();
+        let plain = self.reader.plain_headings;
+        let collapsed = &mut self.reader.collapsed;
+        let (target, tops) =
+            crate::document::heading_positions(|| doc.show(ui, collapsed, jump, true, !plain));
         if let Some(section) = target.as_deref().and_then(|s| s.strip_prefix('#')) {
             let key = heading_key(section);
             self.reader.jump = doc
@@ -162,5 +176,6 @@ impl App {
             ui.ctx().request_repaint();
         }
         ui.add_space(32.);
+        tops
     }
 }

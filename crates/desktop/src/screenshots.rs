@@ -373,6 +373,21 @@ fn capture_pages() {
             app.clear_editor();
             app.tabs = Default::default();
             capture(&mut harness, &directory, &format!("tour{suffix}"));
+            // Hovering the outline at the page's edge opens its sections.
+            let rail = harness
+                .ctx
+                .memory(|memory| memory.area_rect(egui::Id::new("tour-outline").with("rail")));
+            if let Some(rail) = rail {
+                harness
+                    .input_mut()
+                    .events
+                    .push(egui::Event::PointerMoved(rail.center()));
+                capture(&mut harness, &directory, &format!("tour-outline{suffix}"));
+                harness
+                    .input_mut()
+                    .events
+                    .push(egui::Event::PointerMoved(egui::pos2(5., 5.)));
+            }
             harness.state_mut().start_editor_tour_copy();
             capture(&mut harness, &directory, &format!("tour-edit{suffix}"));
             if suffix.is_empty() {

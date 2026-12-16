@@ -1,7 +1,47 @@
 //! Parse Markdown once per document revision and render it without a webview.
 use eframe::egui::{self, Color32, RichText};
 use pulldown_cmark::{BlockQuoteKind, Event, LinkType, Options, Parser, Tag, TagEnd};
-use std::sync::{Arc, OnceLock};
+use std::{
+    cell::{Cell, RefCell},
+    sync::{Arc, OnceLock},
+};
+
+thread_local! {
+    /// Screen tops of the headings drawn inside `heading_positions`.
+    static HEADING_TOPS: RefCell<Option<Vec<(usize, f32)>>> = const { RefCell::new(None) };
+    /// How many `Document::show` calls are running, so nested documents aren't counted.
+    static SHOWING: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Runs `draw` and returns, with its result, where each heading of the outermost
+/// document it shows starts on screen: (block index, top).
+pub fn heading_positions<R>(draw: impl FnOnce() -> R) -> (R, Vec<(usize, f32)>) {
+    HEADING_TOPS.with(|tops| *tops.borrow_mut() = Some(Vec::new()));
+    let result = draw();
+    let tops = HEADING_TOPS
+        .with(|tops| tops.borrow_mut().take())
+        .unwrap_or_default();
+    (result, tops)
+}
+
+/// Marks one running `Document::show` for as long as it lives.
+struct Showing;
+
+impl Showing {
+    fn start() -> (Self, bool) {
+        let outermost = SHOWING.with(|showing| {
+            showing.set(showing.get() + 1);
+            showing.get() == 1
+        });
+        (Showing, outermost)
+    }
+}
+
+impl Drop for Showing {
+    fn drop(&mut self) {
+        SHOWING.with(|showing| showing.set(showing.get().saturating_sub(1)));
+    }
+}
 
 #[derive(Clone, Debug)]
 enum Ink {
@@ -646,6 +686,7 @@ impl Document {
         reader: bool,
         highlight: bool,
     ) -> Option<String> {
+        let (_showing, outermost) = Showing::start();
         let mut target = None;
         let mut index = 0;
         // Sections take turns through the band colors; their lists pick up the same color.
@@ -723,6 +764,13 @@ impl Document {
                     }
                     if jump == Some(index) {
                         response.scroll_to_me(Some(egui::Align::TOP));
+                    }
+                    if outermost {
+                        HEADING_TOPS.with(|tops| {
+                            if let Some(tops) = tops.borrow_mut().as_mut() {
+                                tops.push((index, response.rect.top()));
+                            }
+                        });
                     }
                     if reader && closed {
                         index = *end;
