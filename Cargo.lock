@@ -1665,6 +1665,7 @@ dependencies = [
  "flowstate-plugins",
  "flowstate-storage",
  "image",
+ "json5",
  "mermaid-rs-renderer",
  "notify-rust",
  "pulldown-cmark",

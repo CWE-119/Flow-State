@@ -488,8 +488,10 @@ pub(crate) fn markdown(source: &str) -> Parser<'_> {
 impl Document {
     pub fn parse(source: &str) -> Self {
         let mut builder = Build::default();
-        // Bare CircuiTikZ environments preview like fenced circuit blocks.
+        // Bare CircuiTikZ environments preview like fenced circuit blocks, and `\[ \]` and
+        // `\( \)` math like `$$` and `$`.
         let source = crate::circuit::fence_environments(source);
+        let source = crate::math::normalize_delimiters(&source);
         for event in markdown(&source) {
             builder.consume(event);
         }
@@ -804,21 +806,41 @@ impl Document {
                     crate::plots::show(ui, text);
                 }
                 Block::Code { language, text } => {
+                    use crate::graphics::Kind;
+                    let [r, g, b, _] = ui.visuals().text_color().to_array();
+                    let [pr, pg, pb, _] = ui.visuals().panel_fill.to_array();
+                    let (ink, paper) = ([r, g, b], [pr, pg, pb]);
+                    let schemdraw = crate::schemdraw::is_schemdraw(language, text);
                     let kind = match language.as_str() {
-                        "mermaid" => Some(crate::graphics::Kind::Mermaid),
-                        "dbml" => Some(crate::graphics::Kind::Dbml),
+                        "mermaid" => Some(Kind::Mermaid),
+                        "dbml" => Some(Kind::Dbml),
+                        "svg" => Some(Kind::Svg),
+                        _ if crate::wavedrom::is_wavedrom(language) => {
+                            Some(Kind::WaveDrom { ink, paper })
+                        }
+                        _ if schemdraw => Some(Kind::Schemdraw { ink, paper }),
                         _ if crate::circuit::is_circuit(language, text) => {
-                            let [r, g, b, _] = ui.visuals().text_color().to_array();
-                            let [pr, pg, pb, _] = ui.visuals().panel_fill.to_array();
-                            Some(crate::graphics::Kind::Circuit {
-                                ink: [r, g, b],
-                                paper: [pr, pg, pb],
-                            })
+                            Some(Kind::Circuit { ink, paper })
                         }
                         _ => None,
                     };
-                    if let Some(kind) = kind {
-                        crate::graphics::show(ui, kind, text);
+                    // A finished "Render with Python" replaces the built-in preview.
+                    let python = schemdraw
+                        .then(|| crate::schemdraw::rendered(ui.ctx(), text))
+                        .flatten();
+                    match (python, kind) {
+                        (Some(Ok(svg)), _) => crate::graphics::show(ui, Kind::Svg, &svg),
+                        (python, Some(kind)) => {
+                            if let Some(Err(error)) = python {
+                                ui.label(
+                                    RichText::new(format!("Python render failed: {error}"))
+                                        .small()
+                                        .color(ui.visuals().error_fg_color),
+                                );
+                            }
+                            crate::graphics::show(ui, kind, text);
+                        }
+                        _ => {}
                     }
                     egui::Frame::new()
                         .inner_margin(12)
@@ -835,6 +857,9 @@ impl Document {
                                 }
                                 if reader {
                                     crate::cells::controls(ui, language, text);
+                                    if schemdraw {
+                                        crate::schemdraw::controls(ui, text);
+                                    }
                                 }
                             });
                             egui::ScrollArea::horizontal()

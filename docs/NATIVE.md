@@ -113,7 +113,7 @@ The formatting toolbar applies bold, italic, strikethrough, inline code, heading
 
 ### Equations
 
-Write inline math as `$x^2$` and display math as a `$$` block. Preview renders KaTeX-compatible LaTeX, including matrices, `cases`, `aligned`, `\text`, and `\mathbb`. A formula that cannot be rendered appears in red; hover over it to see the error. Right-click a rendered equation to copy its LaTeX.
+Write inline math as `$x^2$` or `\(x^2\)`, and display math as a `$$` or `\[ … \]` block, as AI answers and LaTeX sources often do. Preview renders KaTeX-compatible LaTeX, including matrices, `cases`, `aligned`, `\text`, and `\mathbb`. A formula that cannot be rendered appears in red; hover over it to see the error. Right-click a rendered equation to copy its LaTeX.
 
 **∑** in the Edit toolbar opens the LaTeX templates dropdown. Each category opens as a submenu that lists templates with a rendered preview. The list includes all of the web editor's templates plus piecewise functions, aligned equations, vectors, and other notation. Type in the dropdown's search field to get a flat list of matches by name or command. Click inserts inline math, while Shift+click or **Insert as block** inserts a `$$` block. Press Enter to insert the first match. Inside an existing equation, a template adds only its command. The first short argument is selected so you can type over it. Typing `/frac` or another template name on a blank line also finds templates.
 
@@ -162,6 +162,16 @@ Open the templates from the Notes landing page or **Note → New from template**
 Write a circuit in a ```` ```circuitikz ```` block, or paste a bare `\begin{circuitikz} … \end{circuitikz}` environment into a note. FlowState draws it natively, without a TeX installation. Component labels such as `$R_1$` render as LaTeX. The **∑** LaTeX dropdown has a **Circuits (CircuiTikZ)** submenu with nine starting circuits: a voltage divider, RC low-pass, RLC series, inverting amplifier, LED with resistor, switch and lamp, NPN common emitter, meters, and a logic gate. Search in the dropdown also finds them.
 
 The renderer understands the common `to[…]` bipoles (resistors, capacitors, inductors, sources, diodes, LEDs, switches, lamps, fuses, meters), `node[…]` shapes (grounds, supply rails, op amps, BJTs, MOSFETs, logic gates) and their anchors, poles such as `*-o`, `coordinate`, `($(a)!0.5!(b)$)` calculations, `-|` and `|-` paths, and `l=`, `a=`, `v=` and `i=` annotations with units. A part it does not know is drawn as a labelled box. **Note → Export → LaTeX** keeps each circuit as a real `circuitikz` environment and adds `\usepackage{circuitikz}` only when a note has circuits. [CircuiTikZ manual](https://ctan.org/pkg/circuitikz)
+
+### Timing diagrams, Schemdraw and SVG
+
+A ```` ```wavedrom ```` block draws a [WaveDrom](https://wavedrom.com/tutorial.html) timing diagram from WaveJSON, written as in the WaveDrom editor (unquoted keys and single quotes are fine). Clocks (`p`, `n`, `P`, `N`), levels (`0`, `1`, `l`, `h`), `x`, `z`, data boxes (`=` and `2`–`9`, labelled from `data`), gaps (`|`), groups, `period`, `phase`, `head` and `foot` text with `tick` and `tock` numbers, and `config.hscale` are drawn. A `reg` diagram draws register bit fields with `bits`, `name`, `attr`, `type` and `config.lanes`. Arrows between nodes (`node` and `edge`) are not drawn yet; the preview says so.
+
+A ```` ```schemdraw ```` block, or a `python` block that imports schemdraw, previews a [Schemdraw](https://schemdraw.readthedocs.io) circuit without running Python. FlowState reads the common subset: `with schemdraw.Drawing() as d:` or `d += …`, element directions and lengths, `.at()`, `.to()`, `.tox()`, `.toy()`, labels (including `['+', '$v$', '-']` voltages and current labels), dots, `d.push()` and `d.pop()`, named elements and their anchors, op amps, transistors, logic gates, `for` loops and f-strings. Lines it can't read are listed under the drawing. **Render with Python** runs the block with your `python3` and the schemdraw package (installed with `python3 -m pip install schemdraw`) and shows that drawing instead; **Built-in preview** switches back. Nothing runs until you click, and a run stops after 20 seconds. **Note → Export → LaTeX** turns Schemdraw blocks into `circuitikz` figures.
+
+A ```` ```svg ```` block shows its SVG drawing on a white background. Images and fonts from files or the web are not loaded.
+
+**Insert** in the Edit toolbar has a starting example for each of these blocks.
 
 ### Handwriting capture
 

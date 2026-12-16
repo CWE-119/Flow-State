@@ -33,7 +33,7 @@ fn interpreter(language: &str) -> Option<(&'static str, &'static [&'static str])
 }
 
 /// Whether `program` is on PATH; looked up once per program.
-fn installed(program: &'static str) -> bool {
+pub(crate) fn installed(program: &'static str) -> bool {
     static FOUND: OnceLock<Mutex<HashMap<&'static str, bool>>> = OnceLock::new();
     let found = FOUND.get_or_init(Default::default);
     if let Some(known) = found.lock().ok().and_then(|map| map.get(program).copied()) {
@@ -52,7 +52,7 @@ fn installed(program: &'static str) -> bool {
 }
 
 #[derive(Clone)]
-enum Run {
+pub(crate) enum Run {
     Running {
         started: Instant,
         stop: Arc<AtomicBool>,
@@ -81,20 +81,30 @@ fn key(language: &str, code: &str) -> u64 {
     hasher.finish()
 }
 
-fn read_capped(stream: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<String> {
+fn read_capped(
+    stream: Option<impl Read + Send + 'static>,
+    limit: u64,
+) -> std::thread::JoinHandle<String> {
     std::thread::spawn(move || {
         let Some(mut stream) = stream else {
             return String::new();
         };
         let mut text = Vec::new();
-        let _ = (&mut stream).take(OUTPUT_LIMIT).read_to_end(&mut text);
+        let _ = (&mut stream).take(limit).read_to_end(&mut text);
         // Keep draining so a chatty program doesn't block on a full pipe.
         let _ = std::io::copy(&mut stream, &mut std::io::sink());
         String::from_utf8_lossy(&text).into_owned()
     })
 }
 
-fn execute(program: &str, args: &[&str], code: &str, stop: &AtomicBool) -> Run {
+/// Runs `program` with `code` on standard input, keeping at most `limit` bytes of output.
+pub(crate) fn execute(
+    program: &str,
+    args: &[&str],
+    code: &str,
+    stop: &AtomicBool,
+    limit: u64,
+) -> Run {
     let started = Instant::now();
     let failed = |message: String| Run::Done {
         stdout: String::new(),
@@ -117,8 +127,8 @@ fn execute(program: &str, args: &[&str], code: &str, stop: &AtomicBool) -> Run {
     if let Some(mut input) = child.stdin.take() {
         let _ = input.write_all(code.as_bytes());
     }
-    let stdout = read_capped(child.stdout.take());
-    let stderr = read_capped(child.stderr.take());
+    let stdout = read_capped(child.stdout.take(), limit);
+    let stderr = read_capped(child.stderr.take(), OUTPUT_LIMIT);
     let mut stopped = false;
     let status = loop {
         match child.try_wait() {
@@ -169,7 +179,7 @@ fn start(ctx: &egui::Context, language: &str, code: &str) {
     let ctx = ctx.clone();
     let code = code.to_owned();
     std::thread::spawn(move || {
-        let result = execute(program, args, &code, &stop);
+        let result = execute(program, args, &code, &stop, OUTPUT_LIMIT);
         if let Ok(mut map) = runs.lock() {
             map.insert(key, result);
         }
@@ -306,18 +316,26 @@ mod tests {
             return;
         }
         let stop = AtomicBool::new(false);
-        let Run::Done { stdout, status, .. } =
-            execute("bash", &["-s"], "echo hello; echo oops >&2", &stop)
-        else {
+        let Run::Done { stdout, status, .. } = execute(
+            "bash",
+            &["-s"],
+            "echo hello; echo oops >&2",
+            &stop,
+            OUTPUT_LIMIT,
+        ) else {
             panic!("finished run expected");
         };
         assert_eq!((stdout.trim(), status), ("hello", Some(0)));
-        let Run::Done { status, stderr, .. } = execute("bash", &["-s"], "exit 3", &stop) else {
+        let Run::Done { status, stderr, .. } =
+            execute("bash", &["-s"], "exit 3", &stop, OUTPUT_LIMIT)
+        else {
             panic!("finished run expected");
         };
         assert_eq!(status, Some(3));
         assert!(stderr.is_empty());
-        let Run::Done { stderr, .. } = execute("no-such-interpreter-xyz", &[], "", &stop) else {
+        let Run::Done { stderr, .. } =
+            execute("no-such-interpreter-xyz", &[], "", &stop, OUTPUT_LIMIT)
+        else {
             panic!("finished run expected");
         };
         assert!(stderr.starts_with("Couldn't start"));

@@ -66,8 +66,12 @@ impl App {
                             if page == Page::Notes {
                                 ui.collapsing("Links, equations and code", |ui| {
                                     ui.label("Link notes with [[Note title]] or a folder path. Right-click a note in Explorer to open a reference beside it.");
-                                    ui.label("Write inline math as $x^2$ or display math in $$ blocks. Use ∑ to insert LaTeX. The step checker flags possible slips and Why? shows the numbers.");
+                                    ui.label("Write inline math as $x^2$ or \\(x^2\\) and display math in $$ or \\[ \\] blocks. Use ∑ to insert LaTeX. The step checker flags possible slips and Why? shows the numbers.");
                                     ui.label("A fenced plot block draws curves. Run code with an installed interpreter using the Run button. Note → Export saves LaTeX or PDF.");
+                                });
+                                ui.collapsing("Diagrams and engineering drawings", |ui| {
+                                    ui.label("Fenced blocks draw without a browser or TeX: circuitikz circuits, schemdraw circuits, wavedrom timing diagrams and bit fields, svg, mermaid and dbml. Insert lists a starting example for each.");
+                                    ui.label("A schemdraw block is read, never run. Render with Python runs it with the real package when python3 and schemdraw are installed.");
                                 });
                                 ui.collapsing("Block actions and Vim", |ui| {
                                     ui.label("In Edit, type / on a blank line to insert a block. Drag the six dots beside a block to move it. Click them to copy, duplicate or draft a recall card.");

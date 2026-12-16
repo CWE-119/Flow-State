@@ -194,8 +194,170 @@ pub fn show_fitted(
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Delimiter {
+    OpenDisplay,
+    CloseDisplay,
+    OpenInline,
+    CloseInline,
+}
+
+/// Rewrites `\[ … \]` and `\( … \)`, common in AI answers and pasted LaTeX, as `$$ … $$`
+/// and `$ … $`. Fenced code, inline code and existing `$` math stay unchanged. An opening
+/// delimiter without its partner in the same paragraph is left alone, and so is an escaped
+/// citation such as `\[12\]`.
+pub fn normalize_delimiters(markdown: &str) -> std::borrow::Cow<'_, str> {
+    use std::borrow::Cow;
+    if !markdown.contains("\\[") && !markdown.contains("\\(") {
+        return Cow::Borrowed(markdown);
+    }
+    let mut found: Vec<(usize, Delimiter)> = Vec::new();
+    let mut breaks: Vec<usize> = Vec::new();
+    let mut fence: Option<(u8, usize)> = None;
+    let mut display = false;
+    let mut offset = 0;
+    for line in markdown.split_inclusive('\n') {
+        let start = offset;
+        offset += line.len();
+        let trimmed = line.trim_start();
+        let indent = line.len() - trimmed.len();
+        if indent <= 3 && (trimmed.starts_with("```") || trimmed.starts_with("~~~")) {
+            let mark = trimmed.as_bytes()[0];
+            let run = trimmed.bytes().take_while(|byte| *byte == mark).count();
+            match fence {
+                None => fence = Some((mark, run)),
+                Some((open, length))
+                    if open == mark && run >= length && trimmed[run..].trim().is_empty() =>
+                {
+                    fence = None;
+                }
+                _ => {}
+            }
+            continue;
+        }
+        if fence.is_some() {
+            continue;
+        }
+        if trimmed.trim().is_empty() {
+            breaks.push(start);
+            continue;
+        }
+        let bytes = line.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'\\' if i + 1 < bytes.len() => {
+                    let delimiter = match bytes[i + 1] {
+                        b'[' => Some(Delimiter::OpenDisplay),
+                        b']' => Some(Delimiter::CloseDisplay),
+                        b'(' => Some(Delimiter::OpenInline),
+                        b')' => Some(Delimiter::CloseInline),
+                        _ => None,
+                    };
+                    if let Some(delimiter) = delimiter
+                        && !display
+                    {
+                        found.push((start + i, delimiter));
+                    }
+                    // The escaped character can't start anything else.
+                    i += 2;
+                }
+                b'`' => {
+                    let run = bytes[i..].iter().take_while(|byte| **byte == b'`').count();
+                    let fence = "`".repeat(run);
+                    let rest = &line[i + run..];
+                    // A code span closes with a run of exactly the same length.
+                    let close = rest.match_indices(&fence).find(|(at, _)| {
+                        rest.as_bytes().get(at + run) != Some(&b'`')
+                            && (*at == 0 || rest.as_bytes()[at - 1] != b'`')
+                    });
+                    i += run + close.map_or(0, |(at, _)| at + run);
+                }
+                b'$' if bytes.get(i + 1) == Some(&b'$') => {
+                    display = !display;
+                    i += 2;
+                }
+                b'$' if !display => {
+                    let close = line[i + 1..]
+                        .char_indices()
+                        .find(|(at, c)| *c == '$' && !line[i + 1..][..*at].ends_with('\\'));
+                    i += 1 + close.map_or(0, |(at, _)| at + 1);
+                }
+                _ => i += 1,
+            }
+        }
+    }
+    let mut pairs = Vec::new();
+    let mut i = 0;
+    while i < found.len() {
+        let (open, delimiter) = found[i];
+        let (close_kind, block) = match delimiter {
+            Delimiter::OpenDisplay => (Delimiter::CloseDisplay, true),
+            Delimiter::OpenInline => (Delimiter::CloseInline, false),
+            _ => {
+                i += 1;
+                continue;
+            }
+        };
+        if let Some(j) = (i + 1..found.len()).find(|&j| found[j].1 == close_kind) {
+            let close = found[j].0;
+            let inner = &markdown[open + 2..close];
+            let paragraph = !breaks.iter().any(|&at| at > open && at < close);
+            let citation = inner
+                .trim()
+                .chars()
+                .all(|c| c.is_ascii_digit() || matches!(c, ',' | '-' | ' '));
+            if paragraph && !inner.trim().is_empty() && !citation {
+                pairs.push((open, close, block));
+                i = j + 1;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    if pairs.is_empty() {
+        return Cow::Borrowed(markdown);
+    }
+    let mut out = String::with_capacity(markdown.len());
+    let mut last = 0;
+    for (open, close, block) in pairs {
+        out.push_str(&markdown[last..open]);
+        let inner = &markdown[open + 2..close];
+        if block {
+            out.push_str("$$");
+            out.push_str(inner);
+            out.push_str("$$");
+        } else {
+            out.push('$');
+            out.push_str(inner.trim());
+            out.push('$');
+        }
+        last = close + 2;
+    }
+    out.push_str(&markdown[last..]);
+    Cow::Owned(out)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn latex_delimiters_become_dollar_math() {
+        let cases = [
+            ("Area \\(A = \\pi r^2\\) here", "Area $A = \\pi r^2$ here"),
+            ("Mass \\( m \\) kg", "Mass $m$ kg"),
+            ("\\[\nE = mc^2\n\\]\n", "$$\nE = mc^2\n$$\n"),
+            // Code, existing math, citations and unpaired brackets stay as written.
+            ("```\n\\[x\\]\n```\n", "```\n\\[x\\]\n```\n"),
+            ("Use `\\(x\\)` inline", "Use `\\(x\\)` inline"),
+            ("$$\na \\\\[2pt] b\n$$", "$$\na \\\\[2pt] b\n$$"),
+            ("See \\[12\\] and \\[3, 4\\]", "See \\[12\\] and \\[3, 4\\]"),
+            ("\\[ open\n\nlater \\]", "\\[ open\n\nlater \\]"),
+        ];
+        for (source, expected) in cases {
+            assert_eq!(super::normalize_delimiters(source), expected, "{source:?}");
+        }
+    }
+
     #[test]
     fn fraction_and_integral_render_as_transparent_pixels() {
         let image = super::render(&super::Formula {

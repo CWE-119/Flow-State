@@ -50,6 +50,15 @@ fn options() -> &'static usvg::Options<'static> {
 }
 
 fn raster(svg: &str, limit: u32) -> Result<tiny_skia::Pixmap> {
+    raster_on(svg, limit, None)
+}
+
+/// Rasterizes `svg`, optionally over an opaque background.
+fn raster_on(
+    svg: &str,
+    limit: u32,
+    background: Option<tiny_skia::Color>,
+) -> Result<tiny_skia::Pixmap> {
     ensure!(svg.len() <= SVG_LIMIT, "SVG exceeds 16 MiB");
     let tree = usvg::Tree::from_str(svg, options()).context("Diagram SVG could not be read")?;
     let size = tree.size();
@@ -58,6 +67,9 @@ fn raster(svg: &str, limit: u32) -> Result<tiny_skia::Pixmap> {
     let height = (size.height() * scale).ceil().clamp(1., limit as f32) as u32;
     let mut image =
         tiny_skia::Pixmap::new(width, height).context("Could not allocate the image")?;
+    if let Some(background) = background {
+        image.fill(background);
+    }
     resvg::render(
         &tree,
         tiny_skia::Transform::from_scale(scale, scale),
@@ -79,6 +91,18 @@ pub enum Kind {
         ink: [u8; 3],
         paper: [u8; 3],
     },
+    /// WaveDrom WaveJSON timing or bit-field diagrams.
+    WaveDrom {
+        ink: [u8; 3],
+        paper: [u8; 3],
+    },
+    /// Schemdraw Python, translated to CircuiTikZ.
+    Schemdraw {
+        ink: [u8; 3],
+        paper: [u8; 3],
+    },
+    /// SVG markup from a note or from a Python render, drawn on white like an image.
+    Svg,
     EmbeddedImage,
     RemoteImage,
 }
@@ -98,16 +122,20 @@ fn render(kind: Kind, source: &str) -> Result<ColorImage> {
         return crate::canvas_render::decode_image_bytes(&bytes);
     }
     ensure!(
-        source.len() <= 64 * 1024 && source.lines().count() <= 500,
+        source.len() <= limit(kind) && (kind == Kind::Svg || source.lines().count() <= 500),
         "The diagram exceeds the preview limit"
     );
     let svg = match kind {
         Kind::Mermaid => mermaid_rs_renderer::render(source)?,
         Kind::Dbml => dbml_svg(source)?,
         Kind::Circuit { ink, paper } => crate::circuit::svg(source, ink, paper)?,
+        Kind::WaveDrom { ink, paper } => crate::wavedrom::svg(source, ink, paper)?,
+        Kind::Schemdraw { ink, paper } => crate::schemdraw::svg(source, ink, paper)?,
+        Kind::Svg => source.to_owned(),
         Kind::EmbeddedImage | Kind::RemoteImage => unreachable!(),
     };
-    let pixels = raster(&svg, 2048)?;
+    let background = (kind == Kind::Svg).then_some(tiny_skia::Color::WHITE);
+    let pixels = raster_on(&svg, 2048, background)?;
     Ok(ColorImage::from_rgba_premultiplied(
         [pixels.width() as usize, pixels.height() as usize],
         pixels.data(),
@@ -118,13 +146,17 @@ pub fn show_remote_image(ui: &mut egui::Ui, source: &str) {
     show(ui, Kind::RemoteImage, source);
 }
 
+/// The largest source a preview of this kind accepts.
+fn limit(kind: Kind) -> usize {
+    match kind {
+        Kind::EmbeddedImage => 2 * 1024 * 1024,
+        Kind::Svg => 1024 * 1024,
+        _ => 64 * 1024,
+    }
+}
+
 pub fn show(ui: &mut egui::Ui, kind: Kind, source: &str) {
-    let limit = if kind == Kind::EmbeddedImage {
-        2 * 1024 * 1024
-    } else {
-        64 * 1024
-    };
-    if source.len() > limit {
+    if source.len() > limit(kind) {
         ui.label(egui::RichText::new("Preview exceeds the size limit").weak());
         return;
     }
@@ -198,7 +230,10 @@ pub fn show(ui: &mut egui::Ui, kind: Kind, source: &str) {
             ui.image((texture.id(), size * scale));
         }
         Some(Err(error)) => {
-            ui.label(egui::RichText::new("Preview unavailable").weak())
+            // Say what went wrong; the first line is usually enough to fix the source.
+            let first = error.lines().next().unwrap_or_default();
+            let short: String = first.chars().take(160).collect();
+            ui.label(egui::RichText::new(format!("Preview unavailable: {short}")).weak())
                 .on_hover_text(error);
         }
         None => {
@@ -337,8 +372,31 @@ fn dbml_svg(source: &str) -> Result<String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// Rasterizes `svg` on white, as an SVG block is shown.
+    pub(crate) fn render_svg(svg: &str) -> tiny_skia::Pixmap {
+        raster_on(svg, 2048, Some(tiny_skia::Color::WHITE)).expect("SVG rasterizes")
+    }
+
+    /// Asserts that `svg` parses and draws visible pixels.
+    pub(crate) fn rasterizes(svg: &str) {
+        let image = raster(svg, 2048).expect("SVG rasterizes");
+        assert!(image.pixels().iter().any(|pixel| pixel.alpha() != 0));
+    }
+
+    #[test]
+    fn svg_blocks_draw_on_white_without_external_files() {
+        let image = render(
+            Kind::Svg,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><circle cx="10" cy="10" r="8" fill="red"/><image href="/etc/hosts" width="10" height="10"/></svg>"#,
+        )
+        .unwrap();
+        // The corner is the white background, not transparency.
+        assert_eq!(image.pixels[0].to_array(), [255, 255, 255, 255]);
+        assert!(render(Kind::Svg, "<svg").is_err());
+    }
 
     #[test]
     fn renders_mermaid_dbml_and_board_png() {
@@ -360,6 +418,66 @@ mod tests {
         )
         .unwrap();
         assert!(circuit.pixels.iter().any(|pixel| pixel.a() != 0));
+    }
+
+    /// Writes WaveDrom, Schemdraw and SVG previews for visual review:
+    /// `FLOWSTATE_DIAGRAM_DIR=… cargo test -p flowstate-desktop dump_diagram_previews -- --ignored`.
+    #[test]
+    #[ignore]
+    fn dump_diagram_previews() {
+        let Ok(dir) = std::env::var("FLOWSTATE_DIAGRAM_DIR") else {
+            return;
+        };
+        let (ink, paper) = ([230, 230, 230], [27, 27, 31]);
+        let samples = [
+            (
+                "wavedrom-bus",
+                Kind::WaveDrom { ink, paper },
+                "{ signal: [\n  { name: 'clk', wave: 'P.......' },\n  { name: 'dat', wave: 'x.345x|=.x', data: ['head', 'body', 'tail', 'data'] },\n  { name: 'req', wave: '0.1..0|1.0' },\n  {},\n  ['Bus', { name: 'ack', wave: '1.....|01.' }, { name: 'oe', wave: 'z..1..|0.z' }]\n], head: { text: 'Read cycle', tick: 0 }, foot: { tock: 1 } }",
+            ),
+            (
+                "wavedrom-reg",
+                Kind::WaveDrom { ink, paper },
+                "{reg: [{bits: 7, name: 'opcode', attr: 'OP-IMM'}, {bits: 5, name: 'rd', attr: 'dest', type: 4}, {bits: 3, name: 'funct3', type: 5}, {bits: 5, name: 'rs1', type: 3}, {bits: 12, name: 'imm[11:0]', type: 6}]}",
+            ),
+            (
+                "schemdraw-rc",
+                Kind::Schemdraw { ink, paper },
+                "import schemdraw\nimport schemdraw.elements as elm\n\nwith schemdraw.Drawing() as d:\n    elm.SourceV().up().label('5 V')\n    elm.Resistor().right().label('$R_1$').label('1 kΩ', loc='bottom').dot()\n    elm.Capacitor().down().label('$C_1$').label(['+', '$v_C$', '-'], loc='bottom')\n    elm.Line().left()\n",
+            ),
+            (
+                "schemdraw-opamp",
+                Kind::Schemdraw { ink, paper },
+                "import schemdraw\nimport schemdraw.elements as elm\nwith schemdraw.Drawing() as d:\n    op = elm.Opamp(leads=True)\n    elm.Line().down(d.unit/4).at(op.in2)\n    elm.Ground(lead=False)\n    Rin = elm.Resistor().at(op.in1).left().idot().label('$R_{in}$', loc='bot').label('$v_{in}$', loc='left')\n    elm.Line().up(d.unit/2).at(op.in1)\n    elm.Resistor().tox(op.out).label('$R_f$')\n    elm.Line().toy(op.out).dot()\n    elm.Line().right(d.unit/4).at(op.out).label('$v_{o}$', loc='right')\n",
+            ),
+            (
+                "schemdraw-ladder",
+                Kind::Schemdraw { ink, paper },
+                "import schemdraw\nfrom schemdraw import elements as elm\nwith schemdraw.Drawing() as d:\n    elm.SourceSin().up().label('$v_s$')\n    for i in range(3):\n        elm.Resistor().right().label(f'$R_{i+1}$')\n        d.push()\n        elm.Capacitor().down().label(f'$C_{i+1}$')\n        elm.Ground()\n        d.pop()\n    elm.Line().right(1).dot(open=True)\n    R = elm.Resistor().at((0, 0)).right().tox(9).label('return', loc='bottom')\n    elm.CurrentLabelInline(direction='in').at(R).label('$i$')\n",
+            ),
+            (
+                "svg-block",
+                Kind::Svg,
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"80\"><rect x=\"10\" y=\"10\" width=\"180\" height=\"60\" rx=\"10\" fill=\"#dbeafe\" stroke=\"#2563eb\"/><text x=\"100\" y=\"45\" text-anchor=\"middle\">Label</text></svg>",
+            ),
+        ];
+        for (name, kind, source) in samples {
+            let image = render(kind, source).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let mut rgba = image::RgbaImage::new(image.size[0] as u32, image.size[1] as u32);
+            for (i, p) in image.pixels.iter().enumerate() {
+                let [r, g, b, a] = p.to_srgba_unmultiplied();
+                let blend = |c: u8, bg: u8| {
+                    ((c as u32 * a as u32 + bg as u32 * (255 - a as u32)) / 255) as u8
+                };
+                rgba.put_pixel(
+                    (i % image.size[0]) as u32,
+                    (i / image.size[0]) as u32,
+                    image::Rgba([blend(r, 27), blend(g, 27), blend(b, 31), 255]),
+                );
+            }
+            rgba.save(std::path::Path::new(&dir).join(format!("{name}.png")))
+                .unwrap();
+        }
     }
 
     /// Writes circuit previews for visual review: `FLOWSTATE_CIRCUIT_DIR=… cargo test -- --ignored`.

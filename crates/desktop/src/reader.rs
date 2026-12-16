@@ -257,6 +257,24 @@ const MARKDOWN_INSERTS: &[(&str, &str, &str, &str)] = &[
         "\n```\n\n",
     ),
     (
+        "WaveDrom timing diagram",
+        "\n\n```wavedrom\n",
+        "{ signal: [\n  { name: 'clk',  wave: 'p.....' },\n  { name: 'data', wave: 'x.34.x', data: ['A', 'B'] },\n  { name: 'req',  wave: '0.1..0' }\n]}",
+        "\n```\n\n",
+    ),
+    (
+        "Schemdraw circuit",
+        "\n\n```schemdraw\n",
+        "import schemdraw\nimport schemdraw.elements as elm\n\nwith schemdraw.Drawing() as d:\n    elm.SourceV().up().label('5 V')\n    elm.Resistor().right().label('$R_1$')\n    elm.Capacitor().down().label('$C_1$')\n    elm.Line().left()",
+        "\n```\n\n",
+    ),
+    (
+        "SVG drawing",
+        "\n\n```svg\n",
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"80\">\n  <rect x=\"10\" y=\"10\" width=\"180\" height=\"60\" rx=\"10\" fill=\"#dbeafe\" stroke=\"#2563eb\"/>\n  <text x=\"100\" y=\"45\" text-anchor=\"middle\">Label</text>\n</svg>",
+        "\n```\n\n",
+    ),
+    (
         "DBML schema",
         "\n\n```dbml\n",
         "Table notes {\n  id integer [pk]\n  title varchar\n}",

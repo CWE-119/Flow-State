@@ -30,6 +30,7 @@ mod notes;
 mod plots;
 mod reader;
 mod related;
+mod schemdraw;
 #[cfg(test)]
 mod screenshots;
 mod settings;
@@ -44,6 +45,7 @@ mod theme;
 mod updates;
 mod views;
 mod vim;
+mod wavedrom;
 mod widgets;
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};

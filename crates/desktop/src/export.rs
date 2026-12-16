@@ -71,6 +71,7 @@ fn plot_figure(source: &str) -> Option<String> {
 /// The note as a standalone LaTeX article.
 pub fn latex(title: &str, markdown: &str) -> String {
     let markdown = crate::circuit::fence_environments(markdown);
+    let markdown = crate::math::normalize_delimiters(&markdown);
     let markdown = markdown.as_ref();
     let mut circuits = false;
     let parser = || {
@@ -111,7 +112,14 @@ pub fn latex(title: &str, markdown: &str) -> String {
                         body.push_str("\\begin{center}\n");
                         body.push_str(&crate::circuit::latex_environment(&text));
                         body.push_str("\\end{center}\n\n");
-                    } else if matches!(label.as_str(), "mermaid" | "dbml") {
+                    } else if crate::schemdraw::is_schemdraw(&label, &text)
+                        && let Ok(figure) = crate::schemdraw::circuitikz(&text)
+                    {
+                        circuits = true;
+                        body.push_str("\\begin{center}\n");
+                        body.push_str(&figure);
+                        body.push_str("\\end{center}\n\n");
+                    } else if matches!(label.as_str(), "mermaid" | "dbml" | "wavedrom" | "svg") {
                         body.push_str(&format!(
                             "% {label} diagram omitted; it renders in FlowState.\n\n"
                         ));

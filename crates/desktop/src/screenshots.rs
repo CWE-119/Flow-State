@@ -35,9 +35,10 @@ fn harness(path: PathBuf, size: egui::Vec2) -> Harness<'static, App> {
 
 fn capture(harness: &mut Harness<'_, App>, directory: &std::path::Path, name: &str) {
     // Let layout settle, deferred images load and worker replies arrive.
-    for _ in 0..6 {
+    // Debug builds rasterize diagrams slowly, so give previews half a second.
+    for _ in 0..12 {
         harness.step();
-        std::thread::sleep(Duration::from_millis(20));
+        std::thread::sleep(Duration::from_millis(40));
     }
     let image = harness.render().expect("render page");
     image
@@ -105,6 +106,14 @@ fn seed_demo(path: &std::path::Path) {
             false,
             false,
             "## Circuit\n\n\\begin{circuitikz}\n\\draw (0,0) to[sV, l=$v_s$] (0,2) to[R=$R$, i=$i$] (3,2) to[C=$C$, v^=$v_C$] (3,0) -- (0,0);\n\\draw (3,0) node[ground]{};\n\\end{circuitikz}\n\n## Charging curve\n\n```plot\ny = 5*(1 - exp(-x/2))\ny = 5*exp(-x/2)\nx from 0 to 10\n```\n\n## Solving for the time constant\n\n$$2t + 3 = 7$$\n\n$$2t = 4$$\n\n$$t = 3$$\n",
+        ),
+        (
+            "Logic analyzer lab",
+            Some("Labs"),
+            "lab, digital",
+            false,
+            false,
+            "## Bus timing\n\n```wavedrom\n{ signal: [\n  { name: 'clk', wave: 'p.......' },\n  { name: 'addr', wave: 'x.3.x...', data: ['A0'] },\n  { name: 'data', wave: 'x...45.x', data: ['D0', 'D1'] },\n  { name: 'ready', wave: '0...1.0.' }\n], head: { text: 'Read', tick: 0 } }\n```\n\n## Input filter\n\nThe corner frequency is \\(f_c = 1/(2\\pi R C)\\):\n\n\\[\nf_c = \\frac{1}{2\\pi \\cdot 10\\,\\text{k}\\Omega \\cdot 100\\,\\text{nF}} \\approx 159\\,\\text{Hz}\n\\]\n\n```schemdraw\nimport schemdraw\nimport schemdraw.elements as elm\n\nwith schemdraw.Drawing() as d:\n    elm.SourceSin().up().label('$v_{in}$')\n    elm.Resistor().right().label('$10\\,k\\Omega$')\n    elm.Capacitor().down().label('$100\\,nF$').dot()\n    elm.Line().left()\n```\n",
         ),
         (
             "Literature review outline",

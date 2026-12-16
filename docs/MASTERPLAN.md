@@ -47,18 +47,20 @@ only used when they are installed and the user clicks a button.
 - [x] Other configured providers (OpenAI-compatible or Anthropic with vision) are an
       explicit option, with a "this image leaves your computer" notice.
 
-## Phase 3: Engineering diagrams
+## Phase 3: Engineering diagrams. Done
 
-- [ ] **WaveDrom**: a native WaveJSON renderer. It covers signals, clocks (`p n P N`),
+- [x] **WaveDrom**: a native WaveJSON renderer. It covers signals, clocks (`p n P N`),
       levels, data (`= 2–9` with `data`), `x`, `z`, gaps (`|`), groups, `period`, `phase`,
-      `head`/`foot` text and `hscale`.
-- [ ] **Schemdraw**: a native interpreter for the common subset. It covers
+      `head`/`foot` text and `hscale`, plus `reg` bit fields. Node arrows (`edge`) are
+      listed as not drawn yet.
+- [x] **Schemdraw**: a native interpreter for the common subset. It covers
       `with schemdraw.Drawing() as d:`, `d += elm.X().right().label(...)`, `.at()`,
       `.to()`, `.tox()`, `.toy()`, `.length()`, `.dot()`, `.reverse()`, `.theta()`,
       `d.push()`/`d.pop()`, named elements and anchors. It reuses the circuit symbol
-      library. "Render with Python" runs real Schemdraw when installed, on click.
-- [ ] **SVG** blocks render directly. External references stay blocked.
-- [ ] **Math delimiters**: `\[…\]` and `\(…\)` render like `$$…$$` and `$…$`, which is
+      library by translating to CircuiTikZ, so LaTeX export keeps it. "Render with
+      Python" runs real Schemdraw when installed, on click.
+- [x] **SVG** blocks render directly. External references stay blocked.
+- [x] **Math delimiters**: `\[…\]` and `\(…\)` render like `$$…$$` and `$…$`, which is
       common in AI and pasted output.
 
 ## Phase 4: Parametric CAD in Markdown

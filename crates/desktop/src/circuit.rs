@@ -1049,6 +1049,25 @@ fn node_kind(name: &str) -> Option<Node> {
     })
 }
 
+/// Where a CircuiTikZ node's named anchor sits relative to its centre, in centimetres.
+/// Besides the node's own anchors this answers `center`, `north`, `south`, `east` and
+/// `west`. `None` when the node or anchor is unknown.
+pub(crate) fn node_anchor(kind: &str, anchor: &str) -> Option<P> {
+    let (anchors, [low, high]) = node_anchors(node_kind(kind)?);
+    if let Some((_, point)) = anchors.iter().find(|(name, _)| *name == anchor) {
+        return Some(*point);
+    }
+    let mid = [(low[0] + high[0]) / 2., (low[1] + high[1]) / 2.];
+    Some(match anchor {
+        "center" => [0., 0.],
+        "north" => [mid[0], high[1]],
+        "south" => [mid[0], low[1]],
+        "east" => [high[0], mid[1]],
+        "west" => [low[0], mid[1]],
+        _ => return None,
+    })
+}
+
 /// Named connection points in the node's own frame, plus its bounding box.
 fn node_anchors(node: Node) -> (Vec<(&'static str, P)>, [P; 2]) {
     use Node::*;
@@ -2646,12 +2665,25 @@ fn escape_xml(text: &str) -> String {
 
 /// Draws a CircuiTikZ source as SVG in the given ink and paper colours.
 pub fn svg(source: &str, ink: [u8; 3], paper: [u8; 3]) -> Result<String> {
+    svg_with_notes(source, ink, paper, Vec::new())
+}
+
+/// Like [`svg`], with extra notes (such as skipped Schemdraw lines) under the drawing.
+pub(crate) fn svg_with_notes(
+    source: &str,
+    ink: [u8; 3],
+    paper: [u8; 3],
+    notes: Vec<String>,
+) -> Result<String> {
     ensure!(
         source.len() <= 64 * 1024,
         "The circuit exceeds the preview limit"
     );
     let mut builder = Builder::new(ink, paper);
     builder.run(source)?;
+    for note in notes {
+        builder.canvas.warn(note);
+    }
     ensure!(
         builder.drawn > 0,
         "No circuit to draw. Write paths such as \\draw (0,0) to[R=$R_1$] (2,0);"
