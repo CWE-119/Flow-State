@@ -276,6 +276,100 @@ impl Store {
         tx.commit()?;
         Ok(())
     }
+    /// Moves the unfinished minutes of `title` blocks dated before today into the days from
+    /// today until `until` (exclusive), keeping the same title and deadline. All or nothing.
+    pub fn rebalance_study(
+        &mut self,
+        workspace: &str,
+        title: &str,
+        until: &str,
+        budget: i64,
+    ) -> Result<i64> {
+        let end = NaiveDate::parse_from_str(until, "%Y-%m-%d")
+            .context("Use YYYY-MM-DD for the end of the learning phase")?;
+        let today = chrono::Local::now().date_naive();
+        let tx = self
+            .db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let missed = tx
+            .prepare(
+                "SELECT id,minutes,deadlineId,targetEnd FROM study_steps
+                 WHERE workspaceId=?1 AND title=?2 AND completed=0 AND date<?3",
+            )?
+            .query_map(params![workspace, title, today.to_string()], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let minutes: i64 = missed.iter().map(|(_, m, _, _)| m).sum();
+        if minutes == 0 {
+            return Ok(0);
+        }
+        let deadline = missed.iter().find_map(|(_, _, d, _)| d.clone());
+        let target = missed[0].3.clone();
+        for (id, ..) in &missed {
+            tx.execute("DELETE FROM native_study_sources WHERE step_id=?1", [id])?;
+            tx.execute("DELETE FROM study_steps WHERE id=?1", [id])?;
+        }
+        let availability = study_availability(&tx)?;
+        let existing = tx
+            .prepare(
+                "SELECT date,SUM(minutes) FROM study_steps
+                 WHERE completed=0 AND date>=?1 AND date<?2 GROUP BY date",
+            )?
+            .query_map(params![today.to_string(), end.to_string()], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .into_iter()
+            .map(|(d, m)| Ok((NaiveDate::parse_from_str(&d, "%Y-%m-%d")?, m)))
+            .collect::<Result<Vec<_>>>()?;
+        let plan =
+            study::plan_with_availability(today, end, minutes, budget, &availability, &existing)?;
+        for (date, amount) in plan {
+            let id = Uuid::new_v4().to_string();
+            tx.execute(
+                "INSERT INTO study_steps(id,workspaceId,deadlineId,title,date,minutes,targetEnd) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+                params![id, workspace, deadline, title, date.to_string(), amount, target],
+            )?;
+            if let Some(deadline) = &deadline {
+                tx.execute(
+                    "INSERT INTO native_study_sources VALUES(?1,?2)",
+                    params![id, deadline],
+                )?;
+            }
+        }
+        record(&tx, "study_plan", workspace, "rebalance")?;
+        tx.commit()?;
+        Ok(minutes)
+    }
+
+    /// Focus minutes by the local hour each session started, since `since` (YYYY-MM-DD).
+    pub fn focus_hours(&self, since: &str) -> Result<[i64; 24]> {
+        let mut hours = [0i64; 24];
+        let rows = self
+            .db
+            .prepare(
+                "SELECT COALESCE(startTime,''),COALESCE(duration,0) FROM history
+                 WHERE action IN ('focus_session','note_session') AND date>=?1",
+            )?
+            .query_map([since], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for (start, minutes) in rows {
+            if let Ok(start) = chrono::DateTime::parse_from_rfc3339(&start) {
+                let hour = chrono::Timelike::hour(&start.with_timezone(&chrono::Local)) as usize;
+                hours[hour] += minutes.max(0);
+            }
+        }
+        Ok(hours)
+    }
+
     pub fn complete_step(&mut self, id: &str, completed: bool) -> Result<()> {
         ensure!(
             self.db.execute(

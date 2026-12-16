@@ -500,7 +500,8 @@ impl App {
                 "Editor text size",
                 "Size of the Markdown source while you edit.",
                 |ui| {
-                    let response = ui.add(
+                    let response = crate::widgets::slider(
+                        ui,
                         egui::Slider::new(&mut self.font_size, 12.0..=26.0)
                             .step_by(1.)
                             .suffix(" pt"),

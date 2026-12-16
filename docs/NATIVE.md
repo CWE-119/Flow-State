@@ -145,6 +145,16 @@ Notes you open become tabs above the page. Middle-click or × closes a tab. Righ
 
 The Study page shows focus hours, sessions, how many cards are solid, and mastery by topic, weakest first. **Start an exam** draws up to ten questions from your weakest cards. Mark each **Got it** or **Missed it**. When you finish, missed cards are scheduled again soon and their topics are listed for review. The AI panel's **Hint** and **Practice exam** presets do the same with your AI connection.
 
+### Exam coach
+
+**Study → Exam coach** plans to an exam. Choose an imported exam or deadline, or type the exam and its date, then enter how many hours of learning are left. The coach keeps a protected revision window before the exam, set in months and days. By default it is eight weeks when the exam is six months or more away, four weeks from three months, two weeks from one month, and otherwise a third of the time left. Learning has to finish before the window, which is only for practice, past papers, recall cards and mock exams.
+
+- **How you study** sums up the last four weeks: focus minutes a day, active days, session length, how much of the planned block time you completed, your best hours, and due and weak recall cards.
+- **Plan** shows a timeline. Learning gets even minutes per study day; revision gets three quarters of the window's free time. Both stay within your daily time or weekly availability, after blocks you already have. If you usually complete less than you plan, the coach compares the plan with what a study day really yields.
+- **Warnings** flag falling behind pace, no learning time left, a revision window shorter than recommended, missed days in a row, overdue blocks, an overloaded day, weak cards close to the exam, and imported exams without a plan.
+- **Apply plan** adds "Learn · …" and "Revise · …" blocks to the selected workspace. **Rebalance missed learning** moves missed Learn blocks into the days before revision starts.
+- **Ask the coach** sends only the numbers, never note text or titles, to the local AI (or your chosen connection) and streams a routine for the week with advice. Nothing is applied unless you do it.
+
 ### Study templates
 
 | Template | Workflow |
@@ -172,6 +182,23 @@ A ```` ```schemdraw ```` block, or a `python` block that imports schemdraw, prev
 A ```` ```svg ```` block shows its SVG drawing on a white background. Images and fonts from files or the web are not loaded.
 
 **Insert** in the Edit toolbar has a starting example for each of these blocks.
+
+### CAD models (OpenSCAD)
+
+An ```` ```openscad ```` (or ```` ```scad ````) block becomes a 3D part inside the note. FlowState runs the [OpenSCAD](https://openscad.org/documentation.html) code itself, so nothing needs to be installed:
+
+- **Turn and zoom.** Drag the view to turn the part. Pinch or press Ctrl and scroll to zoom. Double-click, or press **Home**, to reset. **Top**, **Front** and **Right** look straight along an axis.
+- **Sliders.** Top-level numbers become sliders, as in OpenSCAD's Customizer. A comment such as `width = 80; // [40:5:200] Plate width` sets the range, the step and the label. `/* [Group] */` headings group them, and anything after `/* [Hidden] */` stays hidden. `true`/`false` values get a checkbox. The part rebuilds as you drag. **Apply to note** writes the values into the code, **Reset** goes back, and **Copy code** copies the code with the new values.
+- **Numbers.** The panel shows the bounding box in millimetres, the volume and the mass. The material comes from a `// material: Aluminium 6061` line, a `density = 2.70;` variable (g/cm³), or the **Material** list, which has 20 common plastics, metals and woods. Choosing a material and pressing **Apply to note** rewrites the `// material:` line.
+- **Drawing views.** Top, front and right views with overall dimensions sit under the part.
+- **Export.** **Save STL…** writes the mesh in millimetres for slicers and other CAD tools. **Save drawing…** writes an A4 SVG sheet: third-angle top, front and right views at a standard scale, a 3D view, dimensions, and a title block with the material, mass and volume.
+- **Exact meshes.** When the `openscad` program is installed, **Render with OpenSCAD** builds the exact mesh with it (it stops after three minutes) and the numbers drop their "≈". **Built-in preview** switches back.
+
+The built-in interpreter covers what parametric parts use: variables, `module` with `children()`, `function` and function literals, `if`, `for`, `let`, `intersection_for`, list comprehensions (`for`, `if`, `each`, `let`), ranges, `echo` and `assert`, and the usual maths, list and string functions (trigonometry in degrees, as in OpenSCAD). It draws `cube`, `sphere`, `cylinder` (cones, `d`/`r1`/`r2`, `center`), `square`, `circle`, `polygon` with `paths`, `linear_extrude` (`height`, `center`, `twist`, `scale`), `rotate_extrude` (with `angle`), `translate`, `rotate`, `scale`, `mirror`, `multmatrix`, `resize`, `color`, `union`, `difference`, `intersection`, `offset`, `hull` and `minkowski`, and the `*`, `!`, `#` and `%` modifiers.
+
+The preview samples the shape as a distance field, so booleans are exact but sharp edges are rounded by about one grid cell (the **ⓘ** note gives the size); volume and mass are shown with "≈" and usually agree with an exact mesh to within about 1 %. Curves are smooth; a `$fn` from 3 to 24 gives faceted circles and cylinders, such as hexagonal nut traps. `minkowski()` is exact with a sphere or circle and is otherwise drawn as its convex hull. `polyhedron`, `text`, `import`, `surface`, `projection` and `include`/`use` files aren't in the built-in preview; it lists anything it left out under the part, and **Render with OpenSCAD** draws them. Errors name the line.
+
+**Insert → OpenSCAD part** adds a starting block. **Note → New from template → New engineering project** creates a folder with six linked notes: Requirements (with a Mermaid workflow), Specifications, Calculations (beam stress, deflection and mass in LaTeX), Material selection, Manufacturing (process plan and an inspection table), and a CAD model with a parametric mounting plate. The CAD model opens first. **Note → Export → LaTeX** keeps OpenSCAD blocks as code listings.
 
 ### Handwriting capture
 

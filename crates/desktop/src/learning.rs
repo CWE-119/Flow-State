@@ -39,6 +39,7 @@ pub struct Learning {
     resource_query: String,
     resources_open: bool,
     pub(crate) remove: Option<(StudyItem, String)>,
+    pub coach: crate::coach::Coach,
 }
 
 pub fn pick_workspace(
@@ -95,9 +96,15 @@ impl App {
     pub fn learning_view(&mut self, ui: &mut egui::Ui) {
         ui.heading("Study & research");
         ui.horizontal_wrapped(|ui| {
-            for (index, name) in ["Workspaces", "Study plan", "Reading & sources", "Progress"]
-                .into_iter()
-                .enumerate()
+            for (index, name) in [
+                "Workspaces",
+                "Study plan",
+                "Reading & sources",
+                "Progress",
+                "Exam coach",
+            ]
+            .into_iter()
+            .enumerate()
             {
                 ui.selectable_value(&mut self.learning.tab, index, name);
             }
@@ -120,6 +127,7 @@ impl App {
             0 => self.project_settings(ui),
             1 => self.study_plan(ui),
             2 => self.study_readings(ui),
+            4 => self.exam_coach(ui),
             _ => self.study_progress(ui),
         });
     }

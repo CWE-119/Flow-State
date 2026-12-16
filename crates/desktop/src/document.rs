@@ -805,6 +805,38 @@ impl Document {
                 Block::Code { language, text } if language == "plot" => {
                     crate::plots::show(ui, text);
                 }
+                Block::Code { language, text } if crate::cad::is_cad(language) => {
+                    if let Some(link) = crate::cad::show(ui, index, text) {
+                        target = Some(link);
+                    }
+                    egui::CollapsingHeader::new(
+                        RichText::new(format!("OpenSCAD code · {} lines", text.lines().count()))
+                            .small(),
+                    )
+                    .id_salt(("cad-code", index))
+                    .show(ui, |ui| {
+                        egui::Frame::new()
+                            .inner_margin(12)
+                            .fill(ui.visuals().faint_bg_color)
+                            .corner_radius(4)
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                if ui.small_button("Copy").clicked() {
+                                    ui.ctx().copy_text(text.clone());
+                                }
+                                egui::ScrollArea::horizontal()
+                                    .id_salt(("reading-code", index))
+                                    .show(ui, |ui| {
+                                        // OpenSCAD reads like C to a highlighter.
+                                        ui.add(
+                                            egui::Label::new(crate::syntax::job(ui, "c", text))
+                                                .extend()
+                                                .selectable(true),
+                                        );
+                                    });
+                            });
+                    });
+                }
                 Block::Code { language, text } => {
                     use crate::graphics::Kind;
                     let [r, g, b, _] = ui.visuals().text_color().to_array();

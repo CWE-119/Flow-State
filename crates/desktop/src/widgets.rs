@@ -684,6 +684,26 @@ pub fn field(text: &mut String) -> egui::TextEdit<'_> {
     egui::TextEdit::singleline(text).margin(egui::Margin::symmetric(8, 6))
 }
 
+/// A slider in FlowState's style: a thin rail, the chosen part filled in ink, and a round
+/// handle. egui draws rails in the resting widget fill, which this theme keeps the same as
+/// the page, so a plain `Slider` shows only its handle.
+pub fn slider(ui: &mut egui::Ui, slider: egui::Slider<'_>) -> Response {
+    ui.scope(|ui| {
+        let visuals = ui.visuals_mut();
+        let (paper, ink) = (visuals.panel_fill, visuals.text_color());
+        visuals.widgets.inactive.bg_fill = crate::theme::surface(paper, ink, 0.16);
+        visuals.widgets.hovered.bg_fill = crate::theme::surface(paper, ink, 0.22);
+        visuals.widgets.active.bg_fill = crate::theme::surface(paper, ink, 0.28);
+        visuals.selection.bg_fill = crate::theme::surface(paper, ink, 0.62);
+        visuals.handle_shape = egui::style::HandleShape::Circle;
+        visuals.slider_trailing_fill = true;
+        ui.spacing_mut().slider_rail_height = 4.;
+        ui.spacing_mut().interact_size.y = 24.;
+        ui.add(slider)
+    })
+    .inner
+}
+
 /// The filled, full-width button used for a form's main action.
 pub fn primary_button(ui: &mut egui::Ui, text: &str) -> Response {
     let visuals = ui.visuals();

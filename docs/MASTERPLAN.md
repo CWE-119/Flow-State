@@ -63,50 +63,50 @@ only used when they are installed and the user clicks a button.
 - [x] **Math delimiters**: `\[…\]` and `\(…\)` render like `$$…$$` and `$…$`, which is
       common in AI and pasted output.
 
-## Phase 4: Parametric CAD in Markdown
+## Phase 4: Parametric CAD in Markdown. Done
 
-- [ ] ` ```openscad ` blocks are interpreted natively for a subset: variables, `$fn`,
-      `cube`, `sphere`, `cylinder` (including `r1`/`r2` and `center`), `translate`,
-      `rotate`, `scale`, `mirror`, `union`, `difference`, `intersection`, `for` ranges and
-      lists, `module` definitions, and arithmetic with built-in functions.
-- [ ] A signed-distance (SDF) evaluator gives exact booleans. It provides a shaded 3D
-      preview that you can drag to orbit, plus top, front and side views with
-      overall dimensions.
-- [ ] Parameters: top-level `name = number;` lines become sliders, as in the web demo.
-      There are Copy generated code and Reset buttons, and Apply writes the values back
-      into the note.
-- [ ] Engineering numbers: bounding box, net volume (sampled), and mass from a material
-      (`// material: aluminium 6061` or `density = 2.70;` in g/cm³) with a built-in
-      density table.
-- [ ] Export: STL through marching cubes, plus SVG views. "Render with OpenSCAD" builds
-      an exact STL or 3MF when the binary is installed.
-- [ ] "New engineering project" creates a folder with Requirements, Specifications,
-      Calculations, Material selection, Manufacturing and CAD notes.
+- [x] ` ```openscad ` blocks are interpreted natively: variables, `$fn`, modules with
+      `children()`, functions and function literals, `if`/`for`/`let`/`intersection_for`,
+      list comprehensions, built-in functions, 3D and 2D primitives, `linear_extrude`
+      and `rotate_extrude`, every transform, booleans, `offset`, `hull` and `minkowski`.
+      What the preview leaves out is listed under the part; errors name the line.
+- [x] A signed-distance evaluator gives exact booleans, meshed with surface nets. A
+      software renderer shades the part with outlines; drag to orbit, plus top, front and
+      right views with overall dimensions.
+- [x] Parameters: top-level numbers become sliders (OpenSCAD Customizer ranges, groups
+      and labels). Copy code, Reset, and Apply writes the values back into the note.
+- [x] Engineering numbers: bounding box, volume, and mass from a material
+      (`// material: Aluminium 6061` or `density = 2.70;` in g/cm³) with a 20-material
+      density table and a picker.
+- [x] Export: STL, and an A4 SVG drawing sheet (third-angle views at a standard scale,
+      dimensions, 3D view, title block). "Render with OpenSCAD" builds the exact mesh
+      when the binary is installed.
+- [x] "New engineering project" creates a folder with Requirements, Specifications,
+      Calculations, Material selection, Manufacturing and CAD model notes.
 
-## Phase 5: Exam coach (local AI study planner)
+## Phase 5: Exam coach (local AI study planner). Done
 
-- [ ] **Behaviour profile** from data the app already has. Recent focus minutes per day,
-      planned versus completed blocks, missed and overdue blocks, the usual study hours,
-      session length, and recall mastery.
-- [ ] **Plan to an exam** with a protected revision window, set in months and days.
-      Learning must finish before the window. The window is only for practice, past
-      papers, recall and mock exams. The default window scales with the time left:
+- [x] **Behaviour profile** from data the app already has: focus minutes per day over four
+      weeks, active days, session length, planned versus completed block minutes, the
+      missed-day streak, overdue minutes, the hours focus sessions usually start, and
+      due and weak recall cards.
+- [x] **Plan to an exam** with a protected revision window, set in months and days.
+      Learning finishes before the window; the window is only for practice, past papers,
+      recall and mock exams. The default window scales with the time left:
       ≥6 months → 8 weeks, 3–6 months → 4 weeks, 1–3 months → 2 weeks, otherwise a third.
-- [ ] **How long and how much**. Daily minutes for each phase, adjusted by the user's real
-      completion rate so the plan is achievable. It is capped by availability.
-- [ ] **When**. Blocks are suggested at the hours the user actually studies best.
-- [ ] **Warnings**, for example:
-  - you won't finish learning before revision starts at your current pace;
-  - a missed-block streak;
-  - an overloaded day;
-  - the revision window is too short;
-  - weak cards right before the exam;
-  - an exam with no plan.
-- [ ] **Apply** creates "Learn" and "Revise" study blocks through the existing planner.
-      **Rebalance** re-plans the remaining work when the user falls behind.
-- [ ] **Local AI coach**. It receives only the numeric summary (no note text) and writes
-      a weekly routine and advice, streamed from the local model. The user decides what
-      to apply.
+- [x] **How long and how much**: even minutes per study day for learning and for revision,
+      within the daily budget or weekly availability, after blocks already planned, and
+      compared with what the user's real completion rate yields.
+- [x] **When**: the plan suggests the hours the user focuses best.
+- [x] **Warnings**: behind pace, no learning time left, a short revision window, a
+      missed-day streak, overdue blocks, an overloaded day, weak cards close to the exam,
+      and an imported exam with no plan.
+- [x] **Apply** creates "Learn · …" and "Revise · …" blocks through the existing planner.
+      **Rebalance missed learning** moves missed Learn blocks into the days before
+      revision in one transaction.
+- [x] **AI coach**: **Ask the coach** sends only the numeric summary (no note text, no
+      titles) to the local model, or the chosen connection, and streams a week's routine
+      and advice. The user decides what to apply.
 
 ## Phase 6: Later
 

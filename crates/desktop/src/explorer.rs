@@ -284,6 +284,13 @@ impl Explorer {
             self.reveal_note = Some(note);
         }
     }
+    /// Whether `parent` already holds a folder with this name (ignoring case).
+    pub fn has_folder(&self, parent: Option<i64>, name: &str) -> bool {
+        self.tree
+            .folders
+            .values()
+            .any(|folder| folder.parent_id == parent && folder.name.eq_ignore_ascii_case(name))
+    }
     pub fn folder_path(&self, folder: Option<i64>) -> String {
         let mut parts: Vec<_> = self
             .tree

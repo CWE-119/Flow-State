@@ -524,6 +524,13 @@ impl App {
                 } => self.board_opened(summary, board, legacy),
                 Event::DrawingSaved(summary) => self.board_saved(summary),
                 Event::Info(s) => self.info(s),
+                Event::StudyHabits(hours) => self.learning.coach.hours = Some(hours),
+                Event::OpenNote(id) => {
+                    if self.can_replace_editor() {
+                        self.page = Page::Notes;
+                        self.open_note(id);
+                    }
+                }
                 Event::Error(e) => self.fail(e),
                 Event::CommandFailed { operation, message } => {
                     use flowstate_application::Operation;

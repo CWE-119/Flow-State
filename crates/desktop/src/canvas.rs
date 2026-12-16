@@ -441,7 +441,10 @@ impl App {
                 ui.selectable_value(&mut self.canvas_ui.tool, tool, label);
             }
             ui.color_edit_button_srgb(&mut self.current_stroke.color);
-            ui.add(egui::Slider::new(&mut self.current_stroke.width, 1.0..=20.0).text("Width"));
+            crate::widgets::slider(
+                ui,
+                egui::Slider::new(&mut self.current_stroke.width, 1.0..=20.0).text("Width"),
+            );
             if ui
                 .add_enabled(!self.board_undo.is_empty(), egui::Button::new("Undo"))
                 .clicked()
@@ -533,7 +536,10 @@ impl App {
                 self.canvas_ui.selected.clear();
                 self.board_changed(true);
             }
-            ui.add(egui::Slider::new(&mut self.canvas_ui.zoom, 0.25..=4.).text("Zoom"));
+            crate::widgets::slider(
+                ui,
+                egui::Slider::new(&mut self.canvas_ui.zoom, 0.25..=4.).text("Zoom"),
+            );
             if ui.small_button("Reset view").clicked() {
                 self.canvas_ui.zoom = 1.;
                 self.canvas_ui.pan = Vec2::ZERO;

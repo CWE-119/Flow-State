@@ -368,7 +368,10 @@ impl App {
             if ui.button("Save").clicked() {
                 self.save();
             }
-            ui.add(egui::Slider::new(&mut self.font_size, 12.0..=26.0).text("Size"));
+            crate::widgets::slider(
+                ui,
+                egui::Slider::new(&mut self.font_size, 12.0..=26.0).text("Size"),
+            );
         });
         if ui
             .add(

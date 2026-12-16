@@ -235,3 +235,49 @@ fn backlinks_follow_real_wiki_links_and_exclude_trash_and_code() {
         matches!(events.as_slice(),[Event::Backlinks{id,notes}] if *id==source.id && notes==&[(linked.id,linked.title)])
     );
 }
+
+#[test]
+fn a_project_creates_its_folder_and_notes_and_opens_the_chosen_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut service = Service::open(&dir.path().join("workspace.db")).unwrap();
+    // A folder with the same name elsewhere must not be mistaken for the new one.
+    service
+        .execute(Command::CreateFolder {
+            name: "Course".into(),
+            parent: None,
+        })
+        .unwrap();
+    let events = service
+        .execute(Command::CreateProject {
+            name: "Bracket".into(),
+            parent: None,
+            notes: vec![
+                ("Requirements".into(), "# Requirements".into()),
+                ("CAD model".into(), "```openscad\ncube(10);\n```".into()),
+            ],
+            open: 1,
+        })
+        .unwrap();
+    let [
+        Event::Workspace(workspace),
+        Event::OpenNote(opened),
+        Event::Info(info),
+    ] = events.as_slice()
+    else {
+        panic!("Expected workspace, open and info events, got {events:?}");
+    };
+    let folder = workspace
+        .folders
+        .iter()
+        .find(|f| f.name == "Bracket")
+        .expect("project folder");
+    let notes: Vec<_> = workspace
+        .notes
+        .iter()
+        .filter(|n| n.folder_id == Some(folder.id))
+        .collect();
+    assert_eq!(notes.len(), 2);
+    let cad = notes.iter().find(|n| n.title == "CAD model").unwrap();
+    assert_eq!(*opened, cad.id);
+    assert!(info.contains("2 notes"), "{info}");
+}

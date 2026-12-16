@@ -105,6 +105,18 @@ pub(crate) fn execute(
     stop: &AtomicBool,
     limit: u64,
 ) -> Run {
+    execute_for(program, args, code, stop, limit, TIME_LIMIT)
+}
+
+/// [`execute`] with its own time limit.
+pub(crate) fn execute_for(
+    program: &str,
+    args: &[&str],
+    code: &str,
+    stop: &AtomicBool,
+    limit: u64,
+    time_limit: Duration,
+) -> Run {
     let started = Instant::now();
     let failed = |message: String| Run::Done {
         stdout: String::new(),
@@ -136,7 +148,7 @@ pub(crate) fn execute(
             Ok(None) => {}
             Err(error) => return failed(error.to_string()),
         }
-        if stop.load(Ordering::Relaxed) || started.elapsed() > TIME_LIMIT {
+        if stop.load(Ordering::Relaxed) || started.elapsed() > time_limit {
             let _ = child.kill();
             let _ = child.wait();
             stopped = true;
@@ -148,7 +160,7 @@ pub(crate) fn execute(
     if stopped && !stop.load(Ordering::Relaxed) {
         stderr.push_str(&format!(
             "\nStopped after {} seconds.",
-            TIME_LIMIT.as_secs()
+            time_limit.as_secs()
         ));
     }
     Run::Done {

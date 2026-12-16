@@ -269,6 +269,12 @@ const MARKDOWN_INSERTS: &[(&str, &str, &str, &str)] = &[
         "\n```\n\n",
     ),
     (
+        "OpenSCAD part",
+        "\n\n```openscad\n",
+        "// material: PLA\nwidth = 40;     // [10:100] Width (mm)\nheight = 20;    // [5:60] Height (mm)\nhole_d = 6;     // [2:20] Hole (mm)\n$fn = 64;\n\ndifference() {\n    cube([width, width, height]);\n    translate([width / 2, width / 2, -1]) cylinder(d = hole_d, h = height + 2);\n}",
+        "\n```\n\n",
+    ),
+    (
         "SVG drawing",
         "\n\n```svg\n",
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"80\">\n  <rect x=\"10\" y=\"10\" width=\"180\" height=\"60\" rx=\"10\" fill=\"#dbeafe\" stroke=\"#2563eb\"/>\n  <text x=\"100\" y=\"45\" text-anchor=\"middle\">Label</text>\n</svg>",
@@ -619,6 +625,11 @@ impl App {
                 crate::assistant::TUTOR_HINT
             );
             self.assistant.open = true;
+        } else if let Some(change) = link
+            .as_deref()
+            .and_then(|destination| destination.strip_prefix(crate::cad::APPLY_LINK))
+        {
+            self.apply_cad_values(change);
         } else if let Some(destination) = link {
             self.follow_note_link(&destination, ui.ctx().content_rect().width());
             ui.ctx().request_repaint();
@@ -1060,9 +1071,21 @@ impl App {
     }
 
     fn template_choices(&mut self, ui: &mut egui::Ui) {
-        if ui.button("Edit a copy of the editor tour").clicked() {
-            self.start_editor_tour_copy();
-        }
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Edit a copy of the editor tour").clicked() {
+                self.start_editor_tour_copy();
+            }
+            if ui
+                .button("New engineering project")
+                .on_hover_text(
+                    "A folder with Requirements, Specifications, Calculations, Material \
+                     selection, Manufacturing and a parametric CAD model",
+                )
+                .clicked()
+            {
+                self.start_engineering_project();
+            }
+        });
         for (index, template) in TEMPLATES.iter().enumerate() {
             ui.add_space(3.);
             if document::band(
@@ -1087,6 +1110,43 @@ impl App {
                     self.fail("Save the current note before starting a template");
                 }
             }
+        }
+    }
+
+    fn start_engineering_project(&mut self) {
+        if !self.can_replace_editor() {
+            self.fail("Save the current note before starting a project");
+            return;
+        }
+        let mut name = "Engineering project".to_string();
+        let mut number = 2;
+        while self.explorer.has_folder(None, &name) {
+            name = format!("Engineering project {number}");
+            number += 1;
+        }
+        let notes = crate::cad::project::notes();
+        let open = notes.len() - 1;
+        self.send(flowstate_application::Command::CreateProject {
+            name,
+            parent: None,
+            notes,
+            open,
+        });
+        self.reader.templates = false;
+    }
+
+    /// Writes values chosen in a CAD panel back into the block's code.
+    fn apply_cad_values(&mut self, change: &str) {
+        let Some((old, new)) = change.split_once('\u{0}') else {
+            return;
+        };
+        match self.editor.content.find(old) {
+            Some(at) => {
+                self.editor.content.replace_range(at..at + old.len(), new);
+                self.changed();
+                self.info("Wrote the new values into the CAD code");
+            }
+            None => self.fail("The CAD code changed in the meantime; apply the values again"),
         }
     }
 

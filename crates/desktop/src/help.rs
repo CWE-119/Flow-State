@@ -73,6 +73,11 @@ impl App {
                                     ui.label("Fenced blocks draw without a browser or TeX: circuitikz circuits, schemdraw circuits, wavedrom timing diagrams and bit fields, svg, mermaid and dbml. Insert lists a starting example for each.");
                                     ui.label("A schemdraw block is read, never run. Render with Python runs it with the real package when python3 and schemdraw are installed.");
                                 });
+                                ui.collapsing("CAD models (OpenSCAD)", |ui| {
+                                    ui.label("An openscad block becomes a 3D part: drag to turn it, pinch or Ctrl+scroll to zoom, double-click to reset. Top-level numbers with a // [min:max] comment become sliders; Apply to note writes the values back.");
+                                    ui.label("The panel shows the size, volume and mass for the material in a // material: line or a density = … variable (g/cm³). Save STL… and Save drawing… export the part; Render with OpenSCAD builds the exact mesh when OpenSCAD is installed.");
+                                    ui.label("Start one from Insert (OpenSCAD part), or choose New from template, then New engineering project.");
+                                });
                                 ui.collapsing("Block actions and Vim", |ui| {
                                     ui.label("In Edit, type / on a blank line to insert a block. Drag the six dots beside a block to move it. Click them to copy, duplicate or draft a recall card.");
                                     ui.label("Alt+Up and Alt+Down move a block. Alt+Shift+Down duplicates it. F1 lists the commands.");

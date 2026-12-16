@@ -43,6 +43,15 @@ pub enum Command {
         format: citations::BibliographyFormat,
     },
     PlanStudyWindow(study::PlanRequest),
+    /// Re-plans the missed `title` blocks into the days from today until `until`.
+    RebalanceStudy {
+        workspace: String,
+        title: String,
+        until: String,
+        budget: i64,
+    },
+    /// Focus minutes by start hour over the last 60 days, for the exam coach.
+    StudyHabits,
     SaveStudyAvailability {
         expected: study::StudyAvailability,
         value: study::StudyAvailability,
@@ -104,6 +113,13 @@ pub enum Command {
     CreateFolder {
         name: String,
         parent: Option<i64>,
+    },
+    /// A folder with starter notes, created together; the note at `open` opens afterwards.
+    CreateProject {
+        name: String,
+        parent: Option<i64>,
+        notes: Vec<(String, String)>,
+        open: usize,
     },
     UpdateFolder(Folder),
     ShiftFolder {
@@ -287,6 +303,9 @@ pub enum Event {
     CalendarSettingsSaved,
     Changes(Vec<Change>),
     Info(String),
+    /// Open this note, for example after creating a project.
+    OpenNote(i64),
+    StudyHabits([i64; 24]),
     Error(String),
     CommandFailed {
         operation: Operation,
@@ -379,6 +398,27 @@ impl Service {
                 refresh = false;
             }
             Command::PlanStudyWindow(plan) => self.store.plan_study_window(&plan)?,
+            Command::RebalanceStudy {
+                workspace,
+                title,
+                until,
+                budget,
+            } => {
+                let minutes = self
+                    .store
+                    .rebalance_study(&workspace, &title, &until, budget)?;
+                events.push(Event::Info(if minutes == 0 {
+                    "Nothing missed to rebalance".into()
+                } else {
+                    format!("Moved {minutes} missed minutes into the days before {until}")
+                }));
+            }
+            Command::StudyHabits => {
+                let since =
+                    (chrono::Local::now().date_naive() - chrono::Duration::days(60)).to_string();
+                events.push(Event::StudyHabits(self.store.focus_hours(&since)?));
+                refresh = false;
+            }
             Command::SaveStudyAvailability { expected, value } => {
                 self.store.save_study_availability(&expected, &value)?
             }
@@ -504,6 +544,44 @@ impl Service {
                 refresh = false;
             }
             Command::CreateFolder { name, parent } => self.store.create_folder(&name, parent)?,
+            Command::CreateProject {
+                name,
+                parent,
+                notes,
+                open,
+            } => {
+                self.store.create_folder(&name, parent)?;
+                let folder = self
+                    .store
+                    .folders()?
+                    .into_iter()
+                    .filter(|folder| {
+                        folder.parent_id == parent && folder.name.eq_ignore_ascii_case(name.trim())
+                    })
+                    .map(|folder| folder.id)
+                    .max()
+                    .context("The project folder was not created")?;
+                let mut opened = None;
+                for (index, (title, content)) in notes.iter().enumerate() {
+                    let note = self.store.save_note(&Note {
+                        title: title.clone(),
+                        content: content.clone(),
+                        folder_id: Some(folder),
+                        ..Note::default()
+                    })?;
+                    if index == open {
+                        opened = Some(note.id);
+                    }
+                }
+                events.push(Event::Workspace(self.store.workspace()?));
+                events.extend(opened.map(Event::OpenNote));
+                events.push(Event::Info(format!(
+                    "Created “{}” with {} notes",
+                    name.trim(),
+                    notes.len()
+                )));
+                refresh = false;
+            }
             Command::UpdateFolder(folder) => self.store.update_folder(&folder)?,
             Command::ShiftFolder { id, later } => self.store.shift_folder(id, later)?,
             Command::RemoveFolder(id) => {

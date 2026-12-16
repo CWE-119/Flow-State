@@ -108,6 +108,14 @@ fn seed_demo(path: &std::path::Path) {
             "## Circuit\n\n\\begin{circuitikz}\n\\draw (0,0) to[sV, l=$v_s$] (0,2) to[R=$R$, i=$i$] (3,2) to[C=$C$, v^=$v_C$] (3,0) -- (0,0);\n\\draw (3,0) node[ground]{};\n\\end{circuitikz}\n\n## Charging curve\n\n```plot\ny = 5*(1 - exp(-x/2))\ny = 5*exp(-x/2)\nx from 0 to 10\n```\n\n## Solving for the time constant\n\n$$2t + 3 = 7$$\n\n$$2t = 4$$\n\n$$t = 3$$\n",
         ),
         (
+            "Mounting plate",
+            Some("Labs"),
+            "cad, design",
+            false,
+            false,
+            "## Parametric mounting plate\n\nDrag to turn the part; move the sliders to resize it.\n\n```openscad\n// material: Aluminium 6061\n/* [Plate] */\nwidth = 80;        // [40:5:200] Plate width (mm)\ndepth = 50;        // [30:5:150] Plate depth (mm)\nthickness = 5;     // [2:0.5:12] Thickness (mm)\ncorner_radius = 6; // [0:0.5:15] Corner radius (mm)\nhole_d = 5.5;      // [2:0.1:10] Mounting hole\nbore_d = 22;       // [0:1:40] Centre bore\n/* [Hidden] */\nedge = 8;\n$fn = 64;\n\ndifference() {\n    hull() for (x = [corner_radius, width - corner_radius], y = [corner_radius, depth - corner_radius])\n        translate([x, y, 0]) cylinder(r = corner_radius, h = thickness);\n    for (x = [edge, width - edge], y = [edge, depth - edge])\n        translate([x, y, -1]) cylinder(d = hole_d, h = thickness + 2);\n    translate([width / 2, depth / 2, -1]) cylinder(d = bore_d, h = thickness + 2);\n    translate([width / 2, depth / 2, thickness - 1.5]) cylinder(d = bore_d + 6, h = 2);\n}\n```\n",
+        ),
+        (
             "Logic analyzer lab",
             Some("Labs"),
             "lab, digital",
@@ -221,12 +229,30 @@ fn capture_pages() {
             (crate::views::SettingsSection::Ai, "settings-ai"),
             (crate::views::SettingsSection::Notes, "settings-notes"),
             (crate::views::SettingsSection::Editor, "settings-editor"),
+            (crate::views::SettingsSection::Updates, "settings-updates"),
         ] {
             harness.state_mut().page = Page::Settings;
             harness.state_mut().settings_section = section;
             capture(&mut harness, &directory, &format!("{name}{suffix}"));
         }
         harness.state_mut().settings_section = Default::default();
+        {
+            let app = harness.state_mut();
+            app.page = Page::Learning;
+            app.learning.tab = 4;
+            app.learning.selected = app
+                .workspace
+                .projects
+                .first()
+                .map(|p| p.id.clone())
+                .unwrap_or_default();
+            app.learning.coach.title = "Physics II".into();
+            app.learning.coach.exam =
+                (chrono::Local::now().date_naive() + chrono::Duration::days(100)).to_string();
+            app.learning.coach.learn_hours = 40.;
+        }
+        capture(&mut harness, &directory, &format!("coach{suffix}"));
+        harness.state_mut().learning.tab = 0;
         harness.state_mut().handwriting.open = true;
         capture(&mut harness, &directory, &format!("handwriting{suffix}"));
         harness.state_mut().handwriting.open = false;
