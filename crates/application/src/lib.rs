@@ -2,8 +2,8 @@ mod forms;
 pub use forms::{Form, FormKind};
 // Shared command boundary used by the desktop and CLI. Storage stays on its worker thread.
 use anyhow::{Context, Result, ensure};
-use focusflow_domain::*;
-use focusflow_storage::{CalendarSettings, Store, write_new_file};
+use flowstate_domain::*;
+use flowstate_storage::{CalendarSettings, Store, write_new_file};
 use std::{
     path::PathBuf,
     sync::mpsc::{self, Receiver, Sender},

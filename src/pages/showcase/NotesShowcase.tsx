@@ -95,7 +95,7 @@ const NotesShowcase = () => (
 
                 <h3 className="mb-3 mt-6 font-display text-xl font-semibold tracking-tight">The outcome</h3>
                 <p className="text-sm leading-6 text-foreground/85">
-                  Help people see how FocusFlow turns scattered effort into a visible, connected practice—without adding noise to the day.
+                  Help people see how FlowState turns scattered effort into a visible, connected practice—without adding noise to the day.
                 </p>
 
                 <div className="my-5 border-l-2 border-contribution-high bg-muted/55 px-4 py-3">

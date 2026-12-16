@@ -1,7 +1,7 @@
 use crate::app::{App, Page};
 use eframe::egui::{self, RichText};
-use focusflow_application::Command;
-use focusflow_domain::*;
+use flowstate_application::Command;
+use flowstate_domain::*;
 impl App {
     pub fn note_actions(&mut self, ui: &mut egui::Ui) -> bool {
         let mut changed = ui.checkbox(&mut self.editor.pinned, "Pin note").changed();
@@ -322,7 +322,7 @@ impl App {
                     .save_file()
             {
                 match diagrams::svg(&self.editor.content)
-                    .and_then(|s| focusflow_storage::write_new_file(&path, s.as_bytes()))
+                    .and_then(|s| flowstate_storage::write_new_file(&path, s.as_bytes()))
                 {
                     Ok(()) => self.info("SVG exported"),
                     Err(e) => self.fail(e.to_string()),
@@ -333,7 +333,7 @@ impl App {
                     .set_file_name("diagram.txt")
                     .save_file()
             {
-                match focusflow_storage::write_new_file(&path, self.editor.content.as_bytes()) {
+                match flowstate_storage::write_new_file(&path, self.editor.content.as_bytes()) {
                     Ok(()) => self.info("Text exported"),
                     Err(e) => self.fail(e.to_string()),
                 }

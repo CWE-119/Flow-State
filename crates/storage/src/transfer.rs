@@ -53,7 +53,7 @@ pub fn migrate_copy(source: &Path, destination: &Path) -> Result<MigrationReport
             [],
             |r| r.get::<_, i64>(0)
         )? == 1,
-        "Not a FocusFlow workspace"
+        "Not a FlowState workspace"
     );
     let parent = destination
         .parent()

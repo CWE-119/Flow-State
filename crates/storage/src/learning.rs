@@ -1,5 +1,5 @@
 use super::*;
-use focusflow_domain::study::{
+use flowstate_domain::study::{
     FocusSession, MoveStudyBlock, PlanRequest, Project, Reading, StudyAvailability, StudyItem,
     StudyLink, StudyResources, StudyStep,
 };

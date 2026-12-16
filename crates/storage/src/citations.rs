@@ -1,5 +1,5 @@
 use super::*;
-use focusflow_domain::{
+use flowstate_domain::{
     citations::{self, BibliographyFormat, Citation, Source},
     study::Reading,
 };

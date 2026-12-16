@@ -663,7 +663,7 @@ impl Vim {
             };
             (insertion..insertion, false)
         };
-        let available = focusflow_domain::MAX_TEXT.saturating_sub(edit.text.len() - range.len());
+        let available = flowstate_domain::MAX_TEXT.saturating_sub(edit.text.len() - range.len());
         let count = count.min(available / register.text.len().max(1));
         if count == 0 {
             return;
@@ -778,7 +778,7 @@ impl<'a> Edit<'a> {
             return true;
         }
         let size = self.text.len() - range.len() + replacement.len();
-        if size > focusflow_domain::MAX_TEXT && size > self.text.len() {
+        if size > flowstate_domain::MAX_TEXT && size > self.text.len() {
             return false;
         }
         self.checkpoint();

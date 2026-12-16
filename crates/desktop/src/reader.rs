@@ -811,7 +811,7 @@ impl App {
             .inner
             .clicked()
         {
-            self.send(focusflow_application::Command::Versions(self.editor.id));
+            self.send(flowstate_application::Command::Versions(self.editor.id));
         }
         let focus = shortcuts::hint(ui.ctx(), Action::Focus);
         if toggle_icon(
@@ -838,7 +838,7 @@ impl App {
 
     pub fn toggle_highlight(&mut self) {
         self.reader.plain_headings = !self.reader.plain_headings;
-        self.send(focusflow_application::Command::SetSetting {
+        self.send(flowstate_application::Command::SetSetting {
             key: HIGHLIGHT_SETTING.into(),
             value: if self.reader.plain_headings {
                 "off"
@@ -1832,12 +1832,12 @@ impl App {
         } else {
             String::new()
         };
-        self.send(focusflow_application::Command::Backlinks {
+        self.send(flowstate_application::Command::Backlinks {
             id,
             title: title.clone(),
             full: full.clone(),
         });
-        self.send(focusflow_application::Command::NoteMentions { id, title, full });
+        self.send(flowstate_application::Command::NoteMentions { id, title, full });
     }
 
     fn backlinks_window(&mut self, ctx: &egui::Context) {
@@ -1856,7 +1856,7 @@ impl App {
                     .max_height(430.)
                     .show(ui, |ui| {
                         ui.strong("Outgoing links");
-                        let targets = focusflow_domain::study::wiki_targets(&self.editor.content);
+                        let targets = flowstate_domain::study::wiki_targets(&self.editor.content);
                         if targets.is_empty() {
                             ui.label(RichText::new("No outgoing links").weak());
                         }
@@ -1939,7 +1939,7 @@ impl App {
                 } else {
                     (title, self.editor.folder_id)
                 };
-                if let Err(error) = focusflow_domain::validate_title(name) {
+                if let Err(error) = flowstate_domain::validate_title(name) {
                     self.fail(error.to_string());
                     return;
                 }
@@ -2015,7 +2015,7 @@ mod tests {
         assert_eq!(text, "before **π微** after [[Proof]]");
         assert_eq!(selected.as_sorted_char_range(), 22..27);
     }
-    use focusflow_domain::{Note, Workspace};
+    use flowstate_domain::{Note, Workspace};
     #[test]
     fn opening_notes_enters_preview_and_edit_toggles_inline() {
         use eframe::App as _;
@@ -2235,7 +2235,7 @@ mod tests {
         let path = directory.path().join("vim.db");
         let content = "alpha βeta gamma\n  second line\nthird line";
         let note = {
-            let mut store = focusflow_storage::Store::open(&path).unwrap();
+            let mut store = flowstate_storage::Store::open(&path).unwrap();
             store
                 .set_setting(
                     crate::vim::SETTING,
@@ -2365,7 +2365,7 @@ mod tests {
 
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("latex.db");
-        let note = focusflow_storage::Store::open(&path)
+        let note = flowstate_storage::Store::open(&path)
             .unwrap()
             .save_note(&Note {
                 title: "Energy".into(),
@@ -2455,7 +2455,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("blocks.db");
         let content = "Lab notes";
-        let note = focusflow_storage::Store::open(&path)
+        let note = flowstate_storage::Store::open(&path)
             .unwrap()
             .save_note(&Note {
                 title: "Blocks".into(),

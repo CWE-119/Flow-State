@@ -1,11 +1,11 @@
 [package]
-name = "focusflow-desktop"
+name = "flowstate-desktop"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
 [[bin]]
-name = "focusflow"
+name = "flowstate"
 path = "src/main.rs"
 
 [dependencies]
@@ -14,12 +14,12 @@ serde.workspace = true
 serde_json.workspace = true
 chrono.workspace = true
 uuid.workspace = true
-focusflow-domain.workspace = true
-focusflow-storage.workspace = true
-focusflow-application.workspace = true
-focusflow-ai.workspace = true
-focusflow-plugins.workspace = true
-focusflow-integrations.workspace = true
+flowstate-domain.workspace = true
+flowstate-storage.workspace = true
+flowstate-application.workspace = true
+flowstate-ai.workspace = true
+flowstate-plugins.workspace = true
+flowstate-integrations.workspace = true
 eframe = { version = "0.33", default-features = false, features = ["default_fonts", "glow", "wayland", "x11", "accesskit"] }
 rfd = "0.18"
 notify-rust = "4"

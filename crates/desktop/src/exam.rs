@@ -3,8 +3,8 @@
 
 use crate::{app::App, theme};
 use eframe::egui::{self, RichText};
-use focusflow_application::Command;
-use focusflow_domain::{Card, Grade};
+use flowstate_application::Command;
+use flowstate_domain::{Card, Grade};
 use std::collections::{HashMap, HashSet};
 
 const QUESTIONS: usize = 10;

@@ -6,8 +6,8 @@ use crate::{
 };
 use chrono::{Datelike, Duration as Days, Local, NaiveDate, Utc};
 use eframe::egui::{self, Color32, RichText};
-use focusflow_application::{Command, Form, FormKind};
-use focusflow_domain::Reminder;
+use flowstate_application::{Command, Form, FormKind};
+use flowstate_domain::Reminder;
 use std::{
     collections::HashMap,
     time::{Duration, Instant},
@@ -184,7 +184,7 @@ impl App {
     }
 
     pub fn submit_quick_task(&mut self) {
-        self.submit_form(focusflow_application::Form::QuickTask {
+        self.submit_form(flowstate_application::Form::QuickTask {
             title: self.dashboard.quick_task.clone(),
             category_id: self.task_ui.filter.clone(),
         });

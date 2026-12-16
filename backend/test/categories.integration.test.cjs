@@ -109,7 +109,7 @@ async function request(pathname, options = {}) {
 }
 
 before(async () => {
-  tempDir = mkdtempSync(path.join(tmpdir(), 'focusflow-categories-'));
+  tempDir = mkdtempSync(path.join(tmpdir(), 'flowstate-categories-'));
   databasePath = path.join(tempDir, 'legacy.db');
   await createLegacyDatabase(databasePath);
 

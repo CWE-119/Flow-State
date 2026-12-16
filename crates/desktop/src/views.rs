@@ -1,7 +1,7 @@
 use crate::app::{App, Background};
 use eframe::egui::{self, RichText};
-use focusflow_application::Command;
-use focusflow_domain::*;
+use flowstate_application::Command;
+use flowstate_domain::*;
 use std::thread;
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum SettingsSection {
@@ -91,7 +91,7 @@ impl App {
                     "No workspace",
                 );
                 if ui.button("Create card").clicked() {
-                    self.submit_form(focusflow_application::Form::RecallCard(Card {
+                    self.submit_form(flowstate_application::Form::RecallCard(Card {
                         question: self.question.clone(),
                         answer: self.answer.clone(),
                         note_id: if self.has_editor && self.editor.id != 0 {
@@ -182,7 +182,7 @@ impl App {
                 )
                 .clicked()
                 && let Some(path) = rfd::FileDialog::new()
-                    .set_file_name("workspace.focusflow.json")
+                    .set_file_name("workspace.flowstate.json")
                     .save_file()
             {
                 self.send(Command::ExportBundle {
@@ -199,7 +199,7 @@ impl App {
                 && let Some(parent) = rfd::FileDialog::new().pick_folder()
             {
                 let path = parent.join(format!(
-                    "focusflow-export-{}",
+                    "flowstate-export-{}",
                     chrono::Utc::now().format("%Y%m%d-%H%M%S")
                 ));
                 self.send(Command::ExportMarkdown {
@@ -209,7 +209,7 @@ impl App {
             }
             if ui.button("Import share bundle").clicked()
                 && let Some(path) = rfd::FileDialog::new()
-                    .add_filter("FocusFlow share", &["json"])
+                    .add_filter("FlowState share", &["json"])
                     .pick_file()
             {
                 self.send(Command::ImportBundle(path));
@@ -257,7 +257,7 @@ impl App {
             if ui.button("Create verified backup").clicked()
                 && let Some(path) = rfd::FileDialog::new()
                     .set_file_name(format!(
-                        "focusflow-{}.db",
+                        "flowstate-{}.db",
                         chrono::Utc::now().format("%Y%m%d-%H%M%S")
                     ))
                     .save_file()
@@ -269,13 +269,13 @@ impl App {
                     .add_filter("Workspace database", &["db", "sqlite", "sqlite3"])
                     .pick_file()
                 && let Some(destination) = rfd::FileDialog::new()
-                    .set_file_name("focusflow-native.db")
+                    .set_file_name("flowstate-native.db")
                     .save_file()
             {
                 let tx = self.background_tx.clone();
                 let ctx = ui.ctx().clone();
                 thread::spawn(move || {
-                    let result = focusflow_storage::migrate_copy(&source, &destination)
+                    let result = flowstate_storage::migrate_copy(&source, &destination)
                         .map(|r| {
                             format!(
                                 "Verified workspace ready: {}. Use Open workspace to open it.",
@@ -332,7 +332,7 @@ impl App {
                 .add_filter("Plugin manifest", &["json"])
                 .pick_file()
         {
-            match focusflow_plugins::Plugin::load(&path) {
+            match flowstate_plugins::Plugin::load(&path) {
                 Ok(plugin) => {
                     if !self.plugin_paths.contains(&path) {
                         self.plugin_paths.push(path);

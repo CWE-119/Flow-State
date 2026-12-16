@@ -1,5 +1,5 @@
-use focusflow_application::{Command, Event, Service};
-use focusflow_domain::Note;
+use flowstate_application::{Command, Event, Service};
+use flowstate_domain::Note;
 
 #[test]
 fn autosave_returns_only_changed_note_and_refresh_remains_consistent() {
@@ -37,8 +37,8 @@ fn autosave_returns_only_changed_note_and_refresh_remains_consistent() {
 
 #[test]
 fn failed_form_returns_original_input_and_no_success_receipt() {
-    use focusflow_application::Form;
-    use focusflow_domain::{Task, study::Reading};
+    use flowstate_application::Form;
+    use flowstate_domain::{Task, study::Reading};
     let dir = tempfile::tempdir().unwrap();
     let mut service = Service::open(&dir.path().join("workspace.db")).unwrap();
     for form in [
@@ -76,8 +76,8 @@ fn failed_form_returns_original_input_and_no_success_receipt() {
 
 #[test]
 fn worker_failures_identify_the_operation_without_masking_the_next_save() {
-    use focusflow_application::{Operation, Worker};
-    use focusflow_domain::Task;
+    use flowstate_application::{Operation, Worker};
+    use flowstate_domain::Task;
     use std::time::Duration;
     let dir = tempfile::tempdir().unwrap();
     let worker = Worker::spawn(dir.path().join("workspace.db"), || {});
@@ -110,8 +110,8 @@ fn worker_failures_identify_the_operation_without_masking_the_next_save() {
 
 #[test]
 fn legacy_board_opens_as_copy_and_native_copy_reopens_for_update() {
-    use focusflow_domain::Drawing;
-    use focusflow_storage::Store;
+    use flowstate_domain::Drawing;
+    use flowstate_storage::Store;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("workspace.db");
     let mut store = Store::open(&path).unwrap();
@@ -167,7 +167,7 @@ fn legacy_board_opens_as_copy_and_native_copy_reopens_for_update() {
 
 #[test]
 fn nested_folder_form_preserves_parent_and_rejects_missing_destination() {
-    use focusflow_application::Form;
+    use flowstate_application::Form;
     let dir = tempfile::tempdir().unwrap();
     let mut service = Service::open(&dir.path().join("workspace.db")).unwrap();
     let events = service

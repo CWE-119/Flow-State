@@ -1,8 +1,8 @@
 use crate::{app::App, theme};
 use chrono::{Datelike, Days, Local, NaiveDate};
 use eframe::egui::{self, Align2, Color32, FontId, RichText, Stroke};
-use focusflow_application::Command;
-use focusflow_domain::study::StudyWeek;
+use flowstate_application::Command;
+use flowstate_domain::study::StudyWeek;
 
 #[derive(Default)]
 pub struct WeeklyReview {

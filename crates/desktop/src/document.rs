@@ -960,7 +960,7 @@ fn table(ui: &mut egui::Ui, rows: &[Vec<Vec<Ink>>], index: usize, target: &mut O
 }
 
 /// Link target that asks the AI tutor about the equation that follows it.
-pub const TUTOR_LINK: &str = "focusflow-tutor:";
+pub const TUTOR_LINK: &str = "flowstate-tutor:";
 
 /// A tutor-style note under an equation: the kind of slip, with the numbers on request.
 /// Returns true when the student asks the AI tutor about it.

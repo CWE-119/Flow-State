@@ -1,5 +1,5 @@
-use focusflow_domain::*;
-use focusflow_storage::{Store, migrate_copy};
+use flowstate_domain::*;
+use flowstate_storage::{Store, migrate_copy};
 use rusqlite::Connection;
 fn note(title: &str, content: &str) -> Note {
     Note {

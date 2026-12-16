@@ -1,7 +1,7 @@
 //! Render and edit the same annotation document used by the React note preview.
 use crate::app::App;
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
-use focusflow_application::Command;
+use flowstate_application::Command;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 

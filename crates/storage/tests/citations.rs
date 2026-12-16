@@ -1,8 +1,8 @@
-use focusflow_domain::{
+use flowstate_domain::{
     citations::{BibliographyFormat, parse_bibliography},
     study::{Project, Reading},
 };
-use focusflow_storage::{Snapshot, Store};
+use flowstate_storage::{Snapshot, Store};
 
 fn add_workspace(store: &mut Store, id: &str) -> anyhow::Result<()> {
     store.save_project(&Project {

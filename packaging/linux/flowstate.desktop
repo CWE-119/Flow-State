@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
-Name=FocusFlow
+Name=FlowState
 Comment=Notes, study planning, and focus sessions
-Exec=focusflow
+Exec=flowstate
 Terminal=false
 Categories=Education;

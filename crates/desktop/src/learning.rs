@@ -4,8 +4,8 @@ use crate::{
 };
 use chrono::{Local, NaiveDate, Utc};
 use eframe::egui::{self, RichText};
-use focusflow_application::{Command, Form, FormKind};
-use focusflow_domain::{
+use flowstate_application::{Command, Form, FormKind};
+use flowstate_domain::{
     Card, Deadline, local_day,
     study::{
         MoveStudyBlock, NextAction, PlanRequest, Project, Reading, StudyItem, StudyLink,

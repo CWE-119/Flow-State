@@ -11,7 +11,7 @@ pub const TEMPLATES: &[(&str, &str)] = &[
     ),
     (
         "Tree",
-        "Workspace\n├── Notes\n│   ├── Research\n│   └── Daily\n└── Projects\n    └── FocusFlow\n",
+        "Workspace\n├── Notes\n│   ├── Research\n│   └── Daily\n└── Projects\n    └── FlowState\n",
     ),
     (
         "Memory layout",

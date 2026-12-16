@@ -1,9 +1,9 @@
 use crate::app::{App, Page};
 use anyhow::{Result, ensure};
 use eframe::egui::{self, RichText};
-use focusflow_application::Command;
-use focusflow_integrations::github::Repository;
-use focusflow_storage::{Snapshot, Store, write_new_file};
+use flowstate_application::Command;
+use flowstate_integrations::github::Repository;
+use flowstate_storage::{Snapshot, Store, write_new_file};
 use std::{
     collections::BTreeMap,
     fs,
@@ -276,7 +276,7 @@ impl App {
                         self.drawing_id = 0;
                         self.drawing_title = "Untitled board".into();
                         self.canvas_ui = Default::default();
-                        self.board = focusflow_domain::Board {
+                        self.board = flowstate_domain::Board {
                             format: "focusflow-board-v2".into(),
                             ..Default::default()
                         };
@@ -397,7 +397,7 @@ impl App {
         if ui
             .checkbox(
                 &mut self.continuity.auto_backup,
-                "Save an encrypted snapshot daily while FocusFlow is open",
+                "Save an encrypted snapshot daily while FlowState is open",
             )
             .changed()
         {
@@ -459,7 +459,7 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             if ui.button("Export encrypted").clicked()
                 && let Some(path) = rfd::FileDialog::new()
-                    .set_file_name("focusflow.enc.json")
+                    .set_file_name("flowstate.enc.json")
                     .save_file()
             {
                 let db = self.path.clone();
@@ -511,7 +511,7 @@ impl App {
             .small(),
         );
         ui.checkbox(&mut self.continuity.auto_sync, "Sync every 15 minutes after the first successful comparison")
-            .on_hover_text("While FocusFlow is open, unchanged remote backups can accept newer local work. Changes from another device wait for review.");
+            .on_hover_text("While FlowState is open, unchanged remote backups can accept newer local work. Changes from another device wait for review.");
         ui.horizontal_wrapped(|ui| {
             for (label, react) in [
                 ("Compare native workspace", false),

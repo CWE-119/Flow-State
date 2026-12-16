@@ -1,5 +1,5 @@
-use focusflow_domain::{Note, study::Project};
-use focusflow_storage::Store;
+use flowstate_domain::{Note, study::Project};
+use flowstate_storage::Store;
 use rusqlite::{Connection, params};
 #[test]
 fn trash_preserves_relationships_blocks_stale_writes_and_survives_backup() {

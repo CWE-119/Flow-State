@@ -1,8 +1,8 @@
 //! Native canvas tools. Expensive image decoding and stroke rasterization run off the UI thread.
 use crate::{app::App, canvas_render};
 use eframe::egui::{self, Color32, Pos2, Vec2};
-use focusflow_application::Command;
-use focusflow_domain::{
+use flowstate_application::Command;
+use flowstate_domain::{
     Board, DrawingSummary,
     canvas::{CanvasObject, CanvasObjectKind, MAX_COORDINATE},
 };
@@ -103,7 +103,7 @@ impl App {
         if self.board_inflight.is_some() || self.canvas_ui.opening {
             return;
         }
-        if let Err(error) = focusflow_domain::validate_title(&self.drawing_title) {
+        if let Err(error) = flowstate_domain::validate_title(&self.drawing_title) {
             self.board_save_failed();
             self.fail(error.to_string());
             return;
@@ -490,7 +490,7 @@ impl App {
                         let ctx = ui.ctx().clone();
                         std::thread::spawn(move || {
                             let result = crate::graphics::board_png(&board)
-                                .and_then(|bytes| focusflow_storage::write_new_file(&path, &bytes))
+                                .and_then(|bytes| flowstate_storage::write_new_file(&path, &bytes))
                                 .map_err(|error| error.to_string());
                             let _ = tx.send(Loaded::PngExport(result));
                             ctx.request_repaint();
@@ -499,7 +499,7 @@ impl App {
                 }
                 for (label, name, vector) in [
                     ("SVG", "canvas.svg", true),
-                    ("Board JSON", "canvas.focusflow.json", false),
+                    ("Board JSON", "canvas.flowstate.json", false),
                 ] {
                     if ui.button(label).clicked() {
                         ui.close();
@@ -510,7 +510,7 @@ impl App {
                                 serde_json::to_vec(&self.board).map_err(anyhow::Error::from)
                             };
                             match result
-                                .and_then(|data| focusflow_storage::write_new_file(&path, &data))
+                                .and_then(|data| flowstate_storage::write_new_file(&path, &data))
                             {
                                 Ok(()) => self.info("Canvas exported"),
                                 Err(e) => self.fail(e.to_string()),
@@ -1221,7 +1221,7 @@ mod tests {
         assert!(!app.board_dirty);
         assert_ne!(app.drawing_id, 0);
         let id = app.drawing_id;
-        let saved = focusflow_storage::Store::open(&path)
+        let saved = flowstate_storage::Store::open(&path)
             .unwrap()
             .drawing(id)
             .unwrap();

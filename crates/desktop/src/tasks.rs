@@ -1,7 +1,7 @@
 use crate::app::App;
 use eframe::egui::{self, Color32, RichText};
-use focusflow_application::{Command, Form, FormKind};
-use focusflow_domain::{Task, TaskCategory};
+use flowstate_application::{Command, Form, FormKind};
+use flowstate_domain::{Task, TaskCategory};
 
 #[derive(Default)]
 pub struct Tasks {
@@ -455,7 +455,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("tasks.db");
         {
-            let mut store = focusflow_storage::Store::open(&path).unwrap();
+            let mut store = flowstate_storage::Store::open(&path).unwrap();
             store
                 .save_task(&Task {
                     title: "Existing".into(),

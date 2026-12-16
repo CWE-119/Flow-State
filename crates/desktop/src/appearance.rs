@@ -3,7 +3,7 @@ use crate::{
     theme::{self, Palette},
 };
 use eframe::egui;
-use focusflow_application::Command;
+use flowstate_application::Command;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum ThemeSource {

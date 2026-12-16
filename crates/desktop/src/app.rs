@@ -1,7 +1,7 @@
 use chrono::Timelike;
 use eframe::egui::{self, RichText};
-use focusflow_application::{Command, Event, Worker};
-use focusflow_domain::*;
+use flowstate_application::{Command, Event, Worker};
+use flowstate_domain::*;
 use std::{
     path::PathBuf,
     sync::mpsc,
@@ -61,7 +61,7 @@ pub struct App {
     pub has_editor: bool,
     pub saving: bool,
     pub deleting_note: bool,
-    pub pending_forms: std::collections::BTreeSet<focusflow_application::FormKind>,
+    pub pending_forms: std::collections::BTreeSet<flowstate_application::FormKind>,
     pub autosave_blocked: bool,
     pub last_edit: Instant,
     pub last_draft: Instant,
@@ -103,7 +103,7 @@ pub struct App {
     pub selected_shares: std::collections::BTreeSet<i64>,
     pub changes: Vec<Change>,
     pub plugin_paths: Vec<PathBuf>,
-    pub plugins: Vec<focusflow_plugins::Plugin>,
+    pub plugins: Vec<flowstate_plugins::Plugin>,
     pub plugin_output: String,
     pub plugin_busy: bool,
     pub background_tx: mpsc::Sender<Background>,
@@ -366,7 +366,7 @@ impl App {
                 Event::FormSaved(form) => self.form_saved(form),
                 Event::FormFailed { form, message } => {
                     self.pending_forms.remove(&form.kind());
-                    if form.kind() == focusflow_application::FormKind::StudyAvailability {
+                    if form.kind() == flowstate_application::FormKind::StudyAvailability {
                         self.send(Command::Refresh);
                     }
                     self.fail(message);
@@ -526,7 +526,7 @@ impl App {
                 Event::Info(s) => self.info(s),
                 Event::Error(e) => self.fail(e),
                 Event::CommandFailed { operation, message } => {
-                    use focusflow_application::Operation;
+                    use flowstate_application::Operation;
                     match operation {
                         Operation::Note => {
                             self.saving = false;
@@ -643,7 +643,7 @@ impl App {
     pub fn reload_plugins(&mut self) {
         self.plugins.clear();
         for path in self.plugin_paths.clone() {
-            match focusflow_plugins::Plugin::load(&path) {
+            match flowstate_plugins::Plugin::load(&path) {
                 Ok(p) => self.plugins.push(p),
                 Err(e) => self.fail(format!("Plugin {}: {e}", path.display())),
             }
@@ -906,7 +906,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("routes.db");
         let note_id = {
-            let mut store = focusflow_storage::Store::open(&path).unwrap();
+            let mut store = flowstate_storage::Store::open(&path).unwrap();
             store.create_folder("Physics", None).unwrap();
             store
                 .save_task(&Task {
@@ -923,7 +923,7 @@ mod tests {
                 })
                 .unwrap();
             store
-                .save_project(&focusflow_domain::study::Project {
+                .save_project(&flowstate_domain::study::Project {
                     id: "physics".into(),
                     name: "Physics".into(),
                     kind: "course".into(),
@@ -938,7 +938,7 @@ mod tests {
             store
                 .plan_study("physics", None, "Review lab worksheet", &tomorrow, 40, 60)
                 .unwrap();
-            let availability = focusflow_domain::study::StudyAvailability {
+            let availability = flowstate_domain::study::StudyAvailability {
                 enabled: true,
                 weekdays: [30; 7],
                 ..Default::default()
@@ -947,7 +947,7 @@ mod tests {
                 .save_study_availability(&Default::default(), &availability)
                 .unwrap();
             store
-                .save_reading(&focusflow_domain::study::Reading {
+                .save_reading(&flowstate_domain::study::Reading {
                     workspace_id: "physics".into(),
                     title: "Experimental methods".into(),
                     url: "doi:10.5555/example.methods".into(),
@@ -1095,7 +1095,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(app.allow_close && app.timer_elapsed.is_zero());
-        let store = focusflow_storage::Store::open(&dir.path().join("timer-close.db")).unwrap();
+        let store = flowstate_storage::Store::open(&dir.path().join("timer-close.db")).unwrap();
         assert_eq!(store.workspace().unwrap().focus_minutes, 25);
     }
 }

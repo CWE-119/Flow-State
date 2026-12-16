@@ -5,7 +5,7 @@ pub mod github;
 pub mod releases;
 use anyhow::{Context, Result, bail, ensure};
 use chrono::{Duration, NaiveDate, Utc};
-use focusflow_domain::Deadline;
+use flowstate_domain::Deadline;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};

@@ -1,6 +1,6 @@
 use crate::{app::App, explorer::Explorer};
 use eframe::egui::{self, Pos2, RichText, Stroke, Vec2};
-use focusflow_domain::{Note, Workspace, study::wiki_targets};
+use flowstate_domain::{Note, Workspace, study::wiki_targets};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -392,7 +392,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use focusflow_domain::Folder;
+    use flowstate_domain::Folder;
 
     #[test]
     fn qualified_links_and_folders_resolve_without_choosing_an_ambiguous_title() {

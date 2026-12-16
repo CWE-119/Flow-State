@@ -8,8 +8,8 @@ use crate::{
     widgets::{self, Icon},
 };
 use eframe::egui::{self, Align, Layout, RichText};
-use focusflow_ai::{Protocol, Provider};
-use focusflow_application::Command;
+use flowstate_ai::{Protocol, Provider};
+use flowstate_application::Command;
 
 pub const FONT_SETTING: &str = "ui.editor.font";
 
@@ -369,7 +369,7 @@ impl App {
         group(
             ui,
             "Colour theme",
-            "Pick where FocusFlow takes its colours from.",
+            "Pick where FlowState takes its colours from.",
             |ui| {
                 row(ui, "Colours come from", "", |ui| {
                     for &source in crate::appearance::ThemeSource::CHOICES {
@@ -527,9 +527,9 @@ impl App {
             |ui| {
                 let saving = self
                     .pending_forms
-                    .contains(&focusflow_application::FormKind::Setting);
+                    .contains(&flowstate_application::FormKind::Setting);
                 if let Some(value) = self.reader.vim.settings(ui, saving) {
-                    self.submit_form(focusflow_application::Form::Setting {
+                    self.submit_form(flowstate_application::Form::Setting {
                         key: crate::vim::SETTING.into(),
                         value,
                     });
@@ -802,7 +802,7 @@ impl App {
         group(
             ui,
             "Session key",
-            "For the connection the assistant is using. Kept in memory only, until FocusFlow closes.",
+            "For the connection the assistant is using. Kept in memory only, until FlowState closes.",
             |ui| {
                 ui.add(
                     widgets::field(&mut self.assistant.session_key)

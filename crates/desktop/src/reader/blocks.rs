@@ -234,7 +234,7 @@ impl App {
         let Some((updated, at)) = reorder(text, spans, from, action, caret) else {
             return;
         };
-        if updated.len() > focusflow_domain::MAX_TEXT && updated.len() > text.len() {
+        if updated.len() > flowstate_domain::MAX_TEXT && updated.len() > text.len() {
             self.fail("This change would exceed the note size limit.");
             return;
         }
@@ -467,9 +467,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("blocks.db");
         let content = "αlpha\n\nBeta\n\nGamma";
-        let note = focusflow_storage::Store::open(&path)
+        let note = flowstate_storage::Store::open(&path)
             .unwrap()
-            .save_note(&focusflow_domain::Note {
+            .save_note(&flowstate_domain::Note {
                 title: "Block controls".into(),
                 content: content.into(),
                 ..Default::default()

@@ -1,6 +1,6 @@
 use chrono::{Local, TimeZone};
-use focusflow_domain::{Reminder, Task, TaskCategory};
-use focusflow_storage::{Store, migrate_copy};
+use flowstate_domain::{Reminder, Task, TaskCategory};
+use flowstate_storage::{Store, migrate_copy};
 use rusqlite::Connection;
 
 #[test]

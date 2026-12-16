@@ -1,7 +1,7 @@
 use crate::app::{App, Page};
 use eframe::egui::{self, RichText};
-use focusflow_ai::{Cancellation, Event, Provider, Request};
-use focusflow_application::Command;
+use flowstate_ai::{Cancellation, Event, Provider, Request};
+use flowstate_application::Command;
 use std::{sync::mpsc, thread};
 /// A tutor's nudge rather than a solution, as Derive's checker gives.
 pub const TUTOR_HINT: &str = "Act as a patient tutor. Find the first step in my working that is wrong and give one sentence that points at the mistake. Do not give the answer or the corrected step. If every step is right, say so briefly.";
@@ -246,7 +246,7 @@ impl App {
                 let wake = ctx.clone();
                 thread::spawn(move || {
                     let result =
-                        focusflow_ai::generate(&provider, &request, &key, &cancel, |event| {
+                        flowstate_ai::generate(&provider, &request, &key, &cancel, |event| {
                             let _ = tx.send(Message::Event(event));
                             wake.request_repaint();
                         });

@@ -1,6 +1,6 @@
 use crate::app::App;
-use focusflow_application::{Command, Form};
-use focusflow_domain::{
+use flowstate_application::{Command, Form};
+use flowstate_domain::{
     Reminder, Task, TaskCategory,
     study::{Project, Reading},
 };

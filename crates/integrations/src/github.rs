@@ -147,7 +147,7 @@ impl Repository {
             ensure!(valid_sha(sha), "Invalid GitHub backup version");
         }
         let client = self.connect(token)?;
-        let mut body = serde_json::json!({"message":"Update encrypted FocusFlow native workspace", "content": STANDARD.encode(sealed)});
+        let mut body = serde_json::json!({"message":"Update encrypted FlowState native workspace", "content": STANDARD.encode(sealed)});
         if let Some(sha) = expected {
             body["sha"] = sha.into();
         }
@@ -183,7 +183,7 @@ fn valid_sha(sha: &str) -> bool {
 fn request(builder: RequestBuilder, token: &str) -> RequestBuilder {
     builder
         .bearer_auth(token)
-        .header("User-Agent", "FocusFlow Native")
+        .header("User-Agent", "FlowState Native")
         .header("X-GitHub-Api-Version", "2026-03-10")
 }
 

@@ -1,7 +1,7 @@
 use crate::app::App;
 use eframe::egui;
-use focusflow_application::Command;
-use focusflow_integrations::releases::{self, Release};
+use flowstate_application::Command;
+use flowstate_integrations::releases::{self, Release};
 use std::{
     sync::mpsc,
     time::{Duration, Instant},
@@ -10,6 +10,8 @@ use std::{
 type CheckResult = Result<Option<Release>, String>;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
+/// Hidden credit, revealed from Settings → Updates & data.
+const CREDIT: &str = "FlowState · crafted by I.E.S.S.A.C";
 
 #[derive(Default)]
 pub struct Updates {
@@ -48,7 +50,7 @@ impl App {
             };
             if let Ok(Some(release)) = &result {
                 self.info(format!(
-                    "FocusFlow {} is available in Settings → Updates",
+                    "FlowState {} is available in Settings → Updates",
                     release.version
                 ));
             }
@@ -66,11 +68,32 @@ impl App {
     }
 
     pub fn update_settings(&mut self, ui: &mut egui::Ui) {
-        ui.label(format!("Installed version {VERSION}"));
+        // Clicking the version five times shows who made FlowState.
+        let taps_id = egui::Id::new("flowstate-version-taps");
+        let mut taps = ui
+            .ctx()
+            .data(|data| data.get_temp::<u8>(taps_id))
+            .unwrap_or(0);
+        let version = ui.add(
+            egui::Label::new(format!("Installed version {VERSION}"))
+                .selectable(false)
+                .sense(egui::Sense::click()),
+        );
+        if version.clicked() {
+            taps = taps.saturating_add(1);
+            ui.ctx().data_mut(|data| data.insert_temp(taps_id, taps));
+        }
+        if taps >= 5 {
+            ui.label(
+                egui::RichText::new(CREDIT)
+                    .italics()
+                    .color(ui.visuals().weak_text_color()),
+            );
+        }
         if ui
             .checkbox(
                 &mut self.updates.automatic,
-                "Check daily while FocusFlow is open",
+                "Check daily while FlowState is open",
             )
             .changed()
         {
@@ -86,7 +109,7 @@ impl App {
         }
         match &self.updates.result {
             Some(Ok(Some(release))) => {
-                ui.strong(format!("FocusFlow {} is available", release.version));
+                ui.strong(format!("FlowState {} is available", release.version));
                 ui.horizontal_wrapped(|ui| {
                     if let Some(package) = &release.package {
                         ui.hyperlink_to("Download package", package);

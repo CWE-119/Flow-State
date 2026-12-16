@@ -1,7 +1,7 @@
 use crate::{app::App, theme};
 use eframe::egui::{self, RichText};
-use focusflow_application::{Command, Form, FormKind};
-use focusflow_domain::{
+use flowstate_application::{Command, Form, FormKind};
+use flowstate_domain::{
     citations::{self, BibliographyFormat, Source},
     study::{Reading, StudyItem},
 };
@@ -314,7 +314,7 @@ impl App {
                         lookup.result = None;
                         lookup.pending = Some(receive);
                         std::thread::spawn(move || {
-                            let result = focusflow_integrations::crossref::lookup(&value)
+                            let result = flowstate_integrations::crossref::lookup(&value)
                                 .map_err(|error| format!("{error:#}"));
                             let _ = send.send(result);
                             wake.request_repaint();

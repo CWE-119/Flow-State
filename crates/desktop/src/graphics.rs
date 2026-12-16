@@ -66,7 +66,7 @@ fn raster(svg: &str, limit: u32) -> Result<tiny_skia::Pixmap> {
     Ok(image)
 }
 
-pub fn board_png(board: &focusflow_domain::Board) -> Result<Vec<u8>> {
+pub fn board_png(board: &flowstate_domain::Board) -> Result<Vec<u8>> {
     Ok(raster(&board.svg()?, 4096)?.encode_png()?)
 }
 
@@ -94,7 +94,7 @@ fn render(kind: Kind, source: &str) -> Result<ColorImage> {
         return crate::canvas_render::decode_image(source);
     }
     if kind == Kind::RemoteImage {
-        let bytes = focusflow_integrations::fetch_note_image(source)?;
+        let bytes = flowstate_integrations::fetch_note_image(source)?;
         return crate::canvas_render::decode_image_bytes(&bytes);
     }
     ensure!(
@@ -231,7 +231,7 @@ fn dbml_svg(source: &str) -> Result<String> {
                 .max()
                 .unwrap_or(0);
     }
-    let escape = focusflow_domain::diagrams::escape_xml;
+    let escape = flowstate_domain::diagrams::escape_xml;
     let mut svg = format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\" font-family=\"sans-serif\" font-size=\"13\">",
         columns * 294 + 16,
@@ -346,7 +346,7 @@ mod tests {
         assert!(mermaid.pixels.iter().any(|pixel| pixel.a() != 0));
         let dbml = render(Kind::Dbml, "Table students {\n id integer [pk]\n}\nTable labs {\n id integer [pk]\n student_id integer [ref: > students.id]\n}").unwrap();
         assert!(dbml.pixels.iter().any(|pixel| pixel.a() != 0));
-        let board = focusflow_domain::Board {
+        let board = flowstate_domain::Board {
             format: "focusflow-board-v2".into(),
             ..Default::default()
         };
@@ -362,18 +362,18 @@ mod tests {
         assert!(circuit.pixels.iter().any(|pixel| pixel.a() != 0));
     }
 
-    /// Writes circuit previews for visual review: `FOCUSFLOW_CIRCUIT_DIR=… cargo test -- --ignored`.
+    /// Writes circuit previews for visual review: `FLOWSTATE_CIRCUIT_DIR=… cargo test -- --ignored`.
     #[test]
     #[ignore]
     fn dump_circuit_previews() {
-        let Ok(dir) = std::env::var("FOCUSFLOW_CIRCUIT_DIR") else {
+        let Ok(dir) = std::env::var("FLOWSTATE_CIRCUIT_DIR") else {
             return;
         };
         let mut sources: Vec<(String, String)> = crate::circuit::TEMPLATES
             .iter()
             .map(|(name, source)| (name.to_string(), source.to_string()))
             .collect();
-        if let Ok(extra) = std::env::var("FOCUSFLOW_CIRCUIT_FILE") {
+        if let Ok(extra) = std::env::var("FLOWSTATE_CIRCUIT_FILE") {
             sources.push(("extra".into(), std::fs::read_to_string(extra).unwrap()));
         }
         for (name, source) in sources {

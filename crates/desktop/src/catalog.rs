@@ -1,6 +1,6 @@
 use crate::app::{App, Page};
 use eframe::egui::{self, RichText};
-use focusflow_integrations::catalog::{self, Diagram};
+use flowstate_integrations::catalog::{self, Diagram};
 use std::sync::mpsc;
 
 struct Entry {

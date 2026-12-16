@@ -50,7 +50,7 @@ use clap::{Parser, Subcommand};
 use std::path::{Path, PathBuf};
 #[derive(Parser)]
 #[command(
-    name = "focusflow",
+    name = "flowstate",
     version,
     about = "Local-first Rust workspace for notes, focus, diagrams, and AI assistance"
 )]
@@ -89,24 +89,33 @@ enum Action {
     /// Run a complete isolated storage/command/plugin smoke test.
     Smoke,
 }
+/// The native workspace. FlowState was called FocusFlow; an existing workspace in the
+/// old data directory keeps opening until one exists under the new name.
 fn default_path() -> Result<PathBuf> {
-    Ok(
-        directories::ProjectDirs::from("org", "FocusFlow", "FocusFlow Native")
-            .context("Could not locate user data directory; pass --db")?
-            .data_local_dir()
-            .join("workspace.db"),
-    )
+    let workspace = |organization: &str, application: &str| {
+        directories::ProjectDirs::from("org", organization, application)
+            .map(|dirs| dirs.data_local_dir().join("workspace.db"))
+    };
+    let current = workspace("FlowState", "FlowState Native")
+        .context("Could not locate user data directory; pass --db")?;
+    if !current.exists()
+        && let Some(legacy) = workspace("FocusFlow", "FocusFlow Native")
+        && legacy.exists()
+    {
+        return Ok(legacy);
+    }
+    Ok(current)
 }
 
 fn write_crash_report(path: &Path, details: std::fmt::Arguments<'_>) {
     let now = chrono::Utc::now();
     let report = path.with_extension(format!("crash-{}.log", now.format("%Y%m%dT%H%M%S%.3fZ")));
     let contents = format!(
-        "FocusFlow {} · {now}\n\n{details}\n",
+        "FlowState {} · {now}\n\n{details}\n",
         env!("CARGO_PKG_VERSION")
     );
-    if focusflow_storage::write_new_file(&report, contents.as_bytes()).is_ok() {
-        eprintln!("FocusFlow crash report written to {}", report.display());
+    if flowstate_storage::write_new_file(&report, contents.as_bytes()).is_ok() {
+        eprintln!("FlowState crash report written to {}", report.display());
     }
 }
 
@@ -119,7 +128,7 @@ fn main() -> Result<()> {
     {
         println!(
             "{}",
-            serde_json::to_string_pretty(&focusflow_storage::migrate_copy(source, destination)?)?
+            serde_json::to_string_pretty(&flowstate_storage::migrate_copy(source, destination)?)?
         );
         return Ok(());
     }
@@ -130,11 +139,11 @@ fn main() -> Result<()> {
     }) = &args.command
     {
         anyhow::ensure!(
-            std::fs::metadata(input)?.len() <= focusflow_domain::MAX_TEXT as u64,
+            std::fs::metadata(input)?.len() <= flowstate_domain::MAX_TEXT as u64,
             "Input too large"
         );
-        let plugin = focusflow_plugins::Plugin::load(manifest)?;
-        focusflow_storage::write_new_file(
+        let plugin = flowstate_plugins::Plugin::load(manifest)?;
+        flowstate_storage::write_new_file(
             output,
             plugin
                 .transform(&std::fs::read_to_string(input)?)?
@@ -153,7 +162,7 @@ fn main() -> Result<()> {
                 "Workspace does not exist: {}",
                 path.display()
             );
-            let store = focusflow_storage::Store::open(&path)?;
+            let store = flowstate_storage::Store::open(&path)?;
             store.check()?;
             let w = store.workspace()?;
             println!(
@@ -165,18 +174,18 @@ fn main() -> Result<()> {
             );
         }
         Some(Action::Share { notes, output }) => {
-            let mut s = focusflow_application::Service::open(&path)?;
-            s.execute(focusflow_application::Command::ExportBundle {
+            let mut s = flowstate_application::Service::open(&path)?;
+            s.execute(flowstate_application::Command::ExportBundle {
                 ids: notes,
                 path: output,
             })?;
         }
         Some(Action::Import { input }) => {
-            let mut s = focusflow_application::Service::open(&path)?;
-            s.execute(focusflow_application::Command::ImportBundle(input))?;
+            let mut s = flowstate_application::Service::open(&path)?;
+            s.execute(flowstate_application::Command::ImportBundle(input))?;
         }
         Some(Action::Backup { output }) => {
-            focusflow_storage::Store::open(&path)?.backup(&output)?
+            flowstate_storage::Store::open(&path)?.backup(&output)?
         }
         None => {
             let panic_path = path.clone();
@@ -190,13 +199,13 @@ fn main() -> Result<()> {
             }));
             let options = eframe::NativeOptions {
                 viewport: eframe::egui::ViewportBuilder::default()
-                    .with_title("FocusFlow · Native Workspace")
+                    .with_title("FlowState · Native Workspace")
                     .with_inner_size([1360., 900.])
                     .with_min_inner_size([520., 600.]),
                 ..Default::default()
             };
             let result = eframe::run_native(
-                "FocusFlow",
+                "FlowState",
                 options,
                 Box::new(|cc| Ok(Box::new(app::App::new(cc, path.clone())))),
             );
@@ -210,40 +219,40 @@ fn main() -> Result<()> {
     Ok(())
 }
 fn smoke() -> Result<()> {
-    let dir = std::env::temp_dir().join(format!("focusflow-smoke-{}", uuid::Uuid::new_v4()));
+    let dir = std::env::temp_dir().join(format!("flowstate-smoke-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir(&dir)?;
     let result = (|| -> Result<()> {
         let path = dir.join("workspace.db");
-        let mut service = focusflow_application::Service::open(&path)?;
-        let events = service.execute(focusflow_application::Command::SaveNote(
-            focusflow_domain::Note {
+        let mut service = flowstate_application::Service::open(&path)?;
+        let events = service.execute(flowstate_application::Command::SaveNote(
+            flowstate_domain::Note {
                 title: "Smoke note".into(),
-                content: focusflow_domain::diagrams::TEMPLATES[0].1.into(),
+                content: flowstate_domain::diagrams::TEMPLATES[0].1.into(),
                 ..Default::default()
             },
         ))?;
         let id = events
             .iter()
             .find_map(|e| {
-                if let focusflow_application::Event::NoteSaved(n) = e {
+                if let flowstate_application::Event::NoteSaved(n) = e {
                     Some(n.id)
                 } else {
                     None
                 }
             })
             .context("No saved note")?;
-        service.execute(focusflow_application::Command::ExportBundle {
+        service.execute(flowstate_application::Command::ExportBundle {
             ids: vec![id],
             path: dir.join("share.json"),
         })?;
-        service.execute(focusflow_application::Command::Backup(
+        service.execute(flowstate_application::Command::Backup(
             dir.join("backup.db"),
         ))?;
         drop(service);
-        let store = focusflow_storage::Store::open(&path)?;
+        let store = flowstate_storage::Store::open(&path)?;
         store.check()?;
         anyhow::ensure!(
-            store.note(id)?.content == focusflow_domain::diagrams::TEMPLATES[0].1,
+            store.note(id)?.content == flowstate_domain::diagrams::TEMPLATES[0].1,
             "Diagram changed in round trip"
         );
         println!("PASS: create, persist, share, verified backup, reopen, lossless ASCII diagram");

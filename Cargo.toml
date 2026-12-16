@@ -14,12 +14,12 @@ serde_json = "1"
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 tempfile = "3"
-focusflow-domain = { path = "crates/domain" }
-focusflow-storage = { path = "crates/storage" }
-focusflow-ai = { path = "crates/ai" }
-focusflow-plugins = { path = "crates/plugins" }
-focusflow-integrations = { path = "crates/integrations" }
-focusflow-application = { path = "crates/application" }
+flowstate-domain = { path = "crates/domain" }
+flowstate-storage = { path = "crates/storage" }
+flowstate-ai = { path = "crates/ai" }
+flowstate-plugins = { path = "crates/plugins" }
+flowstate-integrations = { path = "crates/integrations" }
+flowstate-application = { path = "crates/application" }
 
 [profile.dev]
 debug = 1

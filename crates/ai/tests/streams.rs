@@ -1,4 +1,4 @@
-use focusflow_ai::*;
+use flowstate_ai::*;
 use std::{
     io::{Read, Write},
     net::TcpListener,

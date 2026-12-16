@@ -96,7 +96,7 @@ impl Snapshot {
                 .copied()
                 .chain([CITATIONS])
                 .collect(),
-            _ => bail!("Unsupported FocusFlow snapshot"),
+            _ => bail!("Unsupported FlowState snapshot"),
         };
         ensure!(
             self.tables.len() == expected.len()
@@ -374,7 +374,7 @@ fn replace_tables(tx: &Transaction<'_>, snapshot: &Snapshot) -> Result<()> {
                     .get("data")
                     .and_then(Value::as_str)
                     .context("Missing citation metadata")?;
-                let citation: focusflow_domain::citations::Citation =
+                let citation: flowstate_domain::citations::Citation =
                     serde_json::from_str(raw).context("Invalid citation metadata in backup")?;
                 citation.validate()?;
             }

@@ -1,5 +1,5 @@
 [package]
-name = "focusflow-ai"
+name = "flowstate-ai"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

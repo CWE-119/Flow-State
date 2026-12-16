@@ -1,7 +1,7 @@
 //! The offline default AI: a local Ollama server on loopback. Discovery, model choice,
 //! and on-request downloads, shared by Settings, the assistant, handwriting, and the coach.
 use eframe::egui;
-use focusflow_ai::{
+use flowstate_ai::{
     Cancellation, Protocol, Provider,
     handwriting::{self, LocalModel, PullProgress},
 };
@@ -243,7 +243,7 @@ pub fn setup_card(ui: &mut egui::Ui, local: &mut LocalAi, need_vision: bool) -> 
             }
             Status::Missing(_) => {
                 ui.strong("Set up offline AI");
-                ui.label("FocusFlow uses Ollama to run AI on this computer. Nothing leaves your device.");
+                ui.label("FlowState uses Ollama to run AI on this computer. Nothing leaves your device.");
                 ui.label("1. Install Ollama from ollama.com (Linux: curl -fsSL https://ollama.com/install.sh | sh).");
                 ui.label(format!(
                     "2. Download a vision model: ollama pull {}",

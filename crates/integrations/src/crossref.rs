@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, ensure};
-use focusflow_domain::citations::{Citation, CitationKind, Source, doi_url, normalize_doi};
+use flowstate_domain::citations::{Citation, CitationKind, Source, doi_url, normalize_doi};
 use serde::Deserialize;
 use std::{io::Read, time::Duration};
 
@@ -70,7 +70,7 @@ pub fn lookup(value: &str) -> Result<Source> {
         .context("Unexpected DOI link")?;
     let client = reqwest::blocking::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .user_agent("FocusFlow-Native/Citation-Lookup")
+        .user_agent("FlowState-Native/Citation-Lookup")
         .timeout(Duration::from_secs(12))
         .build()?;
     let response = client

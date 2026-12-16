@@ -1620,13 +1620,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "98de4bbd547a563b716d8dfa9aad1cb19bfab00f4fa09a6a4ed21dbcf44ce9c4"
 
 [[package]]
-name = "fnv"
-version = "1.0.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
-
-[[package]]
-name = "focusflow-ai"
+name = "flowstate-ai"
 version = "2.0.0-dev"
 dependencies = [
  "anyhow",
@@ -1638,21 +1632,21 @@ dependencies = [
 ]
 
 [[package]]
-name = "focusflow-application"
+name = "flowstate-application"
 version = "2.0.0-dev"
 dependencies = [
  "anyhow",
  "chrono",
- "focusflow-ai",
- "focusflow-domain",
- "focusflow-plugins",
- "focusflow-storage",
+ "flowstate-ai",
+ "flowstate-domain",
+ "flowstate-plugins",
+ "flowstate-storage",
  "serde_json",
  "tempfile",
 ]
 
 [[package]]
-name = "focusflow-desktop"
+name = "flowstate-desktop"
 version = "2.0.0-dev"
 dependencies = [
  "anyhow",
@@ -1664,12 +1658,12 @@ dependencies = [
  "directories",
  "eframe",
  "egui_kittest",
- "focusflow-ai",
- "focusflow-application",
- "focusflow-domain",
- "focusflow-integrations",
- "focusflow-plugins",
- "focusflow-storage",
+ "flowstate-ai",
+ "flowstate-application",
+ "flowstate-domain",
+ "flowstate-integrations",
+ "flowstate-plugins",
+ "flowstate-storage",
  "image",
  "mermaid-rs-renderer",
  "notify-rust",
@@ -1695,7 +1689,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "focusflow-domain"
+name = "flowstate-domain"
 version = "2.0.0-dev"
 dependencies = [
  "anyhow",
@@ -1711,13 +1705,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "focusflow-integrations"
+name = "flowstate-integrations"
 version = "2.0.0-dev"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
  "chrono",
- "focusflow-domain",
+ "flowstate-domain",
  "reqwest",
  "semver",
  "serde",
@@ -1728,7 +1722,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "focusflow-plugins"
+name = "flowstate-plugins"
 version = "2.0.0-dev"
 dependencies = [
  "anyhow",
@@ -1740,7 +1734,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "focusflow-storage"
+name = "flowstate-storage"
 version = "2.0.0-dev"
 dependencies = [
  "aes-gcm",
@@ -1748,7 +1742,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "flate2",
- "focusflow-domain",
+ "flowstate-domain",
  "rusqlite",
  "scrypt",
  "serde",
@@ -1758,6 +1752,12 @@ dependencies = [
  "uuid",
  "zeroize",
 ]
+
+[[package]]
+name = "fnv"
+version = "1.0.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
 
 [[package]]
 name = "foldhash"

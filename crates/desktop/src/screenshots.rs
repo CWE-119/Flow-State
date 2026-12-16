@@ -1,12 +1,12 @@
 //! Offscreen page captures for side-by-side visual review with the web app.
 //!
 //! ```sh
-//! FOCUSFLOW_SCREENSHOT_DB=/path/to/native.db FOCUSFLOW_SCREENSHOT_DIR=/tmp/shots \
-//!   cargo test -p focusflow-desktop --locked capture_pages -- --ignored
+//! FLOWSTATE_SCREENSHOT_DB=/path/to/native.db FLOWSTATE_SCREENSHOT_DIR=/tmp/shots \
+//!   cargo test -p flowstate-desktop --locked capture_pages -- --ignored
 //! ```
 //!
 //! The database is opened directly, so point this at a disposable copy. Set
-//! `FOCUSFLOW_SCREENSHOT_SEED=1` with a path that doesn't exist yet to start from a demo workspace.
+//! `FLOWSTATE_SCREENSHOT_SEED=1` with a path that doesn't exist yet to start from a demo workspace.
 use crate::app::{App, Page};
 use eframe::egui;
 use egui_kittest::{Harness, kittest::Queryable};
@@ -47,8 +47,8 @@ fn capture(harness: &mut Harness<'_, App>, directory: &std::path::Path, name: &s
 
 /// Fills a new database with a small, representative workspace.
 fn seed_demo(path: &std::path::Path) {
-    use focusflow_domain::{Folder, Note};
-    let mut store = focusflow_storage::Store::open(path).expect("open demo database");
+    use flowstate_domain::{Folder, Note};
+    let mut store = flowstate_storage::Store::open(path).expect("open demo database");
     for (name, parent, color) in [
         ("Physics", None, "#4f92c9"),
         ("Labs", Some("Physics"), "#58a55c"),
@@ -73,7 +73,7 @@ fn seed_demo(path: &std::path::Path) {
             })
             .unwrap();
     }
-    let folder = |store: &mut focusflow_storage::Store, name: &str| {
+    let folder = |store: &mut flowstate_storage::Store, name: &str| {
         let workspace = store.workspace().unwrap();
         workspace
             .folders
@@ -177,17 +177,17 @@ fn seed_demo(path: &std::path::Path) {
 }
 
 #[test]
-#[ignore = "writes screenshots; run explicitly with FOCUSFLOW_SCREENSHOT_DB and _DIR"]
+#[ignore = "writes screenshots; run explicitly with FLOWSTATE_SCREENSHOT_DB and _DIR"]
 fn capture_pages() {
-    let path = PathBuf::from(std::env::var("FOCUSFLOW_SCREENSHOT_DB").expect("database path"));
-    let seeded = std::env::var_os("FOCUSFLOW_SCREENSHOT_SEED").is_some() && !path.exists();
+    let path = PathBuf::from(std::env::var("FLOWSTATE_SCREENSHOT_DB").expect("database path"));
+    let seeded = std::env::var_os("FLOWSTATE_SCREENSHOT_SEED").is_some() && !path.exists();
     if seeded {
         seed_demo(&path);
     }
     let directory =
-        PathBuf::from(std::env::var("FOCUSFLOW_SCREENSHOT_DIR").expect("output directory"));
+        PathBuf::from(std::env::var("FLOWSTATE_SCREENSHOT_DIR").expect("output directory"));
     std::fs::create_dir_all(&directory).unwrap();
-    let note = std::env::var("FOCUSFLOW_SCREENSHOT_NOTE").ok();
+    let note = std::env::var("FLOWSTATE_SCREENSHOT_NOTE").ok();
 
     for (suffix, size) in [
         ("", egui::vec2(1280., 880.)),

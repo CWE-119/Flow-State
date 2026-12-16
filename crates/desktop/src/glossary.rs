@@ -1,7 +1,7 @@
 use crate::app::App;
 use eframe::egui::{self, RichText};
-use focusflow_application::{Command, Form, FormKind};
-use focusflow_domain::GlossaryTerm;
+use flowstate_application::{Command, Form, FormKind};
+use flowstate_domain::GlossaryTerm;
 use regex::{Regex, RegexBuilder};
 use std::{collections::HashMap, ops::Range, sync::Arc};
 

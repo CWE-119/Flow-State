@@ -1,5 +1,5 @@
 [package]
-name = "focusflow-application"
+name = "flowstate-application"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,10 +8,10 @@ rust-version.workspace = true
 anyhow.workspace = true
 serde_json.workspace = true
 chrono.workspace = true
-focusflow-domain.workspace = true
-focusflow-storage.workspace = true
-focusflow-ai.workspace = true
-focusflow-plugins.workspace = true
+flowstate-domain.workspace = true
+flowstate-storage.workspace = true
+flowstate-ai.workspace = true
+flowstate-plugins.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

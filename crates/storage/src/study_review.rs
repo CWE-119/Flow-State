@@ -1,6 +1,6 @@
 use super::*;
 use chrono::{Datelike, Weekday};
-use focusflow_domain::study::StudyWeek;
+use flowstate_domain::study::StudyWeek;
 
 impl Store {
     pub fn study_week(&self, workspace: Option<&str>, monday: NaiveDate) -> Result<StudyWeek> {
@@ -85,7 +85,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use focusflow_domain::study::{MoveStudyBlock, Project, StudyAvailability};
+    use flowstate_domain::study::{MoveStudyBlock, Project, StudyAvailability};
     use std::collections::BTreeMap;
 
     fn study_store() -> Result<(tempfile::TempDir, Store)> {

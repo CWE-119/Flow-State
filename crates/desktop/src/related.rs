@@ -1,7 +1,7 @@
 //! Related notes: notes that share rare words and tags with the open one but aren't linked
 //! yet, so the knowledge map can grow from suggestions.
 
-use focusflow_domain::Note;
+use flowstate_domain::Note;
 use std::collections::{HashMap, HashSet};
 
 const STOP: [&str; 60] = [

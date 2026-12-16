@@ -1,9 +1,9 @@
 use crate::app::App;
 use eframe::egui;
-use focusflow_application::Command;
-use focusflow_domain::Deadline;
-use focusflow_integrations::{Connection, GoogleAuth, Provider};
-use focusflow_storage::CalendarSettings;
+use flowstate_application::Command;
+use flowstate_domain::Deadline;
+use flowstate_integrations::{Connection, GoogleAuth, Provider};
+use flowstate_storage::CalendarSettings;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -292,7 +292,7 @@ impl App {
         let wake = ctx.clone();
         thread::spawn(move || {
             for c in connections {
-                let result = focusflow_integrations::sync(
+                let result = flowstate_integrations::sync(
                     &c,
                     credentials
                         .get(&c.scope())
@@ -395,7 +395,7 @@ impl App {
                         let _ = notify_rust::Notification::new()
                             .summary(&title)
                             .body(&format!("Due {due}"))
-                            .appname("FocusFlow")
+                            .appname("FlowState")
                             .show();
                     }
                 });

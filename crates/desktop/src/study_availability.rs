@@ -1,8 +1,8 @@
 use crate::app::App;
 use chrono::NaiveDate;
 use eframe::egui::{self, RichText};
-use focusflow_application::{Form, FormKind};
-use focusflow_domain::{
+use flowstate_application::{Form, FormKind};
+use flowstate_domain::{
     local_day,
     study::{StudyAvailability, StudyStep},
 };

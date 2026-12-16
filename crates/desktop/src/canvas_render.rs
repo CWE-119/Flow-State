@@ -2,7 +2,7 @@
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use eframe::egui::ColorImage;
-use focusflow_domain::Stroke;
+use flowstate_domain::Stroke;
 use image::{DynamicImage, ImageFormat, ImageReader};
 use std::{
     io::{Cursor, Read},
@@ -67,7 +67,7 @@ pub fn raster_strokes(
         }
         let mut path = tiny_skia::PathBuilder::new();
         path.move_to(stroke.points[0][0], stroke.points[0][1]);
-        use focusflow_domain::canvas::InkSegment;
+        use flowstate_domain::canvas::InkSegment;
         for segment in stroke.segments() {
             match segment {
                 InkSegment::Line([x, y]) => path.line_to(x, y),

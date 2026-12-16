@@ -5,8 +5,8 @@ use crate::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use eframe::egui::{self, ColorImage, RichText};
-use focusflow_ai::{Cancellation, Event, Provider, handwriting::Mode};
-use focusflow_domain::{MAX_TEXT, Stroke};
+use flowstate_ai::{Cancellation, Event, Provider, handwriting::Mode};
+use flowstate_domain::{MAX_TEXT, Stroke};
 use std::{io::Cursor, path::PathBuf, sync::mpsc, thread};
 
 struct Prepared {
@@ -138,7 +138,7 @@ impl Handwriting {
         let mode = self.mode;
         thread::spawn(move || {
             let mut result = String::new();
-            let response = focusflow_ai::handwriting::recognize(
+            let response = flowstate_ai::handwriting::recognize(
                 &provider,
                 &png,
                 mode,
@@ -363,7 +363,7 @@ impl App {
                 .providers
                 .get(index)
                 .map(|p| {
-                    if focusflow_ai::handwriting::is_local(p) {
+                    if flowstate_ai::handwriting::is_local(p) {
                         format!("{} (offline)", p.name)
                     } else {
                         format!("{} (online)", p.name)
@@ -406,7 +406,7 @@ impl App {
             }
             Engine::Provider(index) => {
                 let provider = self.assistant.providers[index].clone();
-                if !focusflow_ai::handwriting::is_local(&provider) {
+                if !flowstate_ai::handwriting::is_local(&provider) {
                     let host = provider
                         .base_url
                         .split("://")

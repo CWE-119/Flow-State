@@ -113,7 +113,7 @@ pub fn latex(title: &str, markdown: &str) -> String {
                         body.push_str("\\end{center}\n\n");
                     } else if matches!(label.as_str(), "mermaid" | "dbml") {
                         body.push_str(&format!(
-                            "% {label} diagram omitted; it renders in FocusFlow.\n\n"
+                            "% {label} diagram omitted; it renders in FlowState.\n\n"
                         ));
                     } else {
                         let language = listing_language(&label)
@@ -276,7 +276,7 @@ pub fn latex(title: &str, markdown: &str) -> String {
         ""
     };
     format!(
-        "% Exported from FocusFlow.\n\\documentclass[11pt]{{article}}\n\\usepackage{{iftex}}\n\\ifPDFTeX\n  \\usepackage[utf8]{{inputenc}}\n  \\usepackage[T1]{{fontenc}}\n\\else\n  \\usepackage{{fontspec}}\n\\fi\n\\usepackage{{amsmath,amssymb}}\n\\usepackage[margin=2.5cm]{{geometry}}\n\\usepackage[normalem]{{ulem}}\n\\usepackage{{listings,xcolor}}\n\\lstset{{basicstyle=\\ttfamily\\small,breaklines=true,frame=single,rulecolor=\\color{{gray!40}}}}\n\\usepackage{{pgfplots}}\n\\pgfplotsset{{compat=1.17}}\n{circuitikz}\\usepackage{{hyperref}}\n\n\\title{{{}}}\n\\date{{}}\n\n\\begin{{document}}\n\\maketitle\n\n{}\\end{{document}}\n",
+        "% Exported from FlowState.\n\\documentclass[11pt]{{article}}\n\\usepackage{{iftex}}\n\\ifPDFTeX\n  \\usepackage[utf8]{{inputenc}}\n  \\usepackage[T1]{{fontenc}}\n\\else\n  \\usepackage{{fontspec}}\n\\fi\n\\usepackage{{amsmath,amssymb}}\n\\usepackage[margin=2.5cm]{{geometry}}\n\\usepackage[normalem]{{ulem}}\n\\usepackage{{listings,xcolor}}\n\\lstset{{basicstyle=\\ttfamily\\small,breaklines=true,frame=single,rulecolor=\\color{{gray!40}}}}\n\\usepackage{{pgfplots}}\n\\pgfplotsset{{compat=1.17}}\n{circuitikz}\\usepackage{{hyperref}}\n\n\\title{{{}}}\n\\date{{}}\n\n\\begin{{document}}\n\\maketitle\n\n{}\\end{{document}}\n",
         escape(title),
         body
     )
@@ -317,7 +317,7 @@ pub fn pdf(source: &str, destination: &Path) -> Result<(), String> {
         .find(|(name, _)| on_path(name))
         .ok_or("No TeX engine found. Install tectonic, TeX Live or MiKTeX to export PDFs.")?;
     let directory = std::env::temp_dir().join(format!(
-        "focusflow-export-{}-{}",
+        "flowstate-export-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

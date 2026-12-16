@@ -1,5 +1,5 @@
-use focusflow_domain::{Folder, GlossaryTerm, Note};
-use focusflow_storage::Store;
+use flowstate_domain::{Folder, GlossaryTerm, Note};
+use flowstate_storage::Store;
 use std::fs;
 
 #[test]
@@ -177,7 +177,7 @@ fn react_annotation_documents_keep_geometry_and_reject_stale_saves() {
 
 #[test]
 fn study_links_and_card_edits_keep_underlying_data_and_review_schedule() {
-    use focusflow_domain::{
+    use flowstate_domain::{
         Card,
         study::{Project, StudyItem, StudyLink},
     };

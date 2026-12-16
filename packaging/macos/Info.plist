@@ -3,11 +3,11 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleExecutable</key>
-    <string>focusflow</string>
+    <string>flowstate</string>
     <key>CFBundleIdentifier</key>
     <string>com.cwe119.focusflow</string>
     <key>CFBundleName</key>
-    <string>FocusFlow</string>
+    <string>FlowState</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -15,6 +15,6 @@
     <key>CFBundleVersion</key>
     <string>2.0.0</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>FocusFlow uses the microphone when you start the audio visualizer.</string>
+    <string>FlowState uses the microphone when you start the audio visualizer.</string>
 </dict>
 </plist>

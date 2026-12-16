@@ -4,8 +4,8 @@ use crate::{
     widgets::{self, Icon, icon_button},
 };
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Stroke, Vec2};
-use focusflow_application::{Command, Form, FormKind};
-use focusflow_domain::{Folder, Workspace};
+use flowstate_application::{Command, Form, FormKind};
+use flowstate_domain::{Folder, Workspace};
 use std::collections::{HashMap, HashSet};
 
 const COMPACT_WIDTH: f32 = 680.;
@@ -1382,7 +1382,7 @@ fn paint_row(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use focusflow_domain::Note;
+    use flowstate_domain::Note;
 
     #[test]
     fn collapsed_and_filtered_subtrees_keep_the_correct_branches() {

@@ -68,7 +68,7 @@ impl App {
         }
         self.reader.single_pane = !self.reader.single_pane;
         self.reader.editing_focus = true;
-        self.send(focusflow_application::Command::SetSetting {
+        self.send(flowstate_application::Command::SetSetting {
             key: SPLIT_SETTING.into(),
             value: if self.reader.single_pane { "off" } else { "on" }.into(),
         });
@@ -195,8 +195,8 @@ mod tests {
     use super::*;
     use egui::{Event, Key, Modifiers, vec2};
     use egui_kittest::{Harness, kittest::Queryable};
-    use focusflow_domain::Note;
-    use focusflow_storage::Store;
+    use flowstate_domain::Note;
+    use flowstate_storage::Store;
     use std::time::{Duration, Instant};
 
     fn workspace(path: &std::path::Path, width: f32) -> Harness<'static, App> {

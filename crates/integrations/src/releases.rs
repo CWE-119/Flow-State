@@ -3,7 +3,7 @@ use semver::Version;
 use serde::Deserialize;
 use std::{io::Read, time::Duration};
 
-const REPOSITORY: &str = match option_env!("FOCUSFLOW_RELEASE_REPOSITORY") {
+const REPOSITORY: &str = match option_env!("FLOWSTATE_RELEASE_REPOSITORY") {
     Some(repository) => repository,
     None => "CWE-119/focus-flow-dashboard",
 };
@@ -34,7 +34,7 @@ pub fn check(current: &str, platform: Option<&str>) -> Result<Option<Release>> {
     let response = reqwest::blocking::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(15))
-        .user_agent("FocusFlow-Native")
+        .user_agent("FlowState-Native")
         .build()?
         .get(api)
         .header("Accept", "application/vnd.github+json")
@@ -73,7 +73,11 @@ fn select(releases: Vec<Published>, current: &Version, platform: Option<&str>) -
             .any(|asset| asset.name == name)
             .then(|| format!("{root}/download/{tag}/{name}"))
     };
-    let package = platform.and_then(|suffix| download(&format!("FocusFlow-{version}-{suffix}")));
+    // Releases published before the rename use the FocusFlow package name.
+    let package = platform.and_then(|suffix| {
+        download(&format!("FlowState-{version}-{suffix}"))
+            .or_else(|| download(&format!("FocusFlow-{version}-{suffix}")))
+    });
     Some(Release {
         version: version.to_string(),
         page: format!("{root}/tag/{tag}"),
@@ -93,7 +97,7 @@ mod tests {
           {"tag_name":"v99.0.0","draft":false,"prerelease":false,"assets":[]},
           {"tag_name":"native-v8.0.0","draft":true,"prerelease":false,"assets":[]},
           {"tag_name":"native-v4.0.0-beta.1","draft":false,"prerelease":true,"assets":[]},
-          {"tag_name":"native-v2.1.0","draft":false,"prerelease":false,"assets":[{"name":"FocusFlow-2.1.0-linux-x64.tar.gz","browser_download_url":"https://example.org/wrong"},{"name":"SHA256SUMS.txt"}]},
+          {"tag_name":"native-v2.1.0","draft":false,"prerelease":false,"assets":[{"name":"FlowState-2.1.0-linux-x64.tar.gz","browser_download_url":"https://example.org/wrong"},{"name":"SHA256SUMS.txt"}]},
           {"tag_name":"native-v2.0.0","draft":false,"prerelease":false,"assets":[]}
         ]"#).unwrap()
         };

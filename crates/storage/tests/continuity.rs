@@ -1,5 +1,5 @@
-use focusflow_domain::Note;
-use focusflow_storage::{Snapshot, Store};
+use flowstate_domain::Note;
+use flowstate_storage::{Snapshot, Store};
 
 const REACT_BACKUP: &[u8] = include_bytes!("fixtures/react-backup.enc.json");
 const PASSPHRASE: &str = "fixture-passphrase-2027";

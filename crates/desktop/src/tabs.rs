@@ -2,7 +2,7 @@
 
 use crate::{app::App, document::Document, theme, widgets};
 use eframe::egui::{self, Pos2, Rect, RichText, Vec2};
-use focusflow_application::Command;
+use flowstate_application::Command;
 use std::{collections::HashSet, sync::Arc};
 
 /// Device setting with the open tabs and the active note: "3,8,12;8".

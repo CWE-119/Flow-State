@@ -1,5 +1,5 @@
 use crate::Command;
-use focusflow_domain::{
+use flowstate_domain::{
     Card, Folder, GlossaryTerm, Reminder, Task, TaskCategory,
     study::{MoveStudyBlock, Project, Reading, StudyAvailability},
 };

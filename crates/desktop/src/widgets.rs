@@ -782,7 +782,7 @@ pub fn friendly_when(value: &str, today: chrono::NaiveDate) -> Option<String> {
             local.format("%H:%M")
         ));
     }
-    focusflow_domain::local_day(value).map(|day| friendly_day(day, today))
+    flowstate_domain::local_day(value).map(|day| friendly_day(day, today))
 }
 
 pub fn inline_icon(ui: &mut egui::Ui, icon: Icon, color: Color32) {

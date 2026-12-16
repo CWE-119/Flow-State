@@ -1,4 +1,4 @@
-use focusflow_integrations::*;
+use flowstate_integrations::*;
 use serde_json::json;
 use std::collections::VecDeque;
 use url::Url;

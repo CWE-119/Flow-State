@@ -15,7 +15,7 @@ use anyhow::{Context, Result, bail, ensure};
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 pub use continuity::{MAX_ENCRYPTED_BYTES, Snapshot};
 pub use device_settings::CalendarSettings;
-use focusflow_domain::*;
+use flowstate_domain::*;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::Value;
 use std::{
@@ -405,7 +405,7 @@ impl Store {
     pub fn save_drawing(&mut self, drawing: &Drawing) -> Result<i64> {
         validate_title(&drawing.title)?;
         ensure!(
-            drawing.data.len() <= focusflow_domain::canvas::MAX_BOARD_BYTES,
+            drawing.data.len() <= flowstate_domain::canvas::MAX_BOARD_BYTES,
             "Drawing too large"
         );
         let _: Value = serde_json::from_str(&drawing.data)?;
