@@ -93,8 +93,29 @@ fn read_capped(
         let _ = (&mut stream).take(limit).read_to_end(&mut text);
         // Keep draining so a chatty program doesn't block on a full pipe.
         let _ = std::io::copy(&mut stream, &mut std::io::sink());
-        String::from_utf8_lossy(&text).into_owned()
+        decode(&text)
     })
+}
+
+/// Program output as text. Some Windows tools, such as the WSL launcher behind `bash.exe`,
+/// write UTF-16; read that as UTF-16 rather than showing a NUL after every letter.
+fn decode(bytes: &[u8]) -> String {
+    let utf16 = bytes.len() >= 4
+        && bytes.len().is_multiple_of(2)
+        && bytes.iter().skip(1).step_by(2).filter(|&&b| b == 0).count() * 4 >= bytes.len();
+    if utf16 {
+        let units: Vec<u16> = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&pair| u16::from_le_bytes(pair))
+            .collect();
+        String::from_utf16_lossy(&units)
+            .trim_start_matches('\u{feff}')
+            .to_string()
+    } else {
+        String::from_utf8_lossy(bytes).into_owned()
+    }
 }
 
 /// Runs `program` with `code` on standard input, keeping at most `limit` bytes of output.
@@ -324,10 +345,19 @@ mod tests {
 
     #[test]
     fn cells_run_with_a_time_limit_and_report_errors() {
-        if !installed("bash") {
+        let stop = AtomicBool::new(false);
+        // Windows has a `bash.exe` that only starts WSL, which may have no Linux installed.
+        let works = installed("bash")
+            && matches!(
+                execute("bash", &["-s"], "exit 0", &stop, OUTPUT_LIMIT),
+                Run::Done {
+                    status: Some(0),
+                    ..
+                }
+            );
+        if !works {
             return;
         }
-        let stop = AtomicBool::new(false);
         let Run::Done { stdout, status, .. } = execute(
             "bash",
             &["-s"],
@@ -352,5 +382,16 @@ mod tests {
         };
         assert!(stderr.starts_with("Couldn't start"));
         assert!(interpreter("Python").is_some() && interpreter("rust").is_none());
+    }
+
+    #[test]
+    fn utf16_output_is_read_as_text() {
+        let wide: Vec<u8> = "\u{feff}No distribution.\r\n"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        assert_eq!(decode(&wide), "No distribution.\r\n");
+        assert_eq!(decode("hello\n".as_bytes()), "hello\n");
+        assert_eq!(decode("Grüße, π ≈ 3.14".as_bytes()), "Grüße, π ≈ 3.14");
     }
 }
