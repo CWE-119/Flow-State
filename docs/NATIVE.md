@@ -146,6 +146,8 @@ Open **More → Commands & shortcuts**, press F1, or press Ctrl/Cmd+K. Search by
 | Ctrl/Cmd+B | Toggle the Explorer in Notes or the note graph |
 | Ctrl/Cmd+E | Switch an open note between Edit and Preview |
 | Ctrl/Cmd+/ | Search for a block to insert while editing a note |
+| Alt+Up / Alt+Down | Move the current Markdown block up or down in Edit |
+| Alt+Shift+Down | Duplicate the current block in Edit |
 | Ctrl/Cmd+Shift+F | Toggle reading focus in an open note |
 | Ctrl/Cmd+Shift+J / R | Quick-add a task or create a reminder |
 | Ctrl/Cmd+Shift+Space | Start or pause the focus timer |
@@ -157,16 +159,25 @@ Choose **More → Appearance** to use a bundled workspace palette, follow the sy
 
 ### Vim mode and block insertion
 
-Enable **Vim mode in notes** under **Settings → Editor**, then choose **Save Vim settings**. Enter Edit to start in Normal mode. The status bar shows the current mode. Edit the motion and command bindings in the same settings pane. Bindings can be sequences such as `gg` or keys such as `<C-r>` and `<Left>`. Changes are saved in the current workspace.
+Press **F1**, search for **Vim and editor settings**, enable **Vim mode in notes**, and choose **Save Vim settings**. You can also open the Editor section of Settings. On narrow windows, choose Editor from the section dropdown. Vim is optional and applies only to the note body. Enter Edit to start in Normal mode. The status bar shows the current mode.
+
+Bindings accept up to four keys, including sequences such as `gg`, named keys such as `<Left>` and some control keys such as `<C-r>`. Clear a field to disable that binding. Hover over a field to see its default. Conflicting sequences and reserved application shortcuts prevent saving. Existing custom bindings take priority over newly added defaults. Changes apply to this workspace after a successful save.
 
 | Keys | Action |
 | --- | --- |
 | `h j k l`, `w b e`, `0 ^ $`, `gg G` | Move by character, line, word, or document. Use counts such as `3j` or `12G`. |
+| `W B E`, `{ }` | Move by whitespace-separated words (including punctuation) or jump between paragraphs. |
+| `f F t T`, `;` and `,` | Find a character forward or backward on this line. Use `t` or `T` to stop one character short. Repeat the search with `;` or reverse it with `,`. For example, `2f=` finds the second equals sign. |
+| `iw aw iW aW` | Target a word on the current line in Visual mode or after an operator. Try `ciw` to replace a word or `daW` to delete a whitespace-separated word and adjoining space. Remapping the component keys also changes these sequences. |
 | `i a I A o O`, then Esc | Insert text, then return to Normal mode. Ctrl/Cmd+E switches back to Preview. |
 | `v V`, `d c y`, `x` | Select characters or lines, operate over a motion such as `dw`, or repeat an operator for a line such as `dd`. |
 | `p P`, `u`, Ctrl+R | Put yanked or deleted text, undo, and redo. Yank also copies to the system clipboard. |
 
-Type `/` on a blank line or press Ctrl/Cmd+/ in Edit to find headings, tasks, equations, tables, callouts, and other Markdown blocks. Use ↑ or ↓ to choose a match and Enter to insert it. The slash works in Insert mode while Vim is enabled.
+Type `/` on a blank line or press Ctrl/Cmd+/ in Edit to find headings, tasks, equations, tables, callouts, and other Markdown blocks. Use ↑ or ↓ to choose a match and Enter to insert it. The slash works in Insert mode while Vim is enabled. Escape dismisses the picker and leaves the slash in the note.
+
+Hover over a block in Edit. Drag the six dots in the left margin to reorder the block, or click them to move, duplicate, copy Markdown, or draft a recall card. On a saved note, **Create recall card** fills the answer from that block. Supply the question and review it before saving. An existing draft stays intact. Keyboard users can also find these actions with F1.
+
+Each top-level list, table, callout, or fenced code block moves as a unit. A heading moves independently of the paragraphs below it. The editor preserves Markdown and uses the same undo history and autosave as typing. A move can add a blank line to keep neighboring paragraphs separate.
 
 ## Drawing canvas
 

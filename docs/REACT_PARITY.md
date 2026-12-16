@@ -35,6 +35,12 @@ The native notes pane uses the same Edit and Preview toggle and formatting toolb
 | Standalone canvas | Native ink, eraser, image import, pan/zoom, undo/redo, autosave, clipboard and editing copies of React boards are available. Shift-click selects multiple text and image objects for group movement, rotation, scaling, copying and deletion. The saved ink preview and PNG/SVG export use the React board's stroke smoothing. Editable JSON is also available. |
 | ASCII diagrams | Native templates, import, editable monospace source, clipboard and lossless text/SVG export are available. The in-app catalog searches the public dataset and preserves diagrams' whitespace and source links. |
 
+### Notion-style workflows
+
+The native editor supports slash insertion, dragging a block by its handle, keyboard reordering, duplication, Markdown copy and recall drafts from a block. The editor finds block boundaries in the note's Markdown. The note remains a single versioned document, so vault export, backup and sharing keep using the existing format.
+
+The React workspace and the native app both use dedicated note, task and study records. Neither provides a Notion connector, stable per-block identities, arbitrary page properties with database views, or live co-editing. Those workflows need additional storage and synchronization support. The native [editing guide](NATIVE.md#vim-mode-and-block-insertion) lists the current shortcuts and block boundaries.
+
 ## Study and continuity
 
 | React workflow | Rust coverage and remaining work |

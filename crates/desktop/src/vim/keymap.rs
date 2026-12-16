@@ -23,6 +23,8 @@ pub(super) enum Insert {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Action {
     Move(Motion),
+    Find { forward: bool, till: bool },
+    RepeatFind { reverse: bool },
     Insert(Insert),
     Operate(Operator),
     Visual { lines: bool },
@@ -159,6 +161,85 @@ const MOTIONS: &[Binding] = &[
     ),
 ];
 
+const EXTENDED_MOTIONS: &[Binding] = &[
+    bind("big_word", "Next WORD", "W", Action::Move(Motion::BigWord)),
+    bind(
+        "back_big_word",
+        "Previous WORD",
+        "B",
+        Action::Move(Motion::BackBigWord),
+    ),
+    bind(
+        "end_big_word",
+        "End of WORD",
+        "E",
+        Action::Move(Motion::EndBigWord),
+    ),
+    bind(
+        "paragraph_back",
+        "Previous paragraph",
+        "{",
+        Action::Move(Motion::ParagraphBack),
+    ),
+    bind(
+        "paragraph_forward",
+        "Next paragraph",
+        "}",
+        Action::Move(Motion::ParagraphForward),
+    ),
+];
+
+const CHARACTER_SEARCH: &[Binding] = &[
+    bind(
+        "find_forward",
+        "Find next character",
+        "f",
+        Action::Find {
+            forward: true,
+            till: false,
+        },
+    ),
+    bind(
+        "find_back",
+        "Find previous character",
+        "F",
+        Action::Find {
+            forward: false,
+            till: false,
+        },
+    ),
+    bind(
+        "till_forward",
+        "Stop before next match",
+        "t",
+        Action::Find {
+            forward: true,
+            till: true,
+        },
+    ),
+    bind(
+        "till_back",
+        "Stop after previous match",
+        "T",
+        Action::Find {
+            forward: false,
+            till: true,
+        },
+    ),
+    bind(
+        "repeat_find",
+        "Repeat search",
+        ";",
+        Action::RepeatFind { reverse: false },
+    ),
+    bind(
+        "reverse_find",
+        "Reverse search",
+        ",",
+        Action::RepeatFind { reverse: true },
+    ),
+];
+
 const EDITING: &[Binding] = &[
     bind(
         "insert",
@@ -259,7 +340,12 @@ pub(super) struct Keymap(Vec<(Vec<Stroke>, Action, &'static str)>);
 impl Keymap {
     pub(super) fn parse(preferences: &Preferences) -> Result<Self, String> {
         let mut keys: Vec<(Vec<Stroke>, Action, &'static str)> = Vec::new();
-        for binding in MOTIONS.iter().chain(EDITING) {
+        for binding in MOTIONS
+            .iter()
+            .chain(EXTENDED_MOTIONS)
+            .chain(CHARACTER_SEARCH)
+            .chain(EDITING)
+        {
             let raw = preferences
                 .overrides
                 .get(binding.name)
@@ -319,20 +405,43 @@ fn sequence(mut value: &str) -> Result<Vec<Stroke>, &'static str> {
 }
 
 impl Preferences {
-    pub(super) fn show(&mut self, ui: &mut egui::Ui) -> bool {
-        let mut changed = ui
-            .checkbox(&mut self.enabled, "Vim mode in notes")
-            .changed();
-        ui.label("Use sequences like gg or <C-r>. Leave a binding blank to disable it.");
-        for (label, bindings) in [("Motions", MOTIONS), ("Modes and editing", EDITING)] {
+    /// A key in a saved custom sequence wins over a newly added default.
+    /// Keep the collision visible as a disabled motion in Settings.
+    pub(super) fn preserve_existing_bindings(&mut self) {
+        for binding in EXTENDED_MOTIONS.iter().chain(CHARACTER_SEARCH) {
+            if !self.overrides.contains_key(binding.name)
+                && self
+                    .overrides
+                    .values()
+                    .any(|value| value.trim().starts_with(binding.default))
+            {
+                self.overrides.insert(binding.name.into(), String::new());
+            }
+        }
+    }
+
+    pub(super) fn bindings(&mut self, ui: &mut egui::Ui) -> bool {
+        let mut changed = false;
+        for (label, bindings) in [
+            ("Motions", MOTIONS),
+            ("Words and paragraphs", EXTENDED_MOTIONS),
+            ("Find on this line", CHARACTER_SEARCH),
+            ("Modes and editing", EDITING),
+        ] {
             egui::CollapsingHeader::new(label)
                 .default_open(label == "Motions")
                 .show(ui, |ui| {
+                    if label == "Words and paragraphs" {
+                        ui.label("WORD includes punctuation. Use iw or aw with a selection or an operator, such as ciw or daW.");
+                    }
+                    let width = ui.available_width();
+                    let field = (width * 0.4 - 16.).clamp(42., 105.);
                     egui::Grid::new(("vim-bindings", label))
+                        .max_col_width((width - field - 30.).max(70.))
                         .num_columns(2)
                         .show(ui, |ui| {
                             for binding in bindings {
-                                ui.label(binding.label);
+                                let label = ui.add(egui::Label::new(binding.label).wrap());
                                 let mut value = self
                                     .overrides
                                     .get(binding.name)
@@ -341,10 +450,12 @@ impl Preferences {
                                     .add(
                                         crate::widgets::field(&mut value)
                                             .id_salt(binding.name)
-                                            .desired_width(105.)
+                                            .desired_width(field)
                                             .char_limit(48)
-                                            .hint_text(binding.default),
+                                            .hint_text("Disabled"),
                                     )
+                                    .labelled_by(label.id)
+                                    .on_hover_text(format!("Default key  {}", binding.default))
                                     .changed()
                                 {
                                     if value == binding.default {

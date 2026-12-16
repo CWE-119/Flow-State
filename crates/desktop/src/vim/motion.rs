@@ -1,6 +1,46 @@
 use std::ops::Range;
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
+#[derive(Clone, Copy)]
+pub(super) struct Find {
+    pub forward: bool,
+    pub till: bool,
+    pub character: char,
+}
+
+impl Find {
+    pub(super) fn target(self, text: &str, at: usize, count: usize, repeat: bool) -> Option<usize> {
+        let hit = |(_, cluster): &(usize, &str)| cluster.starts_with(self.character);
+        // Repeating t or T must skip the match that left us next to it.
+        let skip_adjacent = self.till && repeat;
+        if self.forward {
+            let end = line_end(text, at);
+            let start = next(text, at).min(end);
+            let (offset, _) = text[start..end]
+                .grapheme_indices(true)
+                .filter(hit)
+                .filter(|(i, _)| !skip_adjacent || *i != 0)
+                .nth(count - 1)?;
+            let found = start + offset;
+            Some(if self.till {
+                previous(text, found)
+            } else {
+                found
+            })
+        } else {
+            let start = line_start(text, at);
+            let (offset, _) = text[start..at]
+                .grapheme_indices(true)
+                .rev()
+                .filter(hit)
+                .filter(|(i, _)| !skip_adjacent || next(text, start + *i) != at)
+                .nth(count - 1)?;
+            let found = start + offset;
+            Some(if self.till { next(text, found) } else { found })
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Motion {
     Left,
@@ -10,6 +50,11 @@ pub(super) enum Motion {
     Word,
     BackWord,
     EndWord,
+    BigWord,
+    BackBigWord,
+    EndBigWord,
+    ParagraphBack,
+    ParagraphForward,
     LineStart,
     Nonblank,
     LineEnd,
@@ -27,7 +72,7 @@ impl Motion {
     }
 
     pub(super) fn inclusive(self) -> bool {
-        matches!(self, Self::EndWord | Self::LineEnd)
+        matches!(self, Self::EndWord | Self::EndBigWord | Self::LineEnd)
     }
 
     pub(super) fn target(
@@ -37,7 +82,7 @@ impl Motion {
         count: Option<usize>,
         column: &mut Option<usize>,
     ) -> usize {
-        let steps = count.unwrap_or(1);
+        let steps = count.unwrap_or(1).max(1);
         if self.vertical() {
             let column = *column
                 .get_or_insert_with(|| text[line_start(text, at)..at].graphemes(true).count());
@@ -63,15 +108,39 @@ impl Motion {
                 };
                 nonblank(text, start)
             }
+            Self::Left | Self::Right => {
+                // Scan the line once, even for a large numeric prefix.
+                if self == Self::Left {
+                    let start = line_start(text, at);
+                    text[start..at]
+                        .grapheme_indices(true)
+                        .rev()
+                        .nth(steps - 1)
+                        .map_or(start, |(offset, _)| start + offset)
+                } else {
+                    let end = line_end(text, at);
+                    text[at..end]
+                        .grapheme_indices(true)
+                        .nth(steps)
+                        .map_or(end, |(offset, _)| at + offset)
+                }
+            }
             _ => {
                 let mut at = at;
                 for _ in 0..steps {
                     let target = match self {
-                        Self::Left => previous(text, at).max(line_start(text, at)),
-                        Self::Right => next(text, at).min(line_end(text, at)),
-                        Self::Word => next_word(text, at),
-                        Self::BackWord => previous_word(text, at),
-                        Self::EndWord => word_end(text, skip_space(text, next(text, at))),
+                        Self::Word | Self::BigWord => next_word(text, at, self == Self::BigWord),
+                        Self::BackWord | Self::BackBigWord => {
+                            previous_word(text, at, self == Self::BackBigWord)
+                        }
+                        Self::EndWord | Self::EndBigWord => word_end(
+                            text,
+                            skip_space(text, next(text, at)),
+                            self == Self::EndBigWord,
+                        ),
+                        Self::ParagraphBack | Self::ParagraphForward => {
+                            paragraph(text, at, self == Self::ParagraphForward)
+                        }
                         _ => at,
                     };
                     if at == target {
@@ -160,6 +229,23 @@ pub(super) fn lines(text: &str, a: usize, b: usize) -> Range<usize> {
     line_start(text, a.min(b))..following_line(text, a.max(b)).unwrap_or(text.len())
 }
 
+fn paragraph(text: &str, at: usize, forward: bool) -> usize {
+    let mut start = line_start(text, at);
+    let mut in_text = line_end(text, start) > start;
+    loop {
+        let target = move_lines(text, start, 1, forward);
+        if target == start {
+            return if forward { text.len() } else { 0 };
+        }
+        start = target;
+        if line_end(text, start) != start {
+            in_text = true;
+        } else if in_text {
+            return start;
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Space,
@@ -167,38 +253,43 @@ enum Kind {
     Punctuation,
 }
 
-fn kind(text: &str, at: usize) -> Option<Kind> {
+fn kind(text: &str, at: usize, big: bool) -> Option<Kind> {
     text[at..].chars().next().map(|ch| match ch {
         ch if ch.is_whitespace() => Kind::Space,
-        ch if ch.is_alphanumeric() || ch == '_' => Kind::Word,
+        ch if big || ch.is_alphanumeric() || ch == '_' => Kind::Word,
         _ => Kind::Punctuation,
     })
 }
 
 fn skip_space(text: &str, mut at: usize) -> usize {
-    while kind(text, at) == Some(Kind::Space) {
+    while kind(text, at, false) == Some(Kind::Space) {
         at = next(text, at);
     }
     at
 }
 
-fn next_word(text: &str, at: usize) -> usize {
-    let end = if kind(text, at) == Some(Kind::Space) {
+fn next_word(text: &str, at: usize, big: bool) -> usize {
+    let end = if kind(text, at, big) == Some(Kind::Space) {
         at
     } else {
-        next(text, word_end(text, at))
+        next(text, word_end(text, at, big))
     };
     skip_space(text, end)
 }
 
-fn previous_word(text: &str, at: usize) -> usize {
+fn previous_word(text: &str, at: usize, big: bool) -> usize {
     let mut at = previous(text, at);
-    while at > 0 && kind(text, at) == Some(Kind::Space) {
+    while at > 0 && kind(text, at, big) == Some(Kind::Space) {
         at = previous(text, at);
     }
+    word_start(text, at, big)
+}
+
+fn word_start(text: &str, mut at: usize, big: bool) -> usize {
+    let word = kind(text, at, big);
     while at > 0 {
         let before = previous(text, at);
-        if kind(text, before) != kind(text, at) {
+        if kind(text, before, big) != word {
             break;
         }
         at = before;
@@ -206,9 +297,9 @@ fn previous_word(text: &str, at: usize) -> usize {
     at
 }
 
-pub(super) fn word_end(text: &str, mut at: usize) -> usize {
-    let word = kind(text, at);
-    while let Some(next_kind) = kind(text, next(text, at)) {
+pub(super) fn word_end(text: &str, mut at: usize, big: bool) -> usize {
+    let word = kind(text, at, big);
+    while let Some(next_kind) = kind(text, next(text, at), big) {
         if Some(next_kind) != word {
             break;
         }
@@ -217,9 +308,67 @@ pub(super) fn word_end(text: &str, mut at: usize) -> usize {
     at
 }
 
+/// Inner and around-word objects stay on the current line. Prefer trailing
+/// whitespace for "around", and fall back to leading whitespace at line end.
+pub(super) fn word_object(
+    text: &str,
+    at: usize,
+    big: bool,
+    around: bool,
+    count: usize,
+) -> Range<usize> {
+    let base = line_start(text, at);
+    let line = &text[base..line_end(text, at)];
+    let at = at - base;
+    if at >= line.len() {
+        return base + at..base + at;
+    }
+    let mut start = word_start(line, at, big);
+    let mut end = next(line, word_end(line, at, big));
+    let on_space = kind(line, at, big) == Some(Kind::Space);
+    for _ in 0..count.saturating_sub(1) + usize::from(around && on_space) {
+        let word = skip_space(line, end);
+        if word == line.len() {
+            break;
+        }
+        end = next(line, word_end(line, word, big));
+    }
+    if around && !on_space {
+        let after = skip_space(line, end);
+        if after == end && start > 0 && kind(line, previous(line, start), big) == Some(Kind::Space)
+        {
+            start = word_start(line, previous(line, start), big);
+        }
+        end = after;
+    }
+    base + start..base + end
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn punctuation_and_blank_lines_define_distinct_motion_boundaries() {
+        let text = "α=5.0   e\u{301}lan\r\n\r\n\r\ntwo\n\nthree";
+        let second = text.find("two").unwrap();
+        let separator = text.find("\r\n\r\n").unwrap() + 2;
+        let target = |motion: Motion, at, count| motion.target(text, at, Some(count), &mut None);
+        assert_eq!(target(Motion::Word, 0, 1), "α".len());
+        assert_eq!(target(Motion::BigWord, 0, 1), text.find('e').unwrap());
+        assert_eq!(target(Motion::EndBigWord, 0, 1), text.find('0').unwrap());
+        assert_eq!(target(Motion::BackBigWord, second, 2), 0);
+        assert_eq!(target(Motion::ParagraphForward, 0, 1), separator);
+        assert_eq!(target(Motion::ParagraphForward, 0, 2), second + 4);
+        assert_eq!(target(Motion::ParagraphBack, text.len(), 2), second - 2);
+        assert_eq!(target(Motion::ParagraphForward, 0, usize::MAX), text.len());
+        assert_eq!(&text[word_object(text, 0, true, true, 1)], "α=5.0   ");
+        assert_eq!(
+            &text[word_object(text, separator - 3, false, true, 1)],
+            "   e\u{301}lan"
+        );
+        assert!(word_object(text, separator, false, true, 1).is_empty());
+    }
 
     #[test]
     fn logical_lines_and_words_keep_unicode_graphemes_together() {

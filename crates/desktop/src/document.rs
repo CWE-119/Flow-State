@@ -472,21 +472,25 @@ fn band_toned(
     response
 }
 
+pub(crate) fn markdown(source: &str) -> Parser<'_> {
+    Parser::new_ext(
+        source,
+        Options::ENABLE_TABLES
+            | Options::ENABLE_TASKLISTS
+            | Options::ENABLE_STRIKETHROUGH
+            | Options::ENABLE_MATH
+            | Options::ENABLE_WIKILINKS
+            | Options::ENABLE_FOOTNOTES
+            | Options::ENABLE_GFM,
+    )
+}
+
 impl Document {
     pub fn parse(source: &str) -> Self {
         let mut builder = Build::default();
         // Bare CircuiTikZ environments preview like fenced circuit blocks.
         let source = crate::circuit::fence_environments(source);
-        for event in Parser::new_ext(
-            &source,
-            Options::ENABLE_TABLES
-                | Options::ENABLE_TASKLISTS
-                | Options::ENABLE_STRIKETHROUGH
-                | Options::ENABLE_MATH
-                | Options::ENABLE_WIKILINKS
-                | Options::ENABLE_FOOTNOTES
-                | Options::ENABLE_GFM,
-        ) {
+        for event in markdown(&source) {
             builder.consume(event);
         }
         builder.paragraph();

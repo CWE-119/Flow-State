@@ -91,6 +91,14 @@ fn group(ui: &mut egui::Ui, title: &str, blurb: &str, add: impl FnOnce(&mut egui
 /// One option: what it is on the left, the control on the right.
 fn row(ui: &mut egui::Ui, title: &str, hint: &str, control: impl FnOnce(&mut egui::Ui)) {
     let width = ui.available_width();
+    if width < 480. {
+        ui.label(RichText::new(title).strong());
+        if !hint.is_empty() {
+            ui.add(egui::Label::new(RichText::new(hint).small().weak()).wrap());
+        }
+        ui.horizontal_wrapped(control);
+        return;
+    }
     ui.horizontal(|ui| {
         ui.allocate_ui_with_layout(
             egui::vec2((width * 0.45).min(320.), 0.),
@@ -205,18 +213,39 @@ pub struct SettingsState {
 
 impl App {
     pub fn settings(&mut self, ui: &mut egui::Ui) {
+        let compact = ui.available_width() < 680.;
+        if compact {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Settings").size(22.).strong());
+                let current = SECTIONS
+                    .iter()
+                    .find(|s| s.id == self.settings_section)
+                    .unwrap_or(&SECTIONS[0]);
+                egui::ComboBox::from_id_salt("settings-section")
+                    .width(180.)
+                    .height(460.)
+                    .selected_text(current.title)
+                    .show_ui(ui, |ui| {
+                        ui.set_width(220.);
+                        self.settings_nav(ui, true);
+                    });
+            });
+        }
         let full = ui.available_rect_before_wrap();
-        let nav_width = if full.width() > 760. { 220. } else { 172. };
-        let nav = egui::Rect::from_min_size(full.min, egui::vec2(nav_width, full.height()));
-        let content = egui::Rect::from_min_max(egui::pos2(nav.right() + 18., full.top()), full.max);
-        let mut nav_ui = ui.new_child(egui::UiBuilder::new().max_rect(nav));
-        self.settings_nav(&mut nav_ui);
-        let line_x = nav.right() + 8.;
-        ui.painter().vline(
-            line_x,
-            full.y_range(),
-            egui::Stroke::new(1_f32, ui.visuals().widgets.noninteractive.bg_stroke.color),
-        );
+        let mut content = full;
+        if !compact {
+            let nav = egui::Rect::from_min_size(full.min, egui::vec2(220., full.height()));
+            let mut nav_ui = ui.new_child(egui::UiBuilder::new().max_rect(nav));
+            egui::ScrollArea::vertical()
+                .id_salt("settings-nav")
+                .show(&mut nav_ui, |ui| self.settings_nav(ui, false));
+            ui.painter().vline(
+                nav.right() + 8.,
+                full.y_range(),
+                egui::Stroke::new(1_f32, ui.visuals().widgets.noninteractive.bg_stroke.color),
+            );
+            content.min.x = nav.right() + 18.;
+        }
         let mut body = ui.new_child(egui::UiBuilder::new().max_rect(content));
         egui::ScrollArea::vertical()
             .id_salt(("settings", self.settings_section as u8))
@@ -229,7 +258,9 @@ impl App {
                     .find(|s| s.id == self.settings_section)
                     .unwrap_or(&SECTIONS[0]);
                 ui.add_space(4.);
-                ui.label(RichText::new(section.title).size(22.).strong());
+                if !compact {
+                    ui.label(RichText::new(section.title).size(22.).strong());
+                }
                 ui.label(RichText::new(section.blurb).weak());
                 ui.add_space(10.);
                 match self.settings_section {
@@ -251,10 +282,12 @@ impl App {
         ui.advance_cursor_after_rect(full);
     }
 
-    fn settings_nav(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(4.);
-        ui.label(RichText::new("Settings").size(22.).strong());
-        ui.add_space(8.);
+    fn settings_nav(&mut self, ui: &mut egui::Ui, compact: bool) {
+        if !compact {
+            ui.add_space(4.);
+            ui.label(RichText::new("Settings").size(22.).strong());
+            ui.add_space(8.);
+        }
         ui.add(
             widgets::field(&mut self.settings_state.search)
                 .hint_text("Search settings")
@@ -320,6 +353,10 @@ impl App {
             );
             if response.clicked() {
                 self.settings_section = section.id;
+                if compact {
+                    self.settings_state.search.clear();
+                    ui.close();
+                }
             }
             response.widget_info(|| {
                 egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, section.title)

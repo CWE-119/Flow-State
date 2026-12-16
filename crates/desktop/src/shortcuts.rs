@@ -1,4 +1,5 @@
 use crate::app::{App, Page};
+use crate::reader::BlockAction;
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, RichText};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -8,6 +9,7 @@ pub enum Action {
     OpenNote,
     Edit,
     InsertBlock,
+    Block(BlockAction),
     Save,
     Explorer,
     Focus,
@@ -54,6 +56,29 @@ const COMMANDS: &[Command] = &[
     command(Action::NewNote, "New note", CMD, Key::N),
     command(Action::Edit, "Edit note", CMD, Key::E),
     command(Action::InsertBlock, "Insert note block", CMD, Key::Slash),
+    command(
+        Action::Block(BlockAction::Up),
+        "Move block up",
+        Modifiers::ALT,
+        Key::ArrowUp,
+    ),
+    command(
+        Action::Block(BlockAction::Down),
+        "Move block down",
+        Modifiers::ALT,
+        Key::ArrowDown,
+    ),
+    command(
+        Action::Block(BlockAction::Duplicate),
+        "Duplicate block",
+        Modifiers::ALT.plus(Modifiers::SHIFT),
+        Key::ArrowDown,
+    ),
+    menu(Action::Block(BlockAction::Copy), "Copy Markdown block"),
+    menu(
+        Action::Block(BlockAction::Recall),
+        "Create recall card from block",
+    ),
     command(Action::Save, "Save note or canvas", CMD, Key::S),
     command(Action::Explorer, "Toggle Explorer", CMD, Key::B),
     command(Action::Focus, "Toggle reading focus", SHIFT, Key::F),
@@ -143,6 +168,7 @@ impl App {
 
     pub fn shortcuts(&mut self, ctx: &egui::Context) {
         let mut actions = Vec::new();
+        let editing_body = self.editing_note_body(ctx);
         ctx.input_mut(|input| {
             input.events.retain(|event| {
                 let egui::Event::Key {
@@ -159,6 +185,9 @@ impl App {
                     Some(Action::Commands)
                 } else {
                     COMMANDS.iter().find_map(|command| {
+                        if matches!(command.action, Action::Block(_)) && !editing_body {
+                            return None;
+                        }
                         command
                             .keys
                             .filter(|keys| {
@@ -222,6 +251,7 @@ impl App {
             Action::Save => self.save(),
             Action::Edit => self.toggle_note_editing(),
             Action::InsertBlock => self.open_note_insert(),
+            Action::Block(action) => self.edit_block(ctx, None, action),
             Action::Explorer if matches!(self.page, Page::Notes | Page::Graph) => {
                 let width = ctx.content_rect().width();
                 if self.page == Page::Notes && std::mem::take(&mut self.reader.focus_mode) {
@@ -244,10 +274,12 @@ impl App {
             Action::Theme => self.cycle_theme(ctx),
             Action::AiConnections => {
                 self.page = Page::Settings;
+                self.settings_state.search.clear();
                 self.settings_section = crate::views::SettingsSection::Ai;
             }
             Action::EditorSettings => {
                 self.page = Page::Settings;
+                self.settings_state.search.clear();
                 self.settings_section = crate::views::SettingsSection::Editor;
             }
             Action::Help => self.help_open = true,
@@ -297,6 +329,11 @@ impl App {
             let mut rows = Vec::new();
             if !notes_only {
                 for command in COMMANDS.iter().filter(|c| c.action != Action::Commands) {
+                    if matches!(command.action, Action::Block(_))
+                        && !(self.page == Page::Notes && self.has_editor && self.reader.editing)
+                    {
+                        continue;
+                    }
                     let key = command.keys.as_ref().map(|keys| ctx.format_shortcut(keys));
                     if matches(command.label) || key.as_deref().is_some_and(matches) {
                         rows.push((Choice::Action(command.action), command.label, key));

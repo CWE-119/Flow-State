@@ -8,7 +8,7 @@ use eframe::egui::{
     text_edit::TextEditState,
 };
 use keymap::{Action, Insert, Keymap, Match, Operator, Preferences, Stroke};
-use motion::Motion;
+use motion::{Find, Motion};
 use std::{mem, ops::Range};
 
 pub(crate) const SETTING: &str = "ui.editor.vim";
@@ -26,6 +26,12 @@ enum Mode {
     },
 }
 
+#[derive(Clone, Copy)]
+enum Object {
+    Inner,
+    Around,
+}
+
 struct Register {
     text: String,
     lines: bool,
@@ -40,6 +46,9 @@ pub(crate) struct Vim {
     keys: Vec<Stroke>,
     count: Option<usize>,
     operator: Option<(Operator, usize)>,
+    object: Option<Object>,
+    pending_find: Option<(bool, bool)>,
+    last_find: Option<Find>,
     column: Option<usize>,
     register: Option<Register>,
     deferred: Vec<Event>,
@@ -57,6 +66,9 @@ impl Default for Vim {
             keys: Vec::new(),
             count: None,
             operator: None,
+            object: None,
+            pending_find: None,
+            last_find: None,
             column: None,
             register: None,
             deferred: Vec::new(),
@@ -76,6 +88,9 @@ impl Vim {
     }
 
     pub(crate) fn mode_name(&self) -> &'static str {
+        if self.pending_find.is_some() {
+            return "FIND CHAR";
+        }
         match self.mode {
             Mode::Normal => "NORMAL",
             Mode::Insert => "INSERT",
@@ -86,6 +101,10 @@ impl Vim {
 
     pub(crate) fn inserting(&self) -> bool {
         !self.enabled() || matches!(self.mode, Mode::Insert)
+    }
+
+    pub(crate) fn normal_mode(&self) -> bool {
+        self.enabled() && matches!(self.mode, Mode::Normal)
     }
 
     pub(crate) fn reset(&mut self) {
@@ -99,6 +118,8 @@ impl Vim {
         self.keys.clear();
         self.count = None;
         self.operator = None;
+        self.object = None;
+        self.pending_find = None;
     }
 
     pub(crate) fn begin_insert(&mut self) {
@@ -116,8 +137,9 @@ impl Vim {
     }
 
     pub(crate) fn restore(&mut self, value: &str) -> Result<(), String> {
-        let preferences = serde_json::from_str::<Preferences>(value)
+        let mut preferences = serde_json::from_str::<Preferences>(value)
             .map_err(|error| format!("Could not load Vim settings. {error}"))?;
+        preferences.preserve_existing_bindings();
         self.keymap = Keymap::parse(&preferences)?;
         self.preferences = preferences;
         self.draft = None;
@@ -130,10 +152,8 @@ impl Vim {
         let draft = self.draft.get_or_insert_with(|| self.preferences.clone());
         let mut save = false;
         ui.add_enabled_ui(!saving, |ui| {
-            if draft.show(ui) {
-                self.settings_error = None;
-            }
             ui.horizontal_wrapped(|ui| {
+                ui.checkbox(&mut draft.enabled, "Vim mode in notes");
                 save = ui
                     .add_enabled(
                         *draft != self.preferences,
@@ -145,10 +165,15 @@ impl Vim {
                     self.settings_error = None;
                 }
             });
+            if let Some(error) = &self.settings_error {
+                ui.colored_label(ui.visuals().error_fg_color, error);
+            } else {
+                ui.label("Use sequences like gg or <C-r>. Leave a binding blank to disable it.");
+            }
+            if draft.bindings(ui) {
+                self.settings_error = None;
+            }
         });
-        if let Some(error) = &self.settings_error {
-            ui.colored_label(ui.visuals().error_fg_color, error);
-        }
         if save {
             match Keymap::parse(draft) {
                 Ok(_) => match serde_json::to_string(draft) {
@@ -292,6 +317,21 @@ impl Vim {
     }
 
     fn stroke(&mut self, ctx: &Context, edit: &mut Edit<'_>, stroke: Stroke) {
+        // A target character is literal, including digits and remapped keys.
+        if let Some((forward, till)) = self.pending_find.take() {
+            if let Stroke::Text(character) = stroke {
+                let find = Find {
+                    forward,
+                    till,
+                    character,
+                };
+                self.last_find = Some(find);
+                self.find(ctx, edit, find, false);
+            } else {
+                self.clear_command();
+            }
+            return;
+        }
         if self.keys.is_empty()
             && let Stroke::Text(digit @ '0'..='9') = stroke
             && (digit != '0' || self.count.is_some())
@@ -314,31 +354,75 @@ impl Vim {
         self.keys.clear();
         let count = self.count.take();
         let Some(action) = action else {
-            self.operator = None;
+            self.clear_command();
             return;
         };
-        let at = match self.mode {
-            Mode::Visual { at, .. } => motion::normal(edit.text, at.min(edit.text.len())),
-            _ => motion::normal(edit.text, edit.position()),
-        };
-        if let Some((operator, before_count)) = self.operator.take() {
+        let at = self.position(edit);
+        if let Some(object) = self.object.take() {
+            let operator = self.operator.take();
+            if let Action::Move(word @ (Motion::Word | Motion::BigWord)) = action {
+                let steps = operator
+                    .map_or(1, |(_, n)| n)
+                    .saturating_mul(count.unwrap_or(1));
+                let span = motion::word_object(
+                    edit.text,
+                    at,
+                    word == Motion::BigWord,
+                    matches!(object, Object::Around),
+                    steps,
+                );
+                if !span.is_empty() {
+                    if let Some((operator, _)) = operator {
+                        self.operate(ctx, edit, operator, span, false);
+                    } else {
+                        self.select(
+                            edit,
+                            span.start,
+                            motion::previous(edit.text, span.end),
+                            false,
+                        );
+                    }
+                }
+            }
+            return;
+        }
+        if (self.operator.is_some() || matches!(self.mode, Mode::Visual { .. }))
+            && let Action::Insert(where_ @ (Insert::Here | Insert::After)) = action
+        {
+            // Resolve the configured keys for i/a and w/W in context. For
+            // example, remapping w to m also makes cim change the inner word.
+            self.object = Some(if where_ == Insert::Here {
+                Object::Inner
+            } else {
+                Object::Around
+            });
+            self.count = count;
+            self.column = None;
+            return;
+        }
+        if !matches!(action, Action::Find { .. } | Action::RepeatFind { .. })
+            && let Some((operator, before_count)) = self.operator.take()
+        {
             let steps = before_count.saturating_mul(count.unwrap_or(1));
             match action {
                 Action::Move(motion) => {
+                    let word = matches!(motion, Motion::Word | Motion::BigWord);
                     let change_word = operator == Operator::Change
-                        && motion == Motion::Word
+                        && word
+                        && at < edit.text.len()
                         && !edit.text[at..].starts_with(char::is_whitespace);
                     let target = if change_word {
-                        let end = motion::word_end(edit.text, at);
+                        let big = motion == Motion::BigWord;
+                        let end = motion::word_end(edit.text, at, big);
                         if steps == 1 {
                             end
                         } else {
-                            Motion::EndWord.target(
-                                edit.text,
-                                end,
-                                Some(steps - 1),
-                                &mut self.column,
-                            )
+                            let next_end = if big {
+                                Motion::EndBigWord
+                            } else {
+                                Motion::EndWord
+                            };
+                            next_end.target(edit.text, end, Some(steps - 1), &mut self.column)
                         }
                     } else {
                         let count = if before_count == 1 {
@@ -354,11 +438,7 @@ impl Vim {
                     } else {
                         let end = at.max(target);
                         let end_of_line = motion::line_end(edit.text, at);
-                        let end = if motion == Motion::Word
-                            && !inclusive
-                            && steps == 1
-                            && at < end_of_line
-                        {
+                        let end = if word && !inclusive && steps == 1 && at < end_of_line {
                             end.min(end_of_line)
                         } else {
                             end
@@ -386,11 +466,19 @@ impl Vim {
         match action {
             Action::Move(motion) => {
                 let target = motion.target(edit.text, at, count, &mut self.column);
-                let target = motion::normal(edit.text, target);
-                if let Mode::Visual { anchor, lines, .. } = self.mode {
-                    self.select(edit, anchor, target, lines);
+                self.move_to(edit, target);
+            }
+            Action::Find { forward, till } => {
+                self.pending_find = Some((forward, till));
+                self.count = count;
+            }
+            Action::RepeatFind { reverse } => {
+                if let Some(mut find) = self.last_find {
+                    find.forward ^= reverse;
+                    self.count = count;
+                    self.find(ctx, edit, find, true);
                 } else {
-                    edit.go(target);
+                    self.clear_command();
                 }
             }
             Action::Insert(where_) => self.insert(edit, at, where_),
@@ -423,6 +511,45 @@ impl Vim {
                 self.reset();
                 edit.history(action == Action::Redo);
             }
+        }
+    }
+
+    fn position(&self, edit: &Edit<'_>) -> usize {
+        let at = match self.mode {
+            Mode::Visual { at, .. } => at.min(edit.text.len()),
+            _ => edit.position(),
+        };
+        motion::normal(edit.text, at)
+    }
+
+    fn move_to(&mut self, edit: &mut Edit<'_>, target: usize) {
+        let target = motion::normal(edit.text, target);
+        if let Mode::Visual { anchor, lines, .. } = self.mode {
+            self.select(edit, anchor, target, lines);
+        } else {
+            edit.go(target);
+        }
+    }
+
+    fn find(&mut self, ctx: &Context, edit: &mut Edit<'_>, find: Find, repeat: bool) {
+        let at = self.position(edit);
+        let operator = self.operator.take();
+        let steps = operator
+            .map_or(1, |(_, n)| n)
+            .saturating_mul(self.count.take().unwrap_or(1));
+        self.column = None;
+        let Some(target) = find.target(edit.text, at, steps, repeat) else {
+            return;
+        };
+        if let Some((operator, _)) = operator {
+            let span = if find.forward {
+                at..motion::next(edit.text, target)
+            } else {
+                target..at
+            };
+            self.operate(ctx, edit, operator, span, false);
+        } else {
+            self.move_to(edit, target);
         }
     }
 
@@ -536,18 +663,30 @@ impl Vim {
             };
             (insertion..insertion, false)
         };
-        let available = focusflow_domain::MAX_TEXT
-            .saturating_sub(edit.text.len() - range.len() + usize::from(newline));
+        let available = focusflow_domain::MAX_TEXT.saturating_sub(edit.text.len() - range.len());
         let count = count.min(available / register.text.len().max(1));
         if count == 0 {
             return;
         }
         let mut inserted = register.text.repeat(count);
-        if newline {
-            inserted.insert(0, '\n');
+        let mut offset = 0;
+        if register.lines && range.end == edit.text.len() && !edit.text.ends_with('\n') {
+            // A linewise register includes a line break. At EOF that break
+            // separates the old last line from the new one, without adding
+            // a second empty line or splitting a CRLF pair.
+            let ending = if inserted.ends_with("\r\n") {
+                "\r\n"
+            } else {
+                "\n"
+            };
+            inserted.truncate(inserted.len() - ending.len());
+            if newline {
+                inserted.insert_str(0, ending);
+                offset = ending.len();
+            }
         }
         let at = if register.lines {
-            range.start + usize::from(newline)
+            range.start + offset
         } else {
             range.start + motion::previous(&inserted, inserted.len())
         };
@@ -686,5 +825,141 @@ impl<'a> Edit<'a> {
             changed: self.changed,
             moved: self.cursor != self.initial,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(vim: &mut Vim, text: &mut String, keys: &str) -> CCursorRange {
+        let ctx = Context::default();
+        let mut edit = Edit::new(text, TextEditState::default());
+        for ch in keys.chars() {
+            vim.stroke(&ctx, &mut edit, Stroke::Text(ch));
+        }
+        edit.cursor
+    }
+
+    #[test]
+    fn character_search_respects_lines_operators_repeats_and_literal_counts() {
+        let mut vim = Vim::default();
+        let mut text = "a1b1c1d\nx".to_owned();
+        assert_eq!(run(&mut vim, &mut text, "2f1;,").primary.index, 3);
+        assert_eq!(run(&mut vim, &mut text, "t1;").primary.index, 2);
+        assert_eq!(run(&mut vim, &mut text, "$F1").primary.index, 5);
+        assert_eq!(run(&mut vim, &mut text, "$2T1").primary.index, 4);
+        run(&mut vim, &mut text, "dfx");
+        assert_eq!(text, "a1b1c1d\nx");
+        run(&mut vim, &mut text, "2df1");
+        assert_eq!(text, "c1d\nx");
+        let mut text = "x=e\u{301} + y".to_owned();
+        let selection = run(&mut vim, &mut text, "vfe");
+        assert_eq!(selection.slice_str(&text), "x=e\u{301}");
+        vim.reset();
+        run(&mut vim, &mut text, "dt+");
+        assert_eq!(text, "+ y");
+    }
+
+    #[test]
+    fn word_objects_follow_remapped_keys_and_visual_selections() {
+        let mut vim = Vim::default();
+        vim.restore(r#"{"enabled":true,"overrides":{"word":"t","up":"Wk"}}"#)
+            .unwrap();
+        let mut text = "café.α + β".to_owned();
+        let selected = run(&mut vim, &mut text, "llvit");
+        assert_eq!(selected.slice_str(&text), "café");
+        vim.reset();
+        run(&mut vim, &mut text, "lcit");
+        assert_eq!(text, ".α + β");
+        assert!(vim.inserting());
+        vim.reset();
+        run(&mut vim, &mut text, "di?");
+        assert_eq!(text, ".α + β");
+        assert!(vim.operator.is_none() && vim.object.is_none());
+    }
+
+    #[test]
+    fn editor_settings_validate_and_save_custom_keys_across_restarts() {
+        use crate::{
+            app::{App, Page},
+            views::SettingsSection,
+        };
+        use egui::{Key, Modifiers};
+        use egui_kittest::{Harness, kittest::Queryable};
+        use std::time::{Duration, Instant};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vim-settings.db");
+        let launch = || {
+            Harness::builder()
+                .with_size(egui::vec2(1100., 860.))
+                .build_eframe(|cc| App::new(cc, path.clone()))
+        };
+        let wait_for = |app: &mut Harness<'_, App>, ready: fn(&App) -> bool| {
+            let start = Instant::now();
+            while !ready(app.state()) {
+                assert!(start.elapsed() < Duration::from_secs(5));
+                app.step();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let mut app = launch();
+        wait_for(&mut app, |app| app.ready);
+        app.state_mut().page = Page::Settings;
+        app.state_mut().settings_section = SettingsSection::Editor;
+        app.step();
+        app.step();
+        app.get_by_label("Vim mode in notes").click();
+        app.step();
+        for key in ["k", "m"] {
+            app.get_by_label("Down").click();
+            app.step();
+            app.key_press_modifiers(Modifiers::COMMAND, Key::A);
+            app.get_by_label("Down").type_text(key);
+            app.step();
+            assert_eq!(app.get_by_label("Down").value().as_deref(), Some(key));
+            app.get_by_label("Save Vim settings").click();
+            app.step();
+            if key == "k" {
+                assert!(
+                    app.state()
+                        .reader
+                        .vim
+                        .settings_error
+                        .as_deref()
+                        .unwrap()
+                        .contains("conflicts")
+                );
+                assert!(!app.state().reader.vim.enabled());
+            }
+        }
+        wait_for(&mut app, |app| app.reader.vim.enabled());
+        assert!(app.state().pending_forms.is_empty());
+        drop(app);
+        let mut reopened = launch();
+        wait_for(&mut reopened, |app| app.reader.vim.enabled());
+        let cursor = run(
+            &mut reopened.state_mut().reader.vim,
+            &mut "a\nb".into(),
+            "m",
+        );
+        assert_eq!(cursor.primary.index, 2);
+    }
+
+    #[test]
+    fn linewise_put_preserves_final_newline_and_word_objects_accept_counts() {
+        for (source, expected) in [
+            ("one\ntwo", "two\none"),
+            ("one\r\ntwo", "two\r\none"),
+            ("one\ntwo\n", "two\none\n"),
+        ] {
+            let mut text = source.to_owned();
+            run(&mut Vim::default(), &mut text, "ddp");
+            assert_eq!(text, expected);
+        }
+        let mut text = "x²/y  +3.0  result".to_owned();
+        run(&mut Vim::default(), &mut text, "l2daW");
+        assert_eq!(text, "result");
     }
 }

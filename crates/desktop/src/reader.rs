@@ -1,9 +1,11 @@
+mod blocks;
 use crate::{
     app::{App, Page},
     document::{self, Document},
     shortcuts::{self, Action},
     theme,
 };
+pub(crate) use blocks::BlockAction;
 use eframe::egui::{self, RichText};
 use egui::text::{CCursor, CCursorRange};
 use std::{collections::HashSet, sync::Arc};
@@ -12,6 +14,7 @@ use std::{collections::HashSet, sync::Arc};
 pub struct Reader {
     ctx: egui::Context,
     pub(crate) vim: crate::vim::Vim,
+    blocks: blocks::Blocks,
     pub editing: bool,
     pub focus_mode: bool,
     pub paper: Paper,
@@ -24,7 +27,7 @@ pub struct Reader {
     open_blocks: bool,
     block_query: String,
     block_choice: usize,
-    block_trigger: Option<(CCursorRange, String)>,
+    block_trigger: Option<SlashTrigger>,
     pub(crate) latex_query: String,
     tag_draft: String,
     /// Related-note suggestions and the workspace state they were computed for.
@@ -39,6 +42,12 @@ pub struct Reader {
     pub backlinks: Vec<(i64, String)>,
     pub mentions: Vec<(i64, String)>,
     pub backlinks_for: Option<i64>,
+}
+
+struct SlashTrigger {
+    range: CCursorRange,
+    text: String,
+    anchor: egui::Rect,
 }
 
 /// Device setting that turns heading bands and circled list markers off ("off") or on.
@@ -124,10 +133,13 @@ impl Reader {
 
     pub fn invalidate(&mut self) {
         self.cached = None;
+        self.blocks.invalidate();
     }
     pub fn reset(&mut self, editing: bool) {
         self.invalidate();
         self.vim.reset();
+        self.blocks.scroll_to_cursor = false;
+        egui::Popup::close_id(&self.ctx, pane_id().with("block-actions"));
         self.open_blocks = false;
         self.block_query.clear();
         self.block_choice = 0;
@@ -214,7 +226,7 @@ const MARKDOWN_INSERTS: &[(&str, &str, &str, &str)] = &[
     ("Bullet list", "\n- ", "Item", "\n"),
     ("Numbered list", "\n1. ", "Item", "\n"),
     ("Quote", "\n> ", "Quote", "\n"),
-    ("Divider", "\n\n---\n\n", "", ""),
+    ("Divider", "\n\n---", "", "\n\n"),
     ("Note link", "[[", "Note title", "]]"),
     ("Web link", "[", "link text", "](https://example.com)"),
     (
@@ -267,6 +279,43 @@ fn byte_index(text: &str, character: usize) -> usize {
     text.char_indices()
         .nth(character)
         .map_or(text.len(), |(byte, _)| byte)
+}
+
+/// The slash already occupies an otherwise empty line. Reuse its surrounding
+/// line breaks so inserting between paragraphs keeps their spacing.
+fn slash_spacing<'a>(
+    text: &str,
+    at: usize,
+    mut prefix: &'a str,
+    mut suffix: &'a str,
+) -> (&'a str, &'a str) {
+    let (before, after) = text.split_at(at);
+    if before.is_empty() {
+        prefix = prefix.trim_start_matches('\n');
+    } else {
+        for ch in before
+            .chars()
+            .rev()
+            .filter(|&c| c != '\r')
+            .take_while(|&c| c == '\n')
+        {
+            let Some(rest) = prefix.strip_prefix(ch) else {
+                break;
+            };
+            prefix = rest;
+        }
+    }
+    for ch in after
+        .chars()
+        .filter(|&c| c != '\r')
+        .take_while(|&c| c == '\n')
+    {
+        let Some(rest) = suffix.strip_suffix(ch) else {
+            break;
+        };
+        suffix = rest;
+    }
+    (prefix, suffix)
 }
 
 fn insert_markdown(
@@ -1028,6 +1077,8 @@ impl App {
             return;
         }
         self.reader.editing = false;
+        egui::Popup::close_id(&self.reader.ctx, pane_id().with("block-actions"));
+        self.reader.blocks = Default::default();
         self.reader.open_blocks = false;
         self.reader.block_trigger = None;
         egui::Popup::close_id(&self.reader.ctx, pane_id().with("insert-popup"));
@@ -1085,6 +1136,10 @@ impl App {
             .reader
             .vim
             .input(ui.ctx(), id, &mut self.editor.content, blocked);
+        let normal = self.reader.vim.normal_mode();
+        if normal {
+            ui.visuals_mut().text_cursor.blink = false;
+        }
         let output = egui::TextEdit::multiline(&mut self.editor.content)
             .id(id)
             .font(egui::FontId::monospace(self.font_size))
@@ -1105,6 +1160,19 @@ impl App {
         if output.response.has_focus()
             && let Some(range) = output.cursor_range
         {
+            let cursor_rect = output
+                .galley
+                .pos_from_cursor(range.primary)
+                .translate(output.galley_pos.to_vec2());
+            if normal && range.is_empty() && !blocked {
+                let mut block = cursor_rect;
+                block.set_width(self.font_size * 0.6);
+                ui.painter().rect_filled(
+                    block,
+                    1.,
+                    ui.visuals().text_cursor.stroke.color.gamma_multiply(0.3),
+                );
+            }
             if !blocked
                 && output.response.changed()
                 && self.reader.vim.inserting()
@@ -1121,13 +1189,21 @@ impl App {
                     .nth(cursor.index)
                     .map_or(text.len(), |(byte, _)| byte);
                 let line = text[..byte].rsplit('\n').next().unwrap_or_default();
-                if line.starts_with('/')
+                if line
+                    .strip_prefix('/')
+                    .is_some_and(|query| !query.contains('/'))
                     && line.len() <= 60
                     && (byte == text.len() || text[byte..].starts_with(['\n', '\r']))
                 {
                     let start = CCursor::new(cursor.index - line.chars().count());
-                    self.reader.block_trigger =
-                        Some((CCursorRange::two(start, cursor), line.to_owned()));
+                    self.reader.block_trigger = Some(SlashTrigger {
+                        range: CCursorRange::two(start, cursor),
+                        text: line.to_owned(),
+                        anchor: output
+                            .galley
+                            .pos_from_cursor(start)
+                            .translate(output.galley_pos.to_vec2()),
+                    });
                     self.reader.open_blocks = true;
                     ui.ctx().request_repaint();
                 }
@@ -1147,13 +1223,9 @@ impl App {
                 if output.response.clicked() || output.response.drag_started() {
                     self.reader.vim.mouse_selection();
                 }
-                if input.moved {
-                    let cursor = output
-                        .galley
-                        .pos_from_cursor(range.primary)
-                        .translate(output.galley_pos.to_vec2());
-                    ui.scroll_to_rect(cursor, None);
-                }
+            }
+            if std::mem::take(&mut self.reader.blocks.scroll_to_cursor) || input.moved {
+                ui.scroll_to_rect(cursor_rect, None);
             }
             if !blocked
                 && let Some((span, source)) =
@@ -1170,6 +1242,7 @@ impl App {
                 .take(range.len())
                 .collect();
         }
+        self.block_handle(ui, &output);
     }
 
     fn note_insert_menu(&mut self, ui: &mut egui::Ui, source_id: egui::Id) {
@@ -1189,11 +1262,15 @@ impl App {
                 .reader
                 .block_trigger
                 .as_ref()
-                .map_or_else(String::new, |(_, text)| text[1..].to_owned());
+                .map_or_else(String::new, |trigger| trigger.text[1..].to_owned());
             self.reader.block_choice = 0;
         }
         let mut selection = None;
-        egui::Popup::menu(&button)
+        let mut popup = egui::Popup::menu(&button);
+        if let Some(trigger) = &self.reader.block_trigger {
+            popup = popup.anchor(trigger.anchor).gap(4.);
+        }
+        popup
             .id(id)
             .open_memory(if requested {
                 Some(egui::SetOpenCommand::Bool(true))
@@ -1409,16 +1486,16 @@ impl App {
         });
         let mut undo = state.undoer();
         undo.add_undo(&(cursor, self.editor.content.clone()));
-        let mut triggered = false;
-        if let Some((trigger, expected)) = self.reader.block_trigger.take()
-            && trigger.slice_str(&self.editor.content) == expected
+        let mut triggered = None;
+        if let Some(trigger) = self.reader.block_trigger.take()
+            && trigger.range.slice_str(&self.editor.content) == trigger.text
         {
-            let range = trigger.as_sorted_char_range();
+            let range = trigger.range.as_sorted_char_range();
             let from = byte_index(&self.editor.content, range.start);
-            let to = from + expected.len();
+            let to = from + trigger.text.len();
             self.editor.content.replace_range(from..to, "");
             cursor = CCursorRange::one(CCursor::new(range.start));
-            triggered = true;
+            triggered = Some(from);
         }
         let content = &mut self.editor.content;
         let (prefix, body, suffix, select) = match insert {
@@ -1427,11 +1504,9 @@ impl App {
                 example,
                 suffix,
             } => {
-                let prefix = if triggered {
-                    prefix.trim_start_matches('\n')
-                } else {
-                    prefix
-                };
+                let (prefix, suffix) = triggered.map_or((prefix, suffix), |at| {
+                    slash_spacing(content, at, prefix, suffix)
+                });
                 (prefix.to_owned(), example, suffix.to_owned(), None)
             }
             Insert::Latex { source, block } => {
@@ -2251,12 +2326,10 @@ mod tests {
             ctx.memory(|memory| memory.focused())
         );
         let _ = render(&mut app, vec![key(egui::Key::Enter, egui::Modifiers::NONE)]);
-        assert!(
-            app.editor.content.contains("$$\nE = mc^2\n$$"),
-            "unexpected note content {:?}",
-            app.editor.content
+        assert_eq!(
+            app.editor.content,
+            "new gamma!\n\n$$\nE = mc^2\n$$\n\n  second line\nthird line"
         );
-        assert!(!app.editor.content.contains('/'));
         assert!(ctx.memory(|memory| memory.has_focus(source)));
         assert_eq!(app.reader.vim.mode_name(), "INSERT");
     }

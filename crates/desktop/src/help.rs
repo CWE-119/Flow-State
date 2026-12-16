@@ -63,6 +63,13 @@ impl App {
                                 }
                             });
                             ui.label(description);
+                            if page == Page::Notes {
+                                ui.collapsing("Block actions and Vim", |ui| {
+                                    ui.label("In Edit, type / on a blank line to insert a block. Drag the six dots beside a block to move it. Click them to copy, duplicate or draft a recall card.");
+                                    ui.label("Alt+Up and Alt+Down move a block. Alt+Shift+Down duplicates it. F1 lists the commands.");
+                                    ui.label("Enable Vim in Settings under Editor and save your bindings. With the default keys, i starts typing, Esc returns to Normal, and ciw replaces the current word. Ctrl/Cmd+E switches to Preview.");
+                                });
+                            }
                             ui.add_space(8.);
                         }
                     });

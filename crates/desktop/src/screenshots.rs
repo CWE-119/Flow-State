@@ -9,7 +9,7 @@
 //! `FOCUSFLOW_SCREENSHOT_SEED=1` with a path that doesn't exist yet to start from a demo workspace.
 use crate::app::{App, Page};
 use eframe::egui;
-use egui_kittest::Harness;
+use egui_kittest::{Harness, kittest::Queryable};
 use std::{
     path::PathBuf,
     time::{Duration, Instant},
@@ -235,6 +235,22 @@ fn capture_pages() {
             capture(&mut harness, &directory, &format!("note-edit{suffix}"));
 
             let pane = egui::Id::new("note-pane");
+            if let Some(body) = harness.ctx.read_response(pane.with("source")) {
+                let grip = body.rect.left_top() + egui::vec2(10., 20.);
+                harness
+                    .input_mut()
+                    .events
+                    .push(egui::Event::PointerMoved(grip));
+                harness.step();
+                if let Some(handle) = harness.query_by_label("Block actions") {
+                    handle.click();
+                    capture(&mut harness, &directory, &format!("block-actions{suffix}"));
+                    harness.key_press(egui::Key::Escape);
+                    harness.step();
+                }
+                harness.input_mut().events.push(egui::Event::PointerGone);
+                harness.step();
+            }
             egui::Popup::open_id(&harness.ctx, pane.with("latex-popup"));
             capture(&mut harness, &directory, &format!("latex-gallery{suffix}"));
             harness.state_mut().reader.latex_query = "frac".into();
