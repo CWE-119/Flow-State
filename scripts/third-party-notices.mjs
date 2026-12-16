@@ -30,7 +30,7 @@ function rustCrates() {
       repository: (repository || '').replace(/ \(.*\)$/, ''),
     });
   }
-  return [...crates.values()].sort((a, b) => a.name.localeCompare(b.name));
+  return [...crates.values()].sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version, undefined, { numeric: true }));
 }
 
 // Some packages leave the licence out of the lockfile; read it from the
@@ -60,7 +60,7 @@ function npmPackages(lockfile) {
       licence: entry.license ?? installedLicence(join(dirname(lockfile), path)) ?? 'see package',
     });
   }
-  return [...packages.values()].sort((a, b) => a.name.localeCompare(b.name));
+  return [...packages.values()].sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version, undefined, { numeric: true }));
 }
 
 function summary(rows) {

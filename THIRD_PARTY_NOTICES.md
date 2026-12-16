@@ -69,11 +69,11 @@ MIT OR Apache-2.0 (275) · MIT (134) · Apache-2.0 OR MIT (46) · MIT/Apache-2.0
 | [bincode](https://github.com/servo/bincode) | 1.3.3 | MIT |
 | [bit-set](https://github.com/contain-rs/bit-set) | 0.8.0 | Apache-2.0 OR MIT |
 | [bit-vec](https://github.com/contain-rs/bit-vec) | 0.8.0 | Apache-2.0 OR MIT |
-| [bitflags](https://github.com/bitflags/bitflags) | 2.13.2 | MIT OR Apache-2.0 |
 | [bitflags](https://github.com/bitflags/bitflags) | 1.3.2 | MIT/Apache-2.0 |
+| [bitflags](https://github.com/bitflags/bitflags) | 2.13.2 | MIT OR Apache-2.0 |
 | [block-buffer](https://github.com/RustCrypto/utils) | 0.10.4 | MIT OR Apache-2.0 |
-| [block2](https://github.com/madsmtm/objc2) | 0.6.2 | MIT |
 | [block2](https://github.com/madsmtm/objc2) | 0.5.1 | MIT |
+| [block2](https://github.com/madsmtm/objc2) | 0.6.2 | MIT |
 | [blocking](https://github.com/smol-rs/blocking) | 1.7.0 | Apache-2.0 OR MIT |
 | [bumpalo](https://github.com/fitzgen/bumpalo) | 3.20.4 | MIT OR Apache-2.0 |
 | [bytemuck](https://github.com/Lokathor/bytemuck) | 1.25.2 | Zlib OR Apache-2.0 OR MIT |
@@ -129,8 +129,8 @@ MIT OR Apache-2.0 (275) · MIT (134) · Apache-2.0 OR MIT (46) · MIT/Apache-2.0
 | [displaydoc](https://github.com/yaahc/displaydoc) | 0.2.7 | MIT OR Apache-2.0 |
 | [dlib](https://github.com/elinorbgr/dlib) | 0.5.3 | MIT |
 | [document-features](https://github.com/slint-ui/document-features) | 0.2.12 | MIT OR Apache-2.0 |
-| [downcast-rs](https://github.com/marcianx/downcast-rs) | 2.0.2 | MIT OR Apache-2.0 |
 | [downcast-rs](https://github.com/marcianx/downcast-rs) | 1.2.1 | MIT/Apache-2.0 |
+| [downcast-rs](https://github.com/marcianx/downcast-rs) | 2.0.2 | MIT OR Apache-2.0 |
 | [dpi](https://github.com/rust-windowing/winit) | 0.1.2 | Apache-2.0 AND MIT |
 | [ecolor](https://github.com/emilk/egui) | 0.33.3 | MIT OR Apache-2.0 |
 | [eframe](https://github.com/emilk/egui/tree/main/crates/eframe) | 0.33.3 | MIT OR Apache-2.0 |
@@ -150,8 +150,8 @@ MIT OR Apache-2.0 (275) · MIT (134) · Apache-2.0 OR MIT (46) · MIT/Apache-2.0
 | [event-listener-strategy](https://github.com/smol-rs/event-listener-strategy) | 0.5.4 | Apache-2.0 OR MIT |
 | [fallible-iterator](https://github.com/sfackler/rust-fallible-iterator) | 0.3.0 | MIT/Apache-2.0 |
 | [fallible-streaming-iterator](https://github.com/sfackler/fallible-streaming-iterator) | 0.1.9 | MIT/Apache-2.0 |
-| [fancy-regex](https://github.com/fancy-regex/fancy-regex) | 0.20.2 | MIT |
 | [fancy-regex](https://github.com/fancy-regex/fancy-regex) | 0.16.2 | MIT |
+| [fancy-regex](https://github.com/fancy-regex/fancy-regex) | 0.20.2 | MIT |
 | [fastrand](https://github.com/smol-rs/fastrand) | 2.5.0 | Apache-2.0 OR MIT |
 | [fax](https://github.com/pdf-rs/fax) | 0.2.7 | MIT |
 | [fdeflate](https://github.com/image-rs/fdeflate) | 0.3.7 | MIT OR Apache-2.0 |
@@ -159,8 +159,8 @@ MIT OR Apache-2.0 (275) · MIT (134) · Apache-2.0 OR MIT (46) · MIT/Apache-2.0
 | [flate2](https://github.com/rust-lang/flate2-rs) | 1.1.11 | MIT OR Apache-2.0 |
 | [float-cmp](https://github.com/mikedilger/float-cmp) | 0.9.0 | MIT |
 | [fnv](https://github.com/servo/rust-fnv) | 1.0.7 | Apache-2.0 / MIT |
-| [foldhash](https://github.com/orlp/foldhash) | 0.2.0 | Zlib |
 | [foldhash](https://github.com/orlp/foldhash) | 0.1.5 | Zlib |
+| [foldhash](https://github.com/orlp/foldhash) | 0.2.0 | Zlib |
 | [font-types](https://github.com/googlefonts/fontations) | 0.12.7 | MIT OR Apache-2.0 |
 | [fontconfig-parser](https://github.com/Riey/fontconfig-parser) | 0.5.9 | MIT |
 | [fontdb](https://github.com/RazrFalcon/fontdb) | 0.23.0 | MIT |
@@ -193,8 +193,8 @@ MIT OR Apache-2.0 (275) · MIT (134) · Apache-2.0 OR MIT (46) · MIT/Apache-2.0
 | [glutin-winit](https://github.com/rust-windowing/glutin) | 0.5.0 | MIT |
 | [half](https://github.com/VoidStarKat/half-rs) | 2.7.1 | MIT OR Apache-2.0 |
 | [harfrust](https://github.com/harfbuzz/harfrust) | 0.15.0 | MIT |
-| [hashbrown](https://github.com/rust-lang/hashbrown) | 0.17.2 | MIT OR Apache-2.0 |
 | [hashbrown](https://github.com/rust-lang/hashbrown) | 0.15.5 | MIT OR Apache-2.0 |
+| [hashbrown](https://github.com/rust-lang/hashbrown) | 0.17.2 | MIT OR Apache-2.0 |
 | [hashlink](https://github.com/djc/hashlink) | 0.12.2 | MIT OR Apache-2.0 |
 | [heck](https://github.com/withoutboats/heck) | 0.5.0 | MIT OR Apache-2.0 |
 | [hermit-abi](https://github.com/hermit-os/hermit-rs) | 0.5.3 | MIT OR Apache-2.0 |
@@ -243,8 +243,8 @@ MIT OR Apache-2.0 (275) · MIT (134) · Apache-2.0 OR MIT (46) · MIT/Apache-2.0
 | [libm](https://github.com/rust-lang/compiler-builtins) | 0.2.16 | MIT |
 | [libredox](https://gitlab.redox-os.org/redox-os/libredox.git) | 0.1.25 | MIT |
 | [libsqlite3-sys](https://github.com/rusqlite/rusqlite) | 0.40.0 | MIT |
-| [linux-raw-sys](https://github.com/sunfishcode/linux-raw-sys) | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
 | [linux-raw-sys](https://github.com/sunfishcode/linux-raw-sys) | 0.4.15 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
+| [linux-raw-sys](https://github.com/sunfishcode/linux-raw-sys) | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
 | [litemap](https://github.com/unicode-org/icu4x) | 0.8.3 | Unicode-3.0 |
 | [litrs](https://github.com/LukasKalbertodt/litrs) | 1.1.0 | MIT OR Apache-2.0 |
 | [lock_api](https://github.com/Amanieu/parking_lot) | 0.4.14 | MIT OR Apache-2.0 |
@@ -255,8 +255,8 @@ MIT OR Apache-2.0 (275) · MIT (134) · Apache-2.0 OR MIT (46) · MIT/Apache-2.0
 | [memmap2](https://github.com/RazrFalcon/memmap2-rs) | 0.9.12 | MIT OR Apache-2.0 |
 | [memoffset](https://github.com/Gilnaa/memoffset) | 0.9.1 | MIT |
 | [mermaid-rs-renderer](https://github.com/1jehuang/mermaid-rs-renderer) | 0.3.1 | MIT |
-| [miniz_oxide](https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide) | 0.9.1 | MIT OR Zlib OR Apache-2.0 |
 | [miniz_oxide](https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide) | 0.8.9 | MIT OR Zlib OR Apache-2.0 |
+| [miniz_oxide](https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide) | 0.9.1 | MIT OR Zlib OR Apache-2.0 |
 | [mio](https://github.com/tokio-rs/mio) | 1.2.5 | MIT |
 | [moxcms](https://github.com/awxkee/moxcms.git) | 0.8.1 | BSD-3-Clause OR Apache-2.0 |
 | [multi-stash](https://github.com/robbepop/multi-stash) | 0.2.0 | MIT/Apache-2.0 |
@@ -273,8 +273,8 @@ MIT OR Apache-2.0 (275) · MIT (134) · Apache-2.0 OR MIT (46) · MIT/Apache-2.0
 | [num-integer](https://github.com/rust-num/num-integer) | 0.1.47 | MIT OR Apache-2.0 |
 | [num-traits](https://github.com/rust-num/num-traits) | 0.2.19 | MIT OR Apache-2.0 |
 | [objc-sys](https://github.com/madsmtm/objc2) | 0.3.5 | MIT |
-| [objc2](https://github.com/madsmtm/objc2) | 0.6.5 | MIT |
 | [objc2](https://github.com/madsmtm/objc2) | 0.5.3 | MIT |
+| [objc2](https://github.com/madsmtm/objc2) | 0.6.5 | MIT |
 | [objc2-app-kit](https://github.com/madsmtm/objc2) | 0.2.2 | MIT |
 | [objc2-app-kit](https://github.com/madsmtm/objc2) | 0.3.2 | Zlib OR Apache-2.0 OR MIT |
 | [objc2-audio-toolbox](https://github.com/madsmtm/objc2) | 0.3.2 | Zlib OR Apache-2.0 OR MIT |
@@ -283,8 +283,8 @@ MIT OR Apache-2.0 (275) · MIT (134) · Apache-2.0 OR MIT (46) · MIT/Apache-2.0
 | [objc2-core-foundation](https://github.com/madsmtm/objc2) | 0.3.2 | Zlib OR Apache-2.0 OR MIT |
 | [objc2-core-graphics](https://github.com/madsmtm/objc2) | 0.3.2 | Zlib OR Apache-2.0 OR MIT |
 | [objc2-encode](https://github.com/madsmtm/objc2) | 4.1.0 | MIT |
-| [objc2-foundation](https://github.com/madsmtm/objc2) | 0.3.2 | MIT |
 | [objc2-foundation](https://github.com/madsmtm/objc2) | 0.2.2 | MIT |
+| [objc2-foundation](https://github.com/madsmtm/objc2) | 0.3.2 | MIT |
 | [objc2-ui-kit](https://github.com/madsmtm/objc2) | 0.2.2 | MIT |
 | [objc2-uniform-type-identifiers](https://github.com/madsmtm/objc2) | 0.3.2 | Zlib OR Apache-2.0 OR MIT |
 | [object](https://github.com/gimli-rs/object) | 0.39.1 | Apache-2.0 OR MIT |
@@ -318,8 +318,8 @@ MIT OR Apache-2.0 (275) · MIT (134) · Apache-2.0 OR MIT (46) · MIT/Apache-2.0
 | [piper](https://github.com/smol-rs/piper) | 0.2.5 | MIT OR Apache-2.0 |
 | [pkg-config](https://github.com/rust-lang/pkg-config-rs) | 0.3.34 | MIT OR Apache-2.0 |
 | [plain](https://github.com/randomites/plain) | 0.2.3 | MIT/Apache-2.0 |
-| [png](https://github.com/image-rs/image-png) | 0.18.1 | MIT OR Apache-2.0 |
 | [png](https://github.com/image-rs/image-png) | 0.17.16 | MIT OR Apache-2.0 |
+| [png](https://github.com/image-rs/image-png) | 0.18.1 | MIT OR Apache-2.0 |
 | [polling](https://github.com/smol-rs/polling) | 3.12.0 | Apache-2.0 OR MIT |
 | [pollster](https://github.com/zesterer/pollster) | 1.0.3 | MIT OR Apache-2.0 |
 | [polycool](https://github.com/linebender/kurbo) | 0.4.0 | MIT OR Apache-2.0 |
@@ -350,9 +350,9 @@ MIT OR Apache-2.0 (275) · MIT (134) · Apache-2.0 OR MIT (46) · MIT/Apache-2.0
 | [ratex-unicode-font](https://github.com/erweixin/RaTeX) | 0.1.16 | MIT |
 | [raw-window-handle](https://github.com/rust-windowing/raw-window-handle) | 0.6.2 | MIT OR Apache-2.0 OR Zlib |
 | [read-fonts](https://github.com/googlefonts/fontations) | 0.46.0 | MIT OR Apache-2.0 |
-| [redox_syscall](https://gitlab.redox-os.org/redox-os/kernel) | 0.9.5 | MIT |
-| [redox_syscall](https://gitlab.redox-os.org/redox-os/syscall) | 0.5.18 | MIT |
 | [redox_syscall](https://gitlab.redox-os.org/redox-os/syscall) | 0.4.1 | MIT |
+| [redox_syscall](https://gitlab.redox-os.org/redox-os/syscall) | 0.5.18 | MIT |
+| [redox_syscall](https://gitlab.redox-os.org/redox-os/kernel) | 0.9.5 | MIT |
 | [redox_users](https://gitlab.redox-os.org/redox-os/users) | 0.5.3 | MIT |
 | [regex](https://github.com/rust-lang/regex) | 1.13.2 | MIT OR Apache-2.0 |
 | [regex-automata](https://github.com/rust-lang/regex) | 0.4.19 | MIT OR Apache-2.0 |
@@ -369,8 +369,8 @@ MIT OR Apache-2.0 (275) · MIT (134) · Apache-2.0 OR MIT (46) · MIT/Apache-2.0
 | [rusqlite](https://github.com/rusqlite/rusqlite) | 0.43.0 | MIT |
 | [rustc_version](https://github.com/djc/rustc-version-rs) | 0.4.1 | MIT OR Apache-2.0 |
 | [rustfft](https://github.com/ejmahler/RustFFT) | 6.4.1 | MIT OR Apache-2.0 |
-| [rustix](https://github.com/bytecodealliance/rustix) | 1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
 | [rustix](https://github.com/bytecodealliance/rustix) | 0.38.44 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
+| [rustix](https://github.com/bytecodealliance/rustix) | 1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
 | [rustls](https://github.com/rustls/rustls) | 0.23.48 | Apache-2.0 OR ISC OR MIT |
 | [rustls-pki-types](https://github.com/rustls/pki-types) | 1.16.0 | MIT OR Apache-2.0 |
 | [rustls-webpki](https://github.com/rustls/webpki) | 0.103.17 | ISC |
@@ -418,8 +418,8 @@ MIT OR Apache-2.0 (275) · MIT (134) · Apache-2.0 OR MIT (46) · MIT/Apache-2.0
 | [strum_macros](https://github.com/Peternator7/strum) | 0.27.2 | MIT |
 | [subtle](https://github.com/dalek-cryptography/subtle) | 2.6.1 | BSD-3-Clause |
 | [svgtypes](https://github.com/linebender/svgtypes) | 0.16.2 | Apache-2.0 OR MIT |
-| [syn](https://github.com/dtolnay/syn) | 3.0.10 | MIT OR Apache-2.0 |
 | [syn](https://github.com/dtolnay/syn) | 2.0.119 | MIT OR Apache-2.0 |
+| [syn](https://github.com/dtolnay/syn) | 3.0.10 | MIT OR Apache-2.0 |
 | [sync_wrapper](https://github.com/Actyx/sync_wrapper) | 1.0.3 | Apache-2.0 |
 | [synstructure](https://github.com/mystor/synstructure) | 0.14.0 | MIT |
 | [syntect](https://github.com/trishume/syntect) | 5.3.0 | MIT |
@@ -427,10 +427,10 @@ MIT OR Apache-2.0 (275) · MIT (134) · Apache-2.0 OR MIT (46) · MIT/Apache-2.0
 | [system-fonts](https://github.com/yijehyung/system-fonts) | 0.1.2 | MIT OR Apache-2.0 |
 | [tauri-winrt-notification](https://github.com/tauri-apps/winrt-notification) | 0.8.1 | MIT OR Apache-2.0 |
 | [tempfile](https://github.com/Stebalien/tempfile) | 3.27.0 | MIT OR Apache-2.0 |
-| [thiserror](https://github.com/dtolnay/thiserror) | 2.0.21 | MIT OR Apache-2.0 |
 | [thiserror](https://github.com/dtolnay/thiserror) | 1.0.69 | MIT OR Apache-2.0 |
-| [thiserror-impl](https://github.com/dtolnay/thiserror) | 2.0.21 | MIT OR Apache-2.0 |
+| [thiserror](https://github.com/dtolnay/thiserror) | 2.0.21 | MIT OR Apache-2.0 |
 | [thiserror-impl](https://github.com/dtolnay/thiserror) | 1.0.69 | MIT OR Apache-2.0 |
+| [thiserror-impl](https://github.com/dtolnay/thiserror) | 2.0.21 | MIT OR Apache-2.0 |
 | [tiff](https://github.com/image-rs/image-tiff) | 0.11.3 | MIT |
 | [time](https://github.com/time-rs/time) | 0.3.55 | MIT OR Apache-2.0 |
 | [time-core](https://github.com/time-rs/time) | 0.1.9 | MIT OR Apache-2.0 |
@@ -515,47 +515,47 @@ MIT OR Apache-2.0 (275) · MIT (134) · Apache-2.0 OR MIT (46) · MIT/Apache-2.0
 | [windows](https://github.com/microsoft/windows-rs) | 0.54.0 | MIT OR Apache-2.0 |
 | [windows](https://github.com/microsoft/windows-rs) | 0.61.3 | MIT OR Apache-2.0 |
 | [windows](https://github.com/microsoft/windows-rs) | 0.62.2 | MIT OR Apache-2.0 |
-| [windows_aarch64_gnullvm](https://github.com/microsoft/windows-rs) | 0.52.6 | MIT OR Apache-2.0 |
 | [windows_aarch64_gnullvm](https://github.com/microsoft/windows-rs) | 0.42.2 | MIT OR Apache-2.0 |
-| [windows_aarch64_msvc](https://github.com/microsoft/windows-rs) | 0.52.6 | MIT OR Apache-2.0 |
+| [windows_aarch64_gnullvm](https://github.com/microsoft/windows-rs) | 0.52.6 | MIT OR Apache-2.0 |
 | [windows_aarch64_msvc](https://github.com/microsoft/windows-rs) | 0.42.2 | MIT OR Apache-2.0 |
-| [windows_i686_gnu](https://github.com/microsoft/windows-rs) | 0.52.6 | MIT OR Apache-2.0 |
+| [windows_aarch64_msvc](https://github.com/microsoft/windows-rs) | 0.52.6 | MIT OR Apache-2.0 |
 | [windows_i686_gnu](https://github.com/microsoft/windows-rs) | 0.42.2 | MIT OR Apache-2.0 |
+| [windows_i686_gnu](https://github.com/microsoft/windows-rs) | 0.52.6 | MIT OR Apache-2.0 |
 | [windows_i686_gnullvm](https://github.com/microsoft/windows-rs) | 0.52.6 | MIT OR Apache-2.0 |
-| [windows_i686_msvc](https://github.com/microsoft/windows-rs) | 0.52.6 | MIT OR Apache-2.0 |
 | [windows_i686_msvc](https://github.com/microsoft/windows-rs) | 0.42.2 | MIT OR Apache-2.0 |
-| [windows_x86_64_gnu](https://github.com/microsoft/windows-rs) | 0.52.6 | MIT OR Apache-2.0 |
+| [windows_i686_msvc](https://github.com/microsoft/windows-rs) | 0.52.6 | MIT OR Apache-2.0 |
 | [windows_x86_64_gnu](https://github.com/microsoft/windows-rs) | 0.42.2 | MIT OR Apache-2.0 |
-| [windows_x86_64_gnullvm](https://github.com/microsoft/windows-rs) | 0.52.6 | MIT OR Apache-2.0 |
+| [windows_x86_64_gnu](https://github.com/microsoft/windows-rs) | 0.52.6 | MIT OR Apache-2.0 |
 | [windows_x86_64_gnullvm](https://github.com/microsoft/windows-rs) | 0.42.2 | MIT OR Apache-2.0 |
-| [windows_x86_64_msvc](https://github.com/microsoft/windows-rs) | 0.52.6 | MIT OR Apache-2.0 |
+| [windows_x86_64_gnullvm](https://github.com/microsoft/windows-rs) | 0.52.6 | MIT OR Apache-2.0 |
 | [windows_x86_64_msvc](https://github.com/microsoft/windows-rs) | 0.42.2 | MIT OR Apache-2.0 |
+| [windows_x86_64_msvc](https://github.com/microsoft/windows-rs) | 0.52.6 | MIT OR Apache-2.0 |
 | [windows-collections](https://github.com/microsoft/windows-rs) | 0.2.0 | MIT OR Apache-2.0 |
 | [windows-collections](https://github.com/microsoft/windows-rs) | 0.3.2 | MIT OR Apache-2.0 |
-| [windows-core](https://github.com/microsoft/windows-rs) | 0.62.2 | MIT OR Apache-2.0 |
 | [windows-core](https://github.com/microsoft/windows-rs) | 0.54.0 | MIT OR Apache-2.0 |
 | [windows-core](https://github.com/microsoft/windows-rs) | 0.61.2 | MIT OR Apache-2.0 |
+| [windows-core](https://github.com/microsoft/windows-rs) | 0.62.2 | MIT OR Apache-2.0 |
 | [windows-future](https://github.com/microsoft/windows-rs) | 0.2.1 | MIT OR Apache-2.0 |
 | [windows-future](https://github.com/microsoft/windows-rs) | 0.3.2 | MIT OR Apache-2.0 |
 | [windows-implement](https://github.com/microsoft/windows-rs) | 0.60.2 | MIT OR Apache-2.0 |
 | [windows-interface](https://github.com/microsoft/windows-rs) | 0.59.3 | MIT OR Apache-2.0 |
+| [windows-link](https://github.com/microsoft/windows-rs) | 0.1.3 | MIT OR Apache-2.0 |
 | [windows-link](https://github.com/microsoft/windows-rs) | 0.2.1 | MIT OR Apache-2.0 |
 | [windows-link](https://github.com/microsoft/windows-rs) | 0.101.0 | MIT OR Apache-2.0 |
-| [windows-link](https://github.com/microsoft/windows-rs) | 0.1.3 | MIT OR Apache-2.0 |
 | [windows-numerics](https://github.com/microsoft/windows-rs) | 0.2.0 | MIT OR Apache-2.0 |
 | [windows-numerics](https://github.com/microsoft/windows-rs) | 0.3.1 | MIT OR Apache-2.0 |
-| [windows-result](https://github.com/microsoft/windows-rs) | 0.4.1 | MIT OR Apache-2.0 |
 | [windows-result](https://github.com/microsoft/windows-rs) | 0.1.2 | MIT OR Apache-2.0 |
 | [windows-result](https://github.com/microsoft/windows-rs) | 0.3.4 | MIT OR Apache-2.0 |
-| [windows-strings](https://github.com/microsoft/windows-rs) | 0.5.1 | MIT OR Apache-2.0 |
+| [windows-result](https://github.com/microsoft/windows-rs) | 0.4.1 | MIT OR Apache-2.0 |
 | [windows-strings](https://github.com/microsoft/windows-rs) | 0.4.2 | MIT OR Apache-2.0 |
-| [windows-sys](https://github.com/microsoft/windows-rs) | 0.61.2 | MIT OR Apache-2.0 |
-| [windows-sys](https://github.com/microsoft/windows-rs) | 0.52.0 | MIT OR Apache-2.0 |
-| [windows-sys](https://github.com/microsoft/windows-rs) | 0.101.0 | MIT OR Apache-2.0 |
+| [windows-strings](https://github.com/microsoft/windows-rs) | 0.5.1 | MIT OR Apache-2.0 |
 | [windows-sys](https://github.com/microsoft/windows-rs) | 0.45.0 | MIT OR Apache-2.0 |
+| [windows-sys](https://github.com/microsoft/windows-rs) | 0.52.0 | MIT OR Apache-2.0 |
 | [windows-sys](https://github.com/microsoft/windows-rs) | 0.59.0 | MIT OR Apache-2.0 |
-| [windows-targets](https://github.com/microsoft/windows-rs) | 0.52.6 | MIT OR Apache-2.0 |
+| [windows-sys](https://github.com/microsoft/windows-rs) | 0.61.2 | MIT OR Apache-2.0 |
+| [windows-sys](https://github.com/microsoft/windows-rs) | 0.101.0 | MIT OR Apache-2.0 |
 | [windows-targets](https://github.com/microsoft/windows-rs) | 0.42.2 | MIT OR Apache-2.0 |
+| [windows-targets](https://github.com/microsoft/windows-rs) | 0.52.6 | MIT OR Apache-2.0 |
 | [windows-threading](https://github.com/microsoft/windows-rs) | 0.1.0 | MIT OR Apache-2.0 |
 | [windows-threading](https://github.com/microsoft/windows-rs) | 0.2.1 | MIT OR Apache-2.0 |
 | [windows-version](https://github.com/microsoft/windows-rs) | 0.1.7 | MIT OR Apache-2.0 |
@@ -636,8 +636,8 @@ MIT (477) · ISC (55) · BSD-3-Clause (12) · Apache-2.0 (7) · BlueOak-1.0.0 (6
 | @radix-ui/react-collapsible | 1.1.12 | MIT |
 | @radix-ui/react-collection | 1.1.7 | MIT |
 | @radix-ui/react-compose-refs | 1.1.2 | MIT |
-| @radix-ui/react-context | 1.1.3 | MIT |
 | @radix-ui/react-context | 1.1.2 | MIT |
+| @radix-ui/react-context | 1.1.3 | MIT |
 | @radix-ui/react-context-menu | 2.2.16 | MIT |
 | @radix-ui/react-dialog | 1.1.15 | MIT |
 | @radix-ui/react-direction | 1.1.1 | MIT |
@@ -655,8 +655,8 @@ MIT (477) · ISC (55) · BSD-3-Clause (12) · Apache-2.0 (7) · BlueOak-1.0.0 (6
 | @radix-ui/react-popper | 1.2.8 | MIT |
 | @radix-ui/react-portal | 1.1.9 | MIT |
 | @radix-ui/react-presence | 1.1.5 | MIT |
-| @radix-ui/react-primitive | 2.1.4 | MIT |
 | @radix-ui/react-primitive | 2.1.3 | MIT |
+| @radix-ui/react-primitive | 2.1.4 | MIT |
 | @radix-ui/react-progress | 1.1.8 | MIT |
 | @radix-ui/react-radio-group | 1.3.8 | MIT |
 | @radix-ui/react-roving-focus | 1.1.11 | MIT |
@@ -731,8 +731,8 @@ MIT (477) · ISC (55) · BSD-3-Clause (12) · Apache-2.0 (7) · BlueOak-1.0.0 (6
 | @types/react-reconciler | 0.28.9 | MIT |
 | @types/react-syntax-highlighter | 15.5.13 | MIT |
 | @types/trusted-types | 2.0.7 | MIT |
-| @types/unist | 3.0.3 | MIT |
 | @types/unist | 2.0.11 | MIT |
+| @types/unist | 3.0.3 | MIT |
 | @ungap/structured-clone | 1.3.0 | ISC |
 | @upsetjs/venn.js | 2.0.0 | MIT |
 | abbrev | 4.0.0 | ISC |
@@ -761,18 +761,18 @@ MIT (477) · ISC (55) · BSD-3-Clause (12) · Apache-2.0 (7) · BlueOak-1.0.0 (6
 | character-entities-legacy | 3.0.0 | MIT |
 | character-reference-invalid | 2.0.1 | MIT |
 | chokidar | 3.6.0 | MIT |
-| chownr | 3.0.0 | BlueOak-1.0.0 |
 | chownr | 1.1.4 | ISC |
+| chownr | 3.0.0 | BlueOak-1.0.0 |
 | class-variance-authority | 0.7.1 | Apache-2.0 |
 | clsx | 2.1.1 | MIT |
 | cmdk | 1.1.1 | MIT |
 | comma-separated-tokens | 2.0.3 | MIT |
+| commander | 4.1.1 | MIT |
 | commander | 7.2.0 | MIT |
 | commander | 8.3.0 | MIT |
-| commander | 4.1.1 | MIT |
 | content-disposition | 1.1.0 | MIT |
-| content-type | 2.1.0 | MIT |
 | content-type | 1.0.5 | MIT |
+| content-type | 2.1.0 | MIT |
 | cookie | 0.7.2 | MIT |
 | cookie-signature | 1.2.2 | MIT |
 | cors | 2.8.6 | MIT |
@@ -784,8 +784,8 @@ MIT (477) · ISC (55) · BSD-3-Clause (12) · Apache-2.0 (7) · BlueOak-1.0.0 (6
 | cytoscape-cose-bilkent | 4.1.0 | MIT |
 | cytoscape-fcose | 2.2.0 | MIT |
 | d3 | 7.9.0 | ISC |
-| d3-array | 3.2.4 | ISC |
 | d3-array | 2.12.1 | BSD-3-Clause |
+| d3-array | 3.2.4 | ISC |
 | d3-axis | 3.0.0 | ISC |
 | d3-brush | 3.0.0 | ISC |
 | d3-chord | 3.0.1 | ISC |
@@ -802,8 +802,8 @@ MIT (477) · ISC (55) · BSD-3-Clause (12) · Apache-2.0 (7) · BlueOak-1.0.0 (6
 | d3-geo | 3.1.1 | ISC |
 | d3-hierarchy | 3.1.2 | ISC |
 | d3-interpolate | 3.0.1 | ISC |
-| d3-path | 3.1.0 | ISC |
 | d3-path | 1.0.9 | BSD-3-Clause |
+| d3-path | 3.1.0 | ISC |
 | d3-polygon | 3.0.1 | ISC |
 | d3-quadtree | 3.0.1 | ISC |
 | d3-random | 3.0.1 | ISC |
@@ -902,8 +902,8 @@ MIT (477) · ISC (55) · BSD-3-Clause (12) · Apache-2.0 (7) · BlueOak-1.0.0 (6
 | highlightjs-vue | 1.0.0 | CC0-1.0 |
 | html-url-attributes | 3.0.1 | MIT |
 | http-errors | 2.0.1 | MIT |
-| iconv-lite | 0.7.3 | MIT |
 | iconv-lite | 0.6.3 | MIT |
+| iconv-lite | 0.7.3 | MIT |
 | ieee754 | 1.2.1 | BSD-3-Clause |
 | import-meta-resolve | 4.2.0 | MIT |
 | inherits | 2.0.4 | ISC |
@@ -933,8 +933,8 @@ MIT (477) · ISC (55) · BSD-3-Clause (12) · Apache-2.0 (7) · BlueOak-1.0.0 (6
 | katex | 0.16.47 | MIT |
 | khroma | 2.1.0 | MIT |
 | konva | 10.2.0 | MIT |
-| layout-base | 2.0.1 | MIT |
 | layout-base | 1.0.2 | MIT |
+| layout-base | 2.0.1 | MIT |
 | lazy-val | 1.0.5 | MIT |
 | lilconfig | 3.1.3 | MIT |
 | lines-and-columns | 1.2.4 | MIT |
@@ -1189,11 +1189,11 @@ MIT (97) · ISC (13) · BlueOak-1.0.0 (5) · Apache-2.0 (3) · BSD-3-Clause (3) 
 | bytes | 3.1.2 | MIT |
 | call-bind-apply-helpers | 1.0.2 | MIT |
 | call-bound | 1.0.4 | MIT |
-| chownr | 3.0.0 | BlueOak-1.0.0 |
 | chownr | 1.1.4 | ISC |
+| chownr | 3.0.0 | BlueOak-1.0.0 |
 | content-disposition | 1.1.0 | MIT |
-| content-type | 2.1.0 | MIT |
 | content-type | 1.0.5 | MIT |
+| content-type | 2.1.0 | MIT |
 | cookie | 0.7.2 | MIT |
 | cookie-signature | 1.2.2 | MIT |
 | cors | 2.8.6 | MIT |

@@ -12,8 +12,6 @@ serde_json.workspace = true
 chrono.workspace = true
 flowstate-domain.workspace = true
 flowstate-storage.workspace = true
-flowstate-ai.workspace = true
-flowstate-plugins.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

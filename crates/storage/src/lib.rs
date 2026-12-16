@@ -87,6 +87,7 @@ impl Store {
         if path.is_file() && std::fs::metadata(path)?.len() > 0 && !importing {
             let existing =
                 Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            existing.busy_timeout(StdDuration::from_secs(5))?;
             let native: bool = existing.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='native_settings')", [], |r|r.get(0))?;
             ensure!(
                 native,
@@ -112,7 +113,9 @@ impl Store {
         db.execute_batch(
             "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;",
         )?;
-        let tx = db.transaction()?;
+        // Take the write lock up front: a deferred transaction that reads first fails at
+        // once with "database is locked" if another connection writes before it does.
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         tx.execute_batch(include_str!("legacy.sql"))?;
         for (table, definition) in [
             ("folders", "position INTEGER"),

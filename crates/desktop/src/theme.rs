@@ -21,7 +21,8 @@ pub struct Palette {
     pub danger: Color32,
     pub dark: bool,
 }
-/// Fallback for palettes without a destructive color.
+/// Fallback for system palettes without a destructive color (read on Linux only).
+#[cfg(target_os = "linux")]
 pub const DANGER: Color32 = Color32::from_rgb(220, 38, 38);
 /// The amber star the web app uses for important notes; readable on light and dark paper.
 pub const IMPORTANT: Color32 = Color32::from_rgb(217, 152, 24);

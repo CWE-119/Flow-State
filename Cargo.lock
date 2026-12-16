@@ -1637,9 +1637,7 @@ version = "2.0.0-dev"
 dependencies = [
  "anyhow",
  "chrono",
- "flowstate-ai",
  "flowstate-domain",
- "flowstate-plugins",
  "flowstate-storage",
  "serde_json",
  "tempfile",
@@ -1702,7 +1700,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "url",
- "uuid",
 ]
 
 [[package]]
@@ -2118,7 +2115,7 @@ dependencies = [
  "log",
  "presser",
  "thiserror 1.0.69",
- "windows 0.54.0",
+ "windows 0.58.0",
 ]
 
 [[package]]
