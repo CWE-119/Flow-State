@@ -34,6 +34,20 @@ enum ReminderAction {
     Delete(i64),
 }
 
+/// The name of a page that has no tab of its own in the header.
+fn secondary_title(page: Page) -> Option<&'static str> {
+    match page {
+        Page::Diagrams => Some("ASCII diagrams"),
+        Page::Tasks => Some("Tasks"),
+        Page::Sharing => Some("Share & backups"),
+        Page::Plugins => Some("Plugins"),
+        Page::Settings => Some("Settings"),
+        Page::Home | Page::Notes | Page::Graph | Page::Study | Page::Canvas | Page::Learning => {
+            None
+        }
+    }
+}
+
 impl App {
     pub fn workspace_header(&mut self, ctx: &egui::Context) {
         egui::TopBottomPanel::top("workspace_header")
@@ -45,6 +59,23 @@ impl App {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     let notes = matches!(self.page, Page::Notes | Page::Graph);
+                    let back = format!("Back ({})", shortcuts::hint(ctx, Action::Back));
+                    if ui
+                        .add_enabled_ui(!self.history.is_empty(), |ui| {
+                            icon_button(ui, Icon::Back, &back)
+                        })
+                        .inner
+                        .clicked()
+                    {
+                        self.go_back();
+                    }
+                    if !self.future.is_empty() {
+                        let forward =
+                            format!("Forward ({})", shortcuts::hint(ctx, Action::Forward));
+                        if icon_button(ui, Icon::Forward, &forward).clicked() {
+                            self.go_forward();
+                        }
+                    }
                     for (page, label, selected) in [
                         (Page::Home, "Focus", self.page == Page::Home),
                         (Page::Notes, "Notes", notes),
@@ -65,8 +96,27 @@ impl App {
                             self.compact_explorer_button(ui);
                         }
                     }
+                    // Pages outside the main tabs show where you are, with a way back.
+                    if let Some(title) = secondary_title(self.page)
+                        && ctx.content_rect().width() >= 700.
+                    {
+                        ui.separator();
+                        ui.add(egui::Button::new(title).selected(true));
+                        if icon_button(ui, Icon::Close, &format!("Close {title}")).clicked() {
+                            if self.history.is_empty() {
+                                self.page = Page::Home;
+                            } else {
+                                self.go_back();
+                            }
+                        }
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let compact = ctx.content_rect().width() < 580.;
+                        let quit =
+                            format!("Quit FlowState ({})", shortcuts::hint(ctx, Action::Quit));
+                        if icon_button(ui, Icon::Power, &quit).clicked() {
+                            self.quit(ctx);
+                        }
                         ui.menu_button("More", |ui| {
                             self.tools_menu(ui);
                             self.theme_menu(ui);
@@ -84,6 +134,16 @@ impl App {
                         });
                         if compact {
                             return;
+                        }
+                        self.update_badge(ui);
+                        let settings =
+                            format!("Settings ({})", shortcuts::hint(ctx, Action::Settings));
+                        if icon_button(ui, Icon::Settings, &settings).clicked() {
+                            if self.page == Page::Settings {
+                                self.go_back();
+                            } else {
+                                self.page = Page::Settings;
+                            }
                         }
                         if ui
                             .add(
@@ -135,7 +195,6 @@ impl App {
             ("Tasks", Page::Tasks),
             ("Share & backups", Page::Sharing),
             ("Plugins", Page::Plugins),
-            ("Connections & settings", Page::Settings),
         ] {
             if ui.button(label).clicked() {
                 self.page = page;
@@ -172,6 +231,31 @@ impl App {
                 self.editor.title = title;
                 self.editor.content = "## Focus\n- \n\n## Notes\n\n## Tasks\n- [ ] ".into();
             }
+            ui.close();
+        }
+        ui.separator();
+        if ui
+            .add(
+                egui::Button::new("Settings")
+                    .shortcut_text(shortcuts::hint(ui.ctx(), Action::Settings)),
+            )
+            .clicked()
+        {
+            self.page = Page::Settings;
+            ui.close();
+        }
+        if ui.button("Check for updates").clicked() {
+            self.check_for_updates(ui.ctx());
+            ui.close();
+        }
+        if ui
+            .add(
+                egui::Button::new("Quit FlowState")
+                    .shortcut_text(shortcuts::hint(ui.ctx(), Action::Quit)),
+            )
+            .clicked()
+        {
+            self.quit(ui.ctx());
             ui.close();
         }
     }

@@ -192,6 +192,7 @@ fn main() -> Result<()> {
             flowstate_storage::Store::open(&path)?.backup(&output)?
         }
         None => {
+            updates::remember_executable();
             let panic_path = path.clone();
             let default_hook = std::panic::take_hook();
             std::panic::set_hook(Box::new(move |panic| {
@@ -224,6 +225,7 @@ fn main() -> Result<()> {
                 write_crash_report(&path, format_args!("{error:?}"));
                 return Err(anyhow::anyhow!("Desktop failed: {error}"));
             }
+            updates::restart_if_requested();
         }
         _ => unreachable!(),
     }

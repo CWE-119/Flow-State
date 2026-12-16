@@ -26,6 +26,10 @@ pub enum Action {
     AiConnections,
     EditorSettings,
     Help,
+    Back,
+    Forward,
+    Settings,
+    Quit,
 }
 
 #[derive(Clone, Copy)]
@@ -102,6 +106,15 @@ const COMMANDS: &[Command] = &[
     command(Action::Theme, "Cycle workspace palette", SHIFT, Key::T),
     command(Action::Commands, "Commands and shortcuts", CMD, Key::K),
     command(Action::Help, "Help", Modifiers::ALT, Key::Num0),
+    command(Action::Back, "Go back", Modifiers::ALT, Key::ArrowLeft),
+    command(
+        Action::Forward,
+        "Go forward",
+        Modifiers::ALT,
+        Key::ArrowRight,
+    ),
+    command(Action::Settings, "Settings", CMD, Key::Comma),
+    command(Action::Quit, "Quit FlowState", CMD, Key::Q),
     menu(Action::Page(Page::Learning), "Study workspaces"),
     menu(Action::Page(Page::Study), "Active recall"),
     menu(Action::Page(Page::Graph), "Note graph"),
@@ -109,7 +122,6 @@ const COMMANDS: &[Command] = &[
     menu(Action::Page(Page::Tasks), "Manage tasks"),
     menu(Action::Page(Page::Sharing), "Share and backups"),
     menu(Action::Page(Page::Plugins), "Plugins"),
-    menu(Action::Page(Page::Settings), "Settings"),
     menu(Action::AiConnections, "AI connections"),
     menu(Action::EditorTour, "New note from editor tour"),
     menu(Action::EditorSettings, "Vim and editor settings"),
@@ -178,6 +190,8 @@ impl App {
     pub fn shortcuts(&mut self, ctx: &egui::Context) {
         let mut actions = Vec::new();
         let editing_body = self.editing_note_body(ctx);
+        // Alt+arrows move by word in some text fields; only navigate outside them.
+        let typing = ctx.wants_keyboard_input();
         ctx.input_mut(|input| {
             input.events.retain(|event| {
                 let egui::Event::Key {
@@ -197,6 +211,9 @@ impl App {
                         if matches!(command.action, Action::Block(_)) && !editing_body {
                             return None;
                         }
+                        if matches!(command.action, Action::Back | Action::Forward) && typing {
+                            return None;
+                        }
                         command
                             .keys
                             .filter(|keys| {
@@ -213,6 +230,19 @@ impl App {
                 action.is_none()
             });
         });
+        // The mouse's side buttons go back and forward, as in a browser.
+        let (back, forward) = ctx.input(|input| {
+            (
+                input.pointer.button_pressed(egui::PointerButton::Extra1),
+                input.pointer.button_pressed(egui::PointerButton::Extra2),
+            )
+        });
+        if back {
+            actions.push(Action::Back);
+        }
+        if forward {
+            actions.push(Action::Forward);
+        }
         for action in actions {
             if self.command_palette.mode.is_some()
                 && !matches!(action, Action::OpenNote | Action::Commands)
@@ -294,6 +324,16 @@ impl App {
                 self.settings_section = crate::views::SettingsSection::Editor;
             }
             Action::Help => self.help_open = true,
+            Action::Back => self.go_back(),
+            Action::Forward => self.go_forward(),
+            Action::Settings => {
+                if self.page == Page::Settings {
+                    self.go_back();
+                } else {
+                    self.page = Page::Settings;
+                }
+            }
+            Action::Quit => self.quit(ctx),
         }
     }
 

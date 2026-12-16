@@ -8,6 +8,68 @@ const REPOSITORY: &str = match option_env!("FLOWSTATE_RELEASE_REPOSITORY") {
     None => "CWE-119/focus-flow-dashboard",
 };
 const RESPONSE_LIMIT: u64 = 4 * 1024 * 1024;
+/// The largest package an update downloads.
+pub const PACKAGE_LIMIT: u64 = 400 * 1024 * 1024;
+
+/// Downloads `url`, following redirects only to GitHub's own HTTPS hosts, and refuses
+/// anything larger than `limit` bytes.
+pub fn download(url: &str, limit: u64) -> Result<Vec<u8>> {
+    let trusted = |url: &reqwest::Url| {
+        url.scheme() == "https"
+            && url.host_str().is_some_and(|host| {
+                host == "github.com"
+                    || host.ends_with(".github.com")
+                    || host.ends_with(".githubusercontent.com")
+            })
+    };
+    let start = reqwest::Url::parse(url).context("Bad download address")?;
+    ensure!(trusted(&start), "Updates only download from GitHub");
+    let response = reqwest::blocking::Client::builder()
+        .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+            if attempt.previous().len() > 5 {
+                attempt.error("too many redirects")
+            } else if trusted(attempt.url()) {
+                attempt.follow()
+            } else {
+                attempt.error("redirected away from GitHub")
+            }
+        }))
+        .timeout(Duration::from_secs(600))
+        .user_agent("FlowState-Native")
+        .build()?
+        .get(start)
+        .send()
+        .context("Could not download the update")?
+        .error_for_status()?;
+    let mut bytes = Vec::new();
+    response.take(limit + 1).read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() as u64 <= limit,
+        "The download is larger than expected"
+    );
+    Ok(bytes)
+}
+
+/// Checks `bytes` against the `name` line of a `sha256sum` listing.
+pub fn verify(bytes: &[u8], name: &str, sums: &str) -> Result<()> {
+    use sha2::{Digest, Sha256};
+    let expected = sums
+        .lines()
+        .find_map(|line| {
+            let (hash, file) = line.split_once(char::is_whitespace)?;
+            (file.trim_start().trim_start_matches('*') == name).then(|| hash.to_ascii_lowercase())
+        })
+        .with_context(|| format!("{name} is not in the release checksums"))?;
+    let actual = Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    ensure!(
+        actual == expected,
+        "The download doesn't match its checksum; nothing was installed"
+    );
+    Ok(())
+}
 
 #[derive(Deserialize)]
 struct Published {
@@ -22,6 +84,7 @@ struct Asset {
     name: String,
 }
 
+#[derive(Clone)]
 pub struct Release {
     pub version: String,
     pub page: String,
@@ -108,5 +171,15 @@ mod tests {
         )));
         assert!(release.checksums.unwrap().ends_with("SHA256SUMS.txt"));
         assert!(select(list(), &Version::new(2, 1, 0), None).is_none());
+    }
+
+    #[test]
+    fn packages_must_match_their_checksum() {
+        let sums = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824  FlowState-2.1.0-linux-x64.tar.gz\n";
+        verify(b"hello", "FlowState-2.1.0-linux-x64.tar.gz", sums).unwrap();
+        assert!(verify(b"hellO", "FlowState-2.1.0-linux-x64.tar.gz", sums).is_err());
+        assert!(verify(b"hello", "FlowState-2.1.0-windows-x64.msi", sums).is_err());
+        assert!(download("http://github.com/x", 10).is_err());
+        assert!(download("https://example.org/x", 10).is_err());
     }
 }

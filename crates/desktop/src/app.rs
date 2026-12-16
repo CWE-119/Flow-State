@@ -52,6 +52,13 @@ pub struct App {
     pub path: PathBuf,
     pub workspace: Workspace,
     pub page: Page,
+    /// Pages visited before this one, for Back, and pages left by Back, for Forward.
+    pub history: Vec<Page>,
+    pub future: Vec<Page>,
+    /// The page drawn last frame; a different `page` means the user navigated.
+    shown_page: Page,
+    /// The current change of page came from Back or Forward, so it isn't recorded.
+    traveling: bool,
     pub status: String,
     status_at: Instant,
     pub error: bool,
@@ -155,6 +162,10 @@ impl App {
             path,
             workspace: Workspace::default(),
             page: Page::Home,
+            history: Vec::new(),
+            future: Vec::new(),
+            shown_page: Page::Home,
+            traveling: false,
             status: "Opening workspace…".into(),
             status_at: Instant::now(),
             error: false,
@@ -699,6 +710,7 @@ impl App {
                         }
                         if ui.button("Keep working").clicked() {
                             self.want_close = false;
+                            crate::updates::cancel_restart();
                         }
                         if ui.button("Exit without saving").clicked() {
                             self.allow_close = true;
@@ -735,7 +747,48 @@ impl App {
 /// The shortest time between frames: about 120 frames a second.
 const FRAME: Duration = Duration::from_micros(8_333);
 
+/// How many pages Back remembers.
+const HISTORY: usize = 50;
+
 impl App {
+    /// Remembers the page that was left, whichever button or shortcut changed it.
+    fn record_page(&mut self) {
+        if self.page == self.shown_page {
+            return;
+        }
+        if !std::mem::take(&mut self.traveling) {
+            if self.history.last() != Some(&self.shown_page) {
+                self.history.push(self.shown_page);
+            }
+            if self.history.len() > HISTORY {
+                self.history.remove(0);
+            }
+            self.future.clear();
+        }
+        self.shown_page = self.page;
+    }
+
+    pub fn go_back(&mut self) {
+        if let Some(page) = self.history.pop() {
+            self.future.push(self.shown_page);
+            self.page = page;
+            self.traveling = true;
+        }
+    }
+
+    pub fn go_forward(&mut self) {
+        if let Some(page) = self.future.pop() {
+            self.history.push(self.shown_page);
+            self.page = page;
+            self.traveling = true;
+        }
+    }
+
+    /// Closes the window; unsaved work still asks first, as with the window's own close.
+    pub fn quit(&self, ctx: &egui::Context) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+
     /// Keeps back-to-back frames, such as animations, at most 120 a second. Vsync is off so
     /// a hidden window never blocks; this stops visible animations from drawing flat out.
     fn pace(&mut self) {
@@ -906,6 +959,7 @@ impl eframe::App for App {
         self.study_dialogs(ctx);
         self.continuity_window(ctx);
         self.ascii_catalog_window(ctx);
+        self.record_page();
         if self.dirty() {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
@@ -926,6 +980,38 @@ impl eframe::App for App {
 mod tests {
     use super::*;
     use eframe::App as _;
+
+    #[test]
+    fn back_and_forward_follow_the_pages_visited() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut app = App::new(
+            &eframe::CreationContext::_new_kittest(ctx.clone()),
+            dir.path().join("history.db"),
+        );
+        let visit = |app: &mut App, page: Option<Page>| {
+            if let Some(page) = page {
+                app.page = page;
+            }
+            app.record_page();
+            app.page
+        };
+        visit(&mut app, Some(Page::Notes));
+        visit(&mut app, Some(Page::Settings));
+        assert_eq!(app.history, [Page::Home, Page::Notes]);
+        app.go_back();
+        assert_eq!(visit(&mut app, None), Page::Notes);
+        app.go_back();
+        assert_eq!(visit(&mut app, None), Page::Home);
+        assert!(app.history.is_empty());
+        app.go_forward();
+        assert_eq!(visit(&mut app, None), Page::Notes);
+        assert_eq!(app.future, [Page::Settings]);
+        // Going somewhere new forgets the pages ahead.
+        visit(&mut app, Some(Page::Canvas));
+        assert!(app.future.is_empty());
+        assert_eq!(app.history, [Page::Home, Page::Notes]);
+    }
 
     #[test]
     fn every_native_page_draws_with_a_populated_workspace() {

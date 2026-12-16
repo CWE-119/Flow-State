@@ -31,6 +31,9 @@ pub enum Icon {
     Calendar,
     Pen,
     Speaker,
+    Back,
+    Forward,
+    Power,
 }
 pub fn draw(ui: &egui::Ui, rect: egui::Rect, icon: Icon, color: Color32) {
     let p = ui.painter();
@@ -93,6 +96,27 @@ pub fn draw(ui: &egui::Ui, rect: egui::Rect, icon: Icon, color: Color32) {
             line(&[(12., 10.), (12., 18.)]);
             line(&[(8., 14.), (16., 14.)]);
         }
+        Icon::Back => {
+            line(&[(20., 12.), (4., 12.)]);
+            line(&[(10., 6.), (4., 12.), (10., 18.)]);
+        }
+        Icon::Forward => {
+            line(&[(4., 12.), (20., 12.)]);
+            line(&[(14., 6.), (20., 12.), (14., 18.)]);
+        }
+        Icon::Power => {
+            p.add(egui::Shape::line(
+                (0..=40)
+                    .map(|i| {
+                        // An open ring, from 45° past the top all the way round.
+                        let angle = (-45. - 270. * i as f32 / 40.).to_radians();
+                        at(12. + 8. * angle.sin(), 13. - 8. * angle.cos())
+                    })
+                    .collect(),
+                s,
+            ));
+            line(&[(12., 3.), (12., 12.)]);
+        }
         Icon::Close => {
             line(&[(6., 6.), (18., 18.)]);
             line(&[(18., 6.), (6., 18.)]);
@@ -118,10 +142,17 @@ pub fn draw(ui: &egui::Ui, rect: egui::Rect, icon: Icon, color: Color32) {
             line(&[(20., 20.), (14., 14.)]);
         }
         Icon::Settings => {
-            for (y, x) in [(5., 8.), (12., 16.), (19., 10.)] {
-                line(&[(3., y), (21., y)]);
-                p.circle_filled(at(x, y), 2.5, ui.visuals().panel_fill);
-                p.circle_stroke(at(x, y), 2.5, s);
+            // A gear: eight teeth around a ring with a hole.
+            let unit = rect.width() / 24.;
+            p.circle_stroke(at(12., 12.), 6. * unit, s);
+            p.circle_stroke(at(12., 12.), 2.5 * unit, s);
+            for tooth in 0..8 {
+                let angle = std::f32::consts::FRAC_PI_4 * tooth as f32;
+                let (sin, cos) = angle.sin_cos();
+                line(&[
+                    (12. + 6. * cos, 12. + 6. * sin),
+                    (12. + 9. * cos, 12. + 9. * sin),
+                ]);
             }
         }
         Icon::More => {
@@ -264,7 +295,12 @@ pub fn icon_button(ui: &mut egui::Ui, icon: Icon, hint: &str) -> Response {
         ui.painter()
             .rect_filled(rect, 5., ui.visuals().faint_bg_color);
     }
-    draw(ui, rect.shrink(8.), icon, ui.visuals().text_color());
+    let color = if ui.is_enabled() {
+        ui.visuals().text_color()
+    } else {
+        ui.visuals().weak_text_color()
+    };
+    draw(ui, rect.shrink(8.), icon, color);
     response.on_hover_text(hint)
 }
 
