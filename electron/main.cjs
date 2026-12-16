@@ -5,6 +5,13 @@ const { spawn } = require('child_process');
 const { autoUpdater } = require('electron-updater');
 const { randomBytes } = require('node:crypto');
 
+// FlowState was called FocusFlow. Keep using an existing FocusFlow data folder so the
+// workspace database opens unchanged after the rename.
+const legacyUserData = path.join(app.getPath('appData'), 'FocusFlow');
+if (fs.existsSync(legacyUserData) && !fs.existsSync(path.join(app.getPath('appData'), 'FlowState'))) {
+  app.setPath('userData', legacyUserData);
+}
+
 const PORT = 3000;
 const API_PORT = 5000;
 const localApiToken = randomBytes(32).toString('hex');
@@ -303,7 +310,7 @@ function createMenu() {
       label: 'Help',
       submenu: [
         {
-          label: 'About FocusFlow',
+          label: 'About FlowState',
           click: () => {
             // Open about dialog
           },

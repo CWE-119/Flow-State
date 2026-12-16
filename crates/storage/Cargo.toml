@@ -1,0 +1,23 @@
+[package]
+name = "flowstate-storage"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+flowstate-domain.workspace = true
+tempfile.workspace = true
+rusqlite = { version = "0.43", features = ["bundled", "backup"] }
+sha2 = "0.10"
+base64 = "0.22"
+aes-gcm = "0.10"
+scrypt = "0.11"
+flate2 = "1"
+zeroize = "1"

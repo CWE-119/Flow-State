@@ -1,5 +1,5 @@
 {
-  "name": "focus-flow-dashboard",
+  "name": "flowstate",
   "description": "A local-first productivity workspace for focus sessions, connected notes, and visual planning",
   "author": {
     "name": "Samiul Nahiyan"
@@ -10,6 +10,7 @@
   },
   "private": true,
   "version": "1.2.0",
+  "license": "AGPL-3.0-or-later",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {

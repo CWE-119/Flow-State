@@ -108,7 +108,7 @@ const ShowcaseHub = () => {
                 <Sparkles className="h-3.5 w-3.5" /> 1400 × 900 ready
               </Badge>
               <p className="font-accent text-lg italic leading-7 text-muted-foreground">
-                Three deterministic scenes designed to make FocusFlow look as calm and capable as it feels.
+                Three deterministic scenes designed to make FlowState look as calm and capable as it feels.
               </p>
             </div>
           </header>

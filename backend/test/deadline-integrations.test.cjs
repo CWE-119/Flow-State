@@ -63,7 +63,7 @@ test('Canvas addresses require public HTTPS origins', () => {
 });
 
 test('sync is persistent, idempotent, failure-safe, and preserves manual and historical dates', async () => {
-  const directory = mkdtempSync(path.join(tmpdir(), 'focusflow-deadlines-'));
+  const directory = mkdtempSync(path.join(tmpdir(), 'flowstate-deadlines-'));
   const filename = path.join(directory, 'test.db');
   const database = new sqlite3.Database(filename);
   const exec = (sql) => new Promise((resolve, reject) => database.exec(sql, (error) => error ? reject(error) : resolve()));

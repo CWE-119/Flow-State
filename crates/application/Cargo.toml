@@ -1,0 +1,17 @@
+[package]
+name = "flowstate-application"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+flowstate-domain.workspace = true
+flowstate-storage.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

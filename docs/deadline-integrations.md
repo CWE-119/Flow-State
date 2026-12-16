@@ -10,7 +10,7 @@ The grid has year navigation, so dates in the next academic year remain reachabl
 1. In Canvas, open **Account → Settings → Approved Integrations** and create a
    personal access token, if your school permits it.
 2. Enter your school's HTTPS root URL, such as `https://school.instructure.com`,
-   and the token in FocusFlow. Do not include `/courses/...` or `/api/v1`.
+   and the token in FlowState. Do not include `/courses/...` or `/api/v1`.
 3. Save, then sync. The authenticated planner feed supplies assignments, quizzes,
    discussions with due dates, and calendar events across your courses. Items
    without a due/end date are skipped. Submitted assignments remain date entries;
@@ -28,7 +28,7 @@ calendar's ID. Obtain a token with scope
 `https://www.googleapis.com/auth/calendar.events.readonly`. For an initial manual
 setup, Google's [OAuth Playground](https://developers.google.com/oauthplayground/)
 lets you enter that scope, authorize your account, exchange the authorization
-code, and copy the access token into FocusFlow. For automatic refresh, use your
+code, and copy the access token into FlowState. For automatic refresh, use your
 own OAuth client in Playground and add its client ID, client secret, and offline
 refresh token under **Automatic Google token refresh** in Connections. Access
 tokens without a refresh token still need manual replacement. This does not add

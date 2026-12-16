@@ -1,6 +1,6 @@
 {
   "appId": "com.focusflow.app",
-  "productName": "FocusFlow",
+  "productName": "FlowState",
   "directories": {
     "buildResources": "public",
     "output": "dist_electron"

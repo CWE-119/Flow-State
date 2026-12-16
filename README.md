@@ -1,6 +1,6 @@
 <div align="center">
-  <img src="public/FucosFlow.png" width="96" alt="FocusFlow logo" />
-  <h1>FocusFlow</h1>
+  <img src="public/FucosFlow.png" width="96" alt="FlowState logo" />
+  <h1>FlowState</h1>
   <p><strong>Your notes, research, deadlines, and learning—in one place.</strong></p>
   <p>A local-first desktop workspace for connected Markdown notes, focused study, active recall, and visual thinking.</p>
 
@@ -8,25 +8,136 @@
   [![Windows release](https://github.com/CWE-119/focus-flow-dashboard/actions/workflows/release-windows.yml/badge.svg)](https://github.com/CWE-119/focus-flow-dashboard/actions/workflows/release-windows.yml)
   ![Electron](https://img.shields.io/badge/Desktop-Electron-20232a?style=flat-square&logo=electron)
   ![SQLite](https://img.shields.io/badge/Storage-local_SQLite-20232a?style=flat-square&logo=sqlite)
+  ![Rust](https://img.shields.io/badge/Native-Rust_%2B_egui-20232a?style=flat-square&logo=rust)
+  [![License: AGPL v3+](https://img.shields.io/badge/License-AGPL_v3%2B-20232a?style=flat-square)](LICENSE)
 </div>
 
-FocusFlow connects the work of learning: capture an idea, connect it to your
+FlowState connects the work of learning: capture an idea, connect it to your
 notes, plan around a deadline, study with a timer, and review what you remember.
 Keep your data on your device, export your notes as Markdown, and optionally
 connect Canvas LMS, Google Calendar, or your own private GitHub repository.
 
-**No FocusFlow account or cloud database is required for local use.** Calendar
+**No FlowState account or cloud database is required for local use.** Calendar
 imports and GitHub sync need your own provider credentials and internet access.
 
-[Get started](#get-started) · [Features](#features) · [Usage examples](#usage-examples) ·
-[Calendar setup](#connect-your-calendars) · [Backups and sync](#backups-and-device-sync) ·
-[Run from source](#run-from-source)
+[Native app](#flowstate-native-rust) · [Get started](#get-started) · [Features](#features) ·
+[Usage examples](#usage-examples) · [Calendar setup](#connect-your-calendars) ·
+[Backups and sync](#backups-and-device-sync) · [Run from source](#run-from-source) ·
+[License](#license) · [Credits](#credits) · [Contributing](CONTRIBUTING.md)
+
+FlowState comes in two editions that share the same ideas:
+
+| Edition | What it is |
+| --- | --- |
+| **FlowState native** (`crates/`) | A single fast Rust program with no browser, Node or local server. It has the newest features: LaTeX, circuits, CAD models, the exam coach and offline handwriting recognition. |
+| **FlowState web/Electron** (`src/`, `backend/`, `electron/`) | The original React app with a local Express + SQLite API, packaged for Windows with Electron. Most of this README after the native section describes it. |
+
+## FlowState native (Rust)
+
+The native app is an [egui](https://github.com/emilk/egui) desktop program for
+Linux, Windows and macOS. Everything runs on your computer; AI features use a
+local model by default.
+
+Open **More → Features** or press **F1** and choose **Explore features**.
+Search for a tool or try an example in the editor tour. **Edit a copy** turns
+the tour into your own note and puts the cursor at the selected example.
+
+### What it can do
+
+- **Notes for science and engineering.** Markdown notes with live preview, tabs,
+  a nested Explorer, tags, backlinks, version history and Vim mode.
+  - **Math:** LaTeX equations (`$…$`, `$$…$$`, `\(…\)`, `\[…\]`), a templates
+    dropdown, and a step checker that flags the line where a derivation goes wrong.
+  - **Interactive plots** let you animate parameters, explore slopes and areas,
+    shade inequalities, trace vector fields and rotate 3D surfaces. Type `/plot`
+    on a blank line to insert a [working example](docs/NATIVE.md#interactive-plots).
+  - **Diagrams:** CircuiTikZ circuits drawn without a TeX installation, Schemdraw
+    and WaveDrom timing diagrams, Mermaid, DBML and plain SVG.
+  - **CAD models:** an `openscad` block becomes a 3D part you can turn, resize with
+    sliders, weigh in 20 materials, and export as STL or an A4 drawing.
+    **New engineering project** creates linked requirements, calculations,
+    material, manufacturing and CAD notes.
+  - **Code cells** run Python, JavaScript, Bash, R, Julia and more on your computer
+    when you press **Run**.
+  - **Export** to Markdown, a LaTeX article, or PDF.
+- **Handwriting capture.** Photograph notes or draw on the canvas: text,
+  equations and circuits become Markdown, LaTeX or CircuiTikZ. The default
+  engine is a local vision model through [Ollama](https://ollama.com), offline.
+- **Study that adapts.** Workspaces, deadline-based study plans, spaced-recall
+  cards, practice exams from your weakest cards, and focus statistics.
+- **Exam coach.** It plans learning up to a protected revision window before
+  each exam, warns when you fall behind, moves missed blocks, and can ask the
+  local AI for a weekly routine. Only numbers are sent, never your notes.
+- **Everything else from the web app:** the focus timer, tasks, reminders,
+  Canvas LMS and Google Calendar import, drawing boards, encrypted backups, and
+  WebAssembly plugins.
+
+The [native guide](docs/NATIVE.md) explains every feature. See the
+[masterplan](docs/MASTERPLAN.md) for what is done and what comes next.
+
+### Download
+
+Native packages appear on
+[GitHub Releases](https://github.com/CWE-119/focus-flow-dashboard/releases) as
+**FlowState Native x.y.z** when a version is tagged:
+
+| Download | Platform |
+| --- | --- |
+| `FlowState-x.y.z-linux-x64.tar.gz` | Linux x64: unpack and run `FlowState/flowstate` |
+| `FlowState-x.y.z-macos-arm64.zip` | macOS on Apple silicon. The app isn't notarized, so allow it once in System Settings → Privacy & Security. |
+| `FlowState-x.y.z-windows-x64.msi` / `.zip` | Windows x64 installer or portable executable |
+
+Check downloads against `SHA256SUMS.txt`. If there is no native release yet, or
+you want the newest code, build it yourself.
+
+### Build and install from source
+
+You need [Rust](https://rustup.rs) 1.92 or newer. On Linux, also install the
+windowing and audio libraries, for example on Debian or Ubuntu:
+
+```sh
+sudo apt-get install -y build-essential pkg-config libasound2-dev libxkbcommon-dev \
+  libwayland-dev libx11-dev libxi-dev libgl1-mesa-dev
+```
+
+Then build and run:
+
+```sh
+git clone https://github.com/CWE-119/focus-flow-dashboard.git
+cd focus-flow-dashboard
+cargo run -p flowstate-desktop --release --locked
+```
+
+To install the program for your user on Linux or macOS (make sure `~/.local/bin`
+is on your `PATH`):
+
+```sh
+cargo build -p flowstate-desktop --release --locked
+mkdir -p ~/.local/bin && cp target/release/flowstate ~/.local/bin/flowstate
+```
+
+On Windows, the program is `target\release\flowstate.exe`.
+
+Optional tools add features; nothing is required for the core app:
+
+| Tool | Adds |
+| --- | --- |
+| [Ollama](https://ollama.com) with a vision model | Offline handwriting recognition, the exam coach's advice, and the AI panel |
+| [OpenSCAD](https://openscad.org) | Exact CAD meshes and parts the built-in preview leaves out |
+| Python 3 with `schemdraw` | **Render with Python** for Schemdraw blocks |
+| tectonic, latexmk, xelatex or pdflatex | PDF export |
+| Python, Node, R, Julia and similar | Running code cells in those languages |
+
+To move data from the Electron app, follow [migrate safely](docs/NATIVE.md#migrate-safely).
+For development (auto-rebuild, tests, offscreen screenshots), see
+[run and validate](docs/NATIVE.md#run-and-validate) and the
+[contributing guide](CONTRIBUTING.md).
 
 ## Get started
 
-### Install the desktop app
+### Install the Electron desktop app
 
-Open [GitHub Releases](https://github.com/CWE-119/focus-flow-dashboard/releases)
+The rest of this README describes the web/Electron edition. Open [GitHub Releases](https://github.com/CWE-119/focus-flow-dashboard/releases)
 and check the release notes before choosing a Windows x64 download:
 
 | Download | Use it when |
@@ -260,7 +371,7 @@ setup below.
 
 ## Connect your calendars
 
-Connections import dates **into FocusFlow**; they do not edit provider calendars,
+Connections import dates **into FlowState**; they do not edit provider calendars,
 submit assignments, or track assignment completion.
 
 | Source | What to enter in End dates → Connections |
@@ -300,7 +411,7 @@ data to another computer.
 ### Private GitHub sync
 
 1. Create a **dedicated private repository for app data**, initialized with a
-   README. Do not use the FocusFlow source-code repository.
+   README. Do not use the FlowState source-code repository.
 2. Create a fine-grained GitHub token restricted to that repository with
    **Contents: read and write**.
 3. In **Study → Backups & sync**, enter the GitHub owner, repository name, token,
@@ -407,6 +518,13 @@ The standalone backend defaults to `backend/focusflow.db`. Electron uses
 `focusflow.db` in its application user-data directory, separate from installed
 program files. The backend prints the database path at startup.
 
+FlowState was previously called FocusFlow. The rename keeps your data where it
+is. Electron keeps using an existing `FocusFlow` user-data folder, the native app
+keeps opening a workspace in the old `FocusFlow Native` data directory, and file
+formats, backup and share links, sync paths, environment variables and browser
+storage keys still use their `focusflow` names. Earlier native releases named
+`FocusFlow-…` are still recognized by the update check.
+
 This is a local single-user app, **not a hardened multi-user hosted service**.
 Do not expose the API to the public internet. Changing a browser API URL does
 not add authentication or make remote deployment safe.
@@ -428,6 +546,7 @@ not add authentication or make remote deployment safe.
 | `npm run clean:electron` | Clean generated Electron output; locked files may need the running app closed first |
 
 Run lint, type-checking, and release checks before opening a pull request.
+The [contributing guide](CONTRIBUTING.md) lists the native checks as well.
 Do not commit personal databases, credentials, local encryption keys, or backups.
 Provider tests simulate accounts; they do not certify your own live credentials.
 See [Windows releases](docs/WINDOWS_RELEASES.md) for packaging, signing, and updater
@@ -484,10 +603,106 @@ automatic recurring-task generation, and built-in citation management are not
 included.
 
 Bug reports and focused contributions are welcome through
-[GitHub Issues](https://github.com/CWE-119/focus-flow-dashboard/issues).
-Include your OS, app version, steps to reproduce, and sanitized logs—never
-tokens or private notes.
+[GitHub Issues](https://github.com/CWE-119/focus-flow-dashboard/issues) and pull
+requests; see the [contributing guide](CONTRIBUTING.md). Include your OS, app
+version, steps to reproduce, and sanitized logs—never tokens or private notes.
 
-**License:** this repository currently has no software license file. Public
-availability is not a grant of general redistribution or commercial reuse
-rights; resolve licensing with the relevant rights holders before redistribution.
+## License
+
+FlowState is free software under the
+[GNU Affero General Public License v3.0 or later](LICENSE)
+(SPDX: `AGPL-3.0-or-later`). Copyright © 2026 the FlowState contributors.
+
+In plain words:
+
+- **You may** use FlowState for anything, study and change it, and share it,
+  including for money.
+- **If you share a changed version,** as a download *or* as a service people use
+  over a network, you must release your complete source code under the same
+  licence, keep the copyright and licence notices, and mark what you changed.
+- **So no one can turn FlowState into a closed product.** A paid or "pay to win"
+  fork would have to give its users all of its source, under the AGPL, and those
+  users could share it freely. Every improvement that is distributed stays open
+  for everyone.
+- **What no open-source licence can do:** forbid selling copies, or force people
+  to send their changes back to this repository. The AGPL makes sure the changes
+  are published under the same licence, so they can be brought back here.
+- FlowState comes with **no warranty**.
+
+Contributions are accepted under the same licence (see
+[CONTRIBUTING.md](CONTRIBUTING.md)). Third-party code keeps its own licence; all
+of it is AGPL-compatible and listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+The FlowState name and logo identify this project: forks should use their own
+name so people can tell them apart.
+
+## Credits
+
+FlowState is built by its contributors and stands on the work of many open-source
+projects. Thank you.
+
+**People.** Samiul Nahiyan ([nahiyansamiul-alt](https://github.com/nahiyansamiul-alt))
+started the project as FocusFlow. [CWE-119](https://github.com/CWE-119) extended the
+web app, local backend and Electron packaging, and [TakHead](https://github.com/TakHead)
+built the native Rust edition. The first web interface was generated with
+[Lovable](https://lovable.dev) (GPT Engineer). Parts of the code were written with
+AI coding assistants (OpenAI Codex and Anthropic Claude Code) and reviewed by the
+maintainers.
+
+**Native app libraries.**
+[egui and eframe](https://github.com/emilk/egui) (interface) ·
+[RaTeX](https://github.com/erweixin/RaTeX) (LaTeX math) ·
+[pulldown-cmark](https://github.com/pulldown-cmark/pulldown-cmark) (Markdown) ·
+[resvg, usvg and tiny-skia](https://github.com/linebender/resvg) (SVG drawing) ·
+[mermaid-rs-renderer](https://crates.io/crates/mermaid-rs-renderer) (Mermaid) ·
+[dbml-rs](https://crates.io/crates/dbml-rs) (DBML) ·
+[syntect](https://github.com/trishume/syntect) (code highlighting) ·
+[rusqlite](https://github.com/rusqlite/rusqlite) and [SQLite](https://sqlite.org) (storage) ·
+[RustCrypto](https://github.com/RustCrypto) AES-GCM and scrypt (encrypted backups) ·
+[wasmi](https://github.com/wasmi-labs/wasmi) (plugins) ·
+[biblatex](https://github.com/typst/biblatex) (citations) ·
+[reqwest](https://github.com/seanmonstar/reqwest) (connections) ·
+[rfd](https://github.com/PolyMeilex/rfd) (file dialogs) ·
+[cpal](https://github.com/RustAudio/cpal) and [RustFFT](https://github.com/ejmahler/RustFFT) (audio visualizer) ·
+[image](https://github.com/image-rs/image), [chrono](https://github.com/chronotope/chrono),
+[serde](https://serde.rs), [json5](https://crates.io/crates/json5), [clap](https://github.com/clap-rs/clap),
+[notify-rust](https://github.com/hoodie/notify-rust), [zbus](https://github.com/dbus2/zbus) and
+[egui_kittest](https://github.com/emilk/egui/tree/main/crates/egui_kittest) (tests).
+
+**Web and Electron app libraries.**
+[React](https://react.dev) · [Vite](https://vite.dev) · [TypeScript](https://www.typescriptlang.org) ·
+[Tailwind CSS](https://tailwindcss.com) · [shadcn/ui](https://ui.shadcn.com) and
+[Radix UI](https://www.radix-ui.com) · [Lucide](https://lucide.dev) icons ·
+[TanStack Query](https://tanstack.com/query) · [KaTeX](https://katex.org) ·
+[Mermaid](https://mermaid.js.org) · [Konva](https://konvajs.org) ·
+[react-markdown](https://github.com/remarkjs/react-markdown) and remark/rehype ·
+[Recharts](https://recharts.org) · [Motion](https://motion.dev) · [cmdk](https://cmdk.paco.me) ·
+[Electron](https://www.electronjs.org) and [electron-builder](https://www.electron.build) ·
+[Express](https://expressjs.com) · [node-sqlite3](https://github.com/TryGhost/node-sqlite3) ·
+[Vitest](https://vitest.dev).
+
+**Formats, languages and ideas FlowState implements.** FlowState has its own
+readers for these; no code from the original tools is included:
+
+- the [OpenSCAD](https://openscad.org) language and its Customizer comment syntax;
+- the [CircuiTikZ](https://ctan.org/pkg/circuitikz) circuit language;
+- the [Schemdraw](https://schemdraw.readthedocs.io) drawing API by Collin J. Delker;
+- the [WaveDrom](https://wavedrom.com) WaveJSON timing-diagram format;
+- [Mermaid](https://mermaid.js.org) and [DBML](https://dbml.dbdiagram.io) diagram syntax, and
+  KaTeX-compatible LaTeX;
+- signed-distance formulas from [Inigo Quilez](https://iquilezles.org/articles/distfunctions/)
+  and surface nets (S. F. Gibson, 1998) for CAD previews;
+- the [SM-2](https://www.super-memory.com/english/ol/sm2.htm) spaced-repetition
+  algorithm by Piotr Woźniak, as inspiration for recall scheduling;
+- [Ollama](https://ollama.com), OpenAI-compatible and Anthropic APIs for optional AI;
+- feature ideas from [Derive Notes](https://www.derivenotes.com) and
+  [Overleaf's CircuiTikZ guide](https://www.overleaf.com/learn/latex/CircuiTikz_package).
+
+**Fonts.** The [KaTeX](https://github.com/KaTeX/KaTeX) math fonts embedded by RaTeX
+(SIL Open Font License 1.1) and egui's default fonts: Ubuntu Light (Ubuntu Font
+Licence 1.0), Hack (MIT and Bitstream Vera), Noto Emoji (SIL OFL 1.1) and
+emoji-icon-font (MIT).
+
+The complete list of every package and its licence is in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+<!-- FlowState · crafted by I.E.S.S.A.C -->

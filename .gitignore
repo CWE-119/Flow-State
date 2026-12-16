@@ -42,6 +42,8 @@ backend/*.sqlite-wal
 backend/*.sqlite3-shm
 backend/*.sqlite3-wal
 *.integrations.key
+*.calendar.key
+*.native-backups/
 *.db.backups/
 *.sqlite.backups/
 *.sqlite3.backups/
@@ -70,3 +72,13 @@ Thumbs.db
 # Build cache
 *.tsbuildinfo
 .cache
+
+# Rust desktop and local architecture caches
+/target/
+graphify-out/cache/
+graphify-out/manifest.json
+graphify-out/.*
+*.sqlite-wal
+*.sqlite-shm
+*.db-wal
+*.db-shm

@@ -1,0 +1,386 @@
+//! UI-independent workspace models and invariants.
+pub mod canvas;
+pub mod citations;
+pub mod coach;
+pub mod diagrams;
+pub mod study;
+use anyhow::{Result, ensure};
+use chrono::{DateTime, Duration, Utc};
+use serde::{Deserialize, Serialize};
+
+pub const MAX_TEXT: usize = 2 * 1024 * 1024;
+pub fn validate_title(title: &str) -> Result<()> {
+    ensure!(
+        !title.trim().is_empty() && title.chars().count() <= 240,
+        "Title must contain 1–240 characters"
+    );
+    Ok(())
+}
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Note {
+    pub id: i64,
+    pub title: String,
+    pub content: String,
+    pub folder_id: Option<i64>,
+    pub revision: i64,
+    pub pinned: bool,
+    #[serde(default)]
+    pub important: bool,
+    #[serde(default)]
+    pub last_viewed_at: String,
+    pub tags: String,
+    pub updated_at: String,
+}
+/// Tags as the native app stores them: a comma-separated list.
+///
+/// The web app stores a JSON array such as `["circuits","exam"]` in the same
+/// column; those values are converted so migrated notes show plain tags.
+pub fn normalize_tags(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.starts_with('[')
+        && let Ok(tags) = serde_json::from_str::<Vec<String>>(trimmed)
+    {
+        return tags
+            .iter()
+            .map(|tag| tag.trim().trim_start_matches('#').replace(',', " "))
+            .filter(|tag| !tag.is_empty())
+            .collect::<Vec<_>>()
+            .join(", ");
+    }
+    raw.to_owned()
+}
+
+impl Note {
+    /// Individual tags without the leading `#`, in display order.
+    pub fn tag_list(&self) -> impl Iterator<Item = &str> {
+        self.tags
+            .split(',')
+            .map(|tag| tag.trim().trim_start_matches('#').trim())
+            .filter(|tag| !tag.is_empty())
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        validate_title(&self.title)?;
+        ensure!(
+            self.content.len() <= MAX_TEXT,
+            "Note exceeds the 2 MiB limit"
+        );
+        ensure!(self.tags.len() <= 4096, "Tags exceed the limit");
+        Ok(())
+    }
+}
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Folder {
+    pub id: i64,
+    pub name: String,
+    pub parent_id: Option<i64>,
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub position: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GlossaryTerm {
+    pub id: String,
+    pub term: String,
+    pub description: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Task {
+    pub id: i64,
+    pub title: String,
+    pub completed: bool,
+    pub priority: String,
+    pub due_date: String,
+    pub repeat_type: String,
+    pub repeat_interval: u32,
+    pub repeat_days: Vec<u8>,
+    pub repeat_limit: Option<u32>,
+    pub repeat_count: u32,
+    pub repeat_end_date: String,
+    pub category_id: Option<String>,
+}
+
+impl Default for Task {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            title: String::new(),
+            completed: false,
+            priority: "medium".into(),
+            due_date: String::new(),
+            repeat_type: "none".into(),
+            repeat_interval: 1,
+            repeat_days: Vec::new(),
+            repeat_limit: None,
+            repeat_count: 0,
+            repeat_end_date: String::new(),
+            category_id: None,
+        }
+    }
+}
+
+impl Task {
+    pub fn due_day(&self) -> Option<chrono::NaiveDate> {
+        local_day(&self.due_date)
+    }
+}
+
+pub fn local_day(value: &str) -> Option<chrono::NaiveDate> {
+    chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d")
+        .ok()
+        .or_else(|| {
+            DateTime::parse_from_rfc3339(value)
+                .ok()
+                .map(|date| date.with_timezone(&chrono::Local).date_naive())
+        })
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TaskCategory {
+    pub id: String,
+    pub name: String,
+    pub color: String,
+}
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Card {
+    pub id: String,
+    pub question: String,
+    pub answer: String,
+    pub note_id: Option<i64>,
+    #[serde(default)]
+    pub workspace_id: Option<String>,
+    #[serde(default)]
+    pub glossary_id: Option<String>,
+    pub due_at: String,
+    pub interval: f64,
+    pub ease: f64,
+    pub repetitions: i64,
+    pub revision: i64,
+}
+
+impl Card {
+    pub fn is_due(&self, now: DateTime<Utc>) -> bool {
+        DateTime::parse_from_rfc3339(&self.due_at).is_ok_and(|due| due <= now)
+    }
+}
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub enum Grade {
+    Again,
+    Hard,
+    Good,
+    Easy,
+}
+pub fn review(card: &Card, grade: Grade, now: DateTime<Utc>) -> Card {
+    let mut next = card.clone();
+    match grade {
+        Grade::Again => {
+            next.interval = 0.;
+            next.repetitions = 0;
+            next.ease = (next.ease - 0.2).max(1.3);
+        }
+        Grade::Hard => {
+            next.repetitions += 1;
+            next.interval = (next.interval * 1.2).ceil().max(1.);
+            next.ease = (next.ease - 0.15).max(1.3);
+        }
+        Grade::Good => {
+            next.repetitions += 1;
+            next.interval = match next.repetitions {
+                1 => 1.,
+                2 => 6.,
+                _ => (next.interval * next.ease).ceil(),
+            };
+        }
+        Grade::Easy => {
+            next.repetitions += 1;
+            next.interval = if next.interval == 0. {
+                4.
+            } else {
+                (next.interval * next.ease * 1.3).ceil()
+            };
+            next.ease += 0.15;
+        }
+    }
+    next.interval = next.interval.min(3650.);
+    next.due_at = (now
+        + if matches!(grade, Grade::Again) {
+            Duration::minutes(10)
+        } else {
+            Duration::days(next.interval as i64)
+        })
+    .to_rfc3339();
+    next.revision += 1;
+    next
+}
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Drawing {
+    pub id: i64,
+    pub title: String,
+    pub data: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DrawingSummary {
+    pub id: i64,
+    pub title: String,
+}
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Stroke {
+    pub points: Vec<[f32; 2]>,
+    pub color: [u8; 3],
+    pub width: f32,
+    #[serde(default)]
+    pub erase: bool,
+}
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Board {
+    pub format: String,
+    pub strokes: Vec<Stroke>,
+    #[serde(default)]
+    pub objects: Vec<canvas::CanvasObject>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legacy_source: Option<serde_json::Value>,
+}
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Workspace {
+    pub notes: Vec<Note>,
+    pub folders: Vec<Folder>,
+    #[serde(default)]
+    pub glossary: Vec<GlossaryTerm>,
+    pub tasks: Vec<Task>,
+    #[serde(default)]
+    pub task_categories: Vec<TaskCategory>,
+    pub cards: Vec<Card>,
+    pub drawings: Vec<DrawingSummary>,
+    pub focus_minutes: i64,
+    pub sessions: i64,
+    pub reminders: Vec<Reminder>,
+    pub deadlines: Vec<Deadline>,
+    pub activity: Vec<FocusDay>,
+    pub projects: Vec<study::Project>,
+    pub study_steps: Vec<study::StudyStep>,
+    #[serde(default)]
+    pub study_availability: study::StudyAvailability,
+    pub readings: Vec<study::Reading>,
+    pub project_minutes: std::collections::BTreeMap<String, i64>,
+}
+/// Explicitly selected content only. No provider credentials or arbitrary paths.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShareBundle {
+    pub format: String,
+    pub notes: Vec<SharedNote>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SharedNote {
+    pub original_id: i64,
+    pub title: String,
+    pub content: String,
+    pub tags: String,
+    pub annotations: Option<serde_json::Value>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Change {
+    pub sequence: i64,
+    pub entity: String,
+    pub entity_id: String,
+    pub action: String,
+    pub at: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn web_tag_arrays_become_native_tag_lists() {
+        assert_eq!(normalize_tags(r#"["circuits","exam"]"#), "circuits, exam");
+        assert_eq!(normalize_tags(r##"[" #lab ", "", "a,b"]"##), "lab, a b");
+        assert_eq!(normalize_tags("circuits, exam"), "circuits, exam");
+        assert_eq!(normalize_tags("[draft"), "[draft");
+        let note = Note {
+            tags: "#circuits, , exam ".into(),
+            ..Default::default()
+        };
+        assert_eq!(note.tag_list().collect::<Vec<_>>(), ["circuits", "exam"]);
+    }
+    #[test]
+    fn recall_grades_follow_existing_schedule() {
+        let now = Utc::now();
+        let card = Card {
+            id: "a".into(),
+            question: "Q".into(),
+            answer: "A".into(),
+            note_id: None,
+            due_at: now.to_rfc3339(),
+            interval: 0.,
+            ease: 2.5,
+            repetitions: 0,
+            revision: 1,
+            ..Default::default()
+        };
+        let first = review(&card, Grade::Good, now);
+        assert_eq!(first.interval, 1.);
+        assert_eq!(review(&first, Grade::Good, now).interval, 6.);
+        assert_eq!(review(&first, Grade::Again, now).repetitions, 0);
+        assert_eq!(review(&card, Grade::Easy, now).interval, 4.);
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Reminder {
+    pub id: i64,
+    pub title: String,
+    pub description: String,
+    pub due_date: String,
+    pub completed: bool,
+}
+impl Reminder {
+    pub fn due_day(&self) -> Option<chrono::NaiveDate> {
+        local_day(&self.due_date)
+    }
+
+    pub fn due_at(&self) -> Option<DateTime<Utc>> {
+        local_due_at(&self.due_date)
+    }
+}
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Deadline {
+    pub id: String,
+    pub title: String,
+    pub context: String,
+    pub source: String,
+    pub start: Option<String>,
+    pub end: String,
+    pub url: Option<String>,
+}
+impl Deadline {
+    pub fn due_day(&self) -> Option<chrono::NaiveDate> {
+        local_day(&self.end)
+    }
+
+    /// All-day due dates expire at the end of that day in the user's local timezone.
+    pub fn due_at(&self) -> Option<DateTime<Utc>> {
+        local_due_at(&self.end)
+    }
+}
+
+fn local_due_at(value: &str) -> Option<DateTime<Utc>> {
+    use chrono::TimeZone;
+    DateTime::parse_from_rfc3339(value)
+        .ok()
+        .map(|d| d.with_timezone(&Utc))
+        .or_else(|| {
+            let date = chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d").ok()?;
+            chrono::Local
+                .from_local_datetime(&date.and_hms_opt(23, 59, 59)?)
+                .latest()
+                .map(|d| d.with_timezone(&Utc))
+        })
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FocusDay {
+    pub date: String,
+    pub minutes: i64,
+    pub sessions: i64,
+}

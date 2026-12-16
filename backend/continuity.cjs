@@ -42,7 +42,7 @@ async function unseal(raw, passphrase) {
 async function githubRequest(endpoint, token, options = {}) {
   const response = await fetch(`https://api.github.com${endpoint}`, {
     ...options, redirect: 'error', signal: AbortSignal.timeout(30000),
-    headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2026-03-10', 'User-Agent': 'FocusFlow', 'Content-Type': 'application/json', ...options.headers },
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2026-03-10', 'User-Agent': 'FlowState', 'Content-Type': 'application/json', ...options.headers },
   });
   if (response.status === 404 && options.allowMissing) return null;
   if (response.status === 409 || response.status === 422) fail('GitHub changed during sync. Run sync again to review the latest version.', 409);
@@ -77,7 +77,7 @@ function createContinuityService(filename, request = githubRequest) {
     try {
       for (const table of TABLES) {
         const columns = await database.all(`PRAGMA table_info("${table}")`);
-        if (!columns.length) fail(`Missing table ${table}; update FocusFlow before syncing.`);
+        if (!columns.length) fail(`Missing table ${table}; update FlowState before syncing.`);
         const primary = columns.filter((column) => column.pk).sort((first, second) => first.pk - second.pk).map((column) => `"${column.name}"`).join(', ');
         tables[table] = await database.all(`SELECT * FROM "${table}" ORDER BY ${primary || 'rowid'}`);
       }
@@ -234,7 +234,7 @@ function createContinuityService(filename, request = githubRequest) {
         if (resolution?.choice === 'local' && remote) await writeBackup(remote, 'conflict-remote');
         const raw = await seal(local, passphrase);
         if (Buffer.byteLength(raw) > MAX_BYTES) fail('Encrypted workspace exceeds the 32 MB sync limit.');
-        await request(filePath, token, { method: 'PUT', body: JSON.stringify({ message: 'Update encrypted FocusFlow workspace', content: Buffer.from(raw).toString('base64'), ...(metadata ? { sha: metadata.sha } : {}) }) });
+        await request(filePath, token, { method: 'PUT', body: JSON.stringify({ message: 'Update encrypted FlowState workspace', content: Buffer.from(raw).toString('base64'), ...(metadata ? { sha: metadata.sha } : {}) }) });
       }
       await database.run('UPDATE continuity_settings SET baseHash = ?, lastSyncAt = ?, lastError = NULL WHERE id = 1', [baseHash, new Date().toISOString()]);
       return { synced: true, restored };

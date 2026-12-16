@@ -92,7 +92,7 @@ export function UpdateNotification() {
           <AlertDialogHeader>
             <AlertDialogTitle>Update Available</AlertDialogTitle>
             <AlertDialogDescription>
-              A new version of FocusFlow is available. The update is being downloaded. You'll be notified when it's ready to install.
+              A new version of FlowState is available. The update is being downloaded. You'll be notified when it's ready to install.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <div className="flex justify-end gap-3">

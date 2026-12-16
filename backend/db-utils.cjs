@@ -32,10 +32,10 @@ function localOnly(req, res, next) {
   const allowed = ['http://localhost:3000', 'http://127.0.0.1:3000', 'http://localhost:5173', 'http://127.0.0.1:5173', process.env.FOCUSFLOW_FRONTEND_ORIGIN];
   const origin = req.get('Origin');
   if (origin === 'null' && (!process.env.FOCUSFLOW_LOCAL_TOKEN || req.get('X-FocusFlow-Desktop-Token') !== process.env.FOCUSFLOW_LOCAL_TOKEN)) {
-    return res.status(403).json({ error: 'Open this setting in the FocusFlow desktop app or local browser app.' });
+    return res.status(403).json({ error: 'Open this setting in the FlowState desktop app or local browser app.' });
   }
   if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) || (origin && origin !== 'null' && !allowed.includes(origin))) {
-    return res.status(403).json({ error: 'Open this setting in the local FocusFlow app.' });
+    return res.status(403).json({ error: 'Open this setting in the local FlowState app.' });
   }
   if (req.method !== 'GET' && req.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json') return res.status(415).json({ error: 'JSON required.' });
   next();
