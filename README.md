@@ -1,6 +1,6 @@
 <div align="center">
-  <img src="public/FucosFlow.png" width="96" alt="FocusFlow logo" />
-  <h1>FocusFlow</h1>
+  <img src="public/FucosFlow.png" width="96" alt="FlowState logo" />
+  <h1>FlowState</h1>
   <p><strong>Your notes, research, deadlines, and learning—in one place.</strong></p>
   <p>A local-first desktop workspace for connected Markdown notes, focused study, active recall, and visual thinking.</p>
 
@@ -10,12 +10,12 @@
   ![SQLite](https://img.shields.io/badge/Storage-local_SQLite-20232a?style=flat-square&logo=sqlite)
 </div>
 
-FocusFlow connects the work of learning: capture an idea, connect it to your
+FlowState connects the work of learning: capture an idea, connect it to your
 notes, plan around a deadline, study with a timer, and review what you remember.
 Keep your data on your device, export your notes as Markdown, and optionally
 connect Canvas LMS, Google Calendar, or your own private GitHub repository.
 
-**No FocusFlow account or cloud database is required for local use.** Calendar
+**No FlowState account or cloud database is required for local use.** Calendar
 imports and GitHub sync need your own provider credentials and internet access.
 
 [Get started](#get-started) · [Features](#features) · [Usage examples](#usage-examples) ·
@@ -25,6 +25,8 @@ imports and GitHub sync need your own provider credentials and internet access.
 ## Native Rust development
 
 An egui desktop implementation is now available in `crates/`. See [native build and safe migration instructions](docs/NATIVE.md) and the [prioritized learning-platform plan](docs/PLATFORM_PLAN.md). It uses a separate database or a verified migration copy. Native parity is still in progress; the installation guide below describes the existing Electron application.
+For automatic rebuild and restart while developing the Rust app, see the
+[native development watcher instructions](docs/NATIVE.md#run-and-validate).
 
 ## Get started
 
@@ -264,7 +266,7 @@ setup below.
 
 ## Connect your calendars
 
-Connections import dates **into FocusFlow**; they do not edit provider calendars,
+Connections import dates **into FlowState**; they do not edit provider calendars,
 submit assignments, or track assignment completion.
 
 | Source | What to enter in End dates → Connections |
@@ -304,7 +306,7 @@ data to another computer.
 ### Private GitHub sync
 
 1. Create a **dedicated private repository for app data**, initialized with a
-   README. Do not use the FocusFlow source-code repository.
+   README. Do not use the FlowState source-code repository.
 2. Create a fine-grained GitHub token restricted to that repository with
    **Contents: read and write**.
 3. In **Study → Backups & sync**, enter the GitHub owner, repository name, token,
@@ -411,6 +413,13 @@ The standalone backend defaults to `backend/focusflow.db`. Electron uses
 `focusflow.db` in its application user-data directory, separate from installed
 program files. The backend prints the database path at startup.
 
+FlowState was previously called FocusFlow. The rename keeps your data where it
+is. Electron keeps using an existing `FocusFlow` user-data folder, the native app
+keeps opening a workspace in the old `FocusFlow Native` data directory, and file
+formats, backup and share links, sync paths, environment variables and browser
+storage keys still use their `focusflow` names. Earlier native releases named
+`FocusFlow-…` are still recognized by the update check.
+
 This is a local single-user app, **not a hardened multi-user hosted service**.
 Do not expose the API to the public internet. Changing a browser API URL does
 not add authentication or make remote deployment safe.
@@ -495,3 +504,5 @@ tokens or private notes.
 **License:** this repository currently has no software license file. Public
 availability is not a grant of general redistribution or commercial reuse
 rights; resolve licensing with the relevant rights holders before redistribution.
+
+<!-- FlowState · crafted by I.E.S.S.A.C -->

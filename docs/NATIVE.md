@@ -4,20 +4,39 @@ The `crates/` workspace runs without React, Electron, Node, or a local web serve
 
 ## Run and validate
 
+To keep the native desktop app in sync with Rust source changes, install
+[`cargo-watch`](https://github.com/watchexec/cargo-watch) once and run the
+development build through it:
+
 ```sh
-cargo run -p focusflow-desktop -- --db /path/to/native-workspace.db
+cargo install cargo-watch
+cargo watch -x 'run -p flowstate-desktop'
+```
+
+When watched source changes, `cargo-watch` stops the current debug app, rebuilds
+it, and launches it again. The debug app uses the normal native user-data
+directory, so it opens the same native workspace as an installed build. Launch
+it with this command while developing, and close any installed copy first to
+avoid running two app instances against the same workspace. This does not
+replace the separately installed release binary. Save your work before changes
+that trigger a restart.
+
+Run a single debug build without watching, or validate the workspace, with:
+
+```sh
+cargo run -p flowstate-desktop -- --db /path/to/native-workspace.db
 cargo test --workspace --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo fmt --all -- --check
-cargo run -p focusflow-desktop -- smoke
+cargo run -p flowstate-desktop -- smoke
 ```
 
-To compare pages with the web app, render them offscreen from a disposable copy of a workspace. The test writes PNGs at 1280 and 520 points wide and opens the named note in Preview and Edit. Set `FOCUSFLOW_SCREENSHOT_SEED=1` and use a new database path for a demo workspace and additional tour captures, including the 1920-point layout.
+To compare pages with the web app, render them offscreen from a disposable copy of a workspace. The test writes PNGs at 1280 and 520 points wide and opens the named note in Preview and Edit. Set `FLOWSTATE_SCREENSHOT_SEED=1` and use a new database path for a demo workspace and additional tour captures, including the 1920-point layout.
 
 ```sh
-FOCUSFLOW_SCREENSHOT_DB=/tmp/copy.db FOCUSFLOW_SCREENSHOT_DIR=/tmp/shots \
-FOCUSFLOW_SCREENSHOT_NOTE="Note title" \
-  cargo test -p focusflow-desktop --locked capture_pages -- --ignored
+FLOWSTATE_SCREENSHOT_DB=/tmp/copy.db FLOWSTATE_SCREENSHOT_DIR=/tmp/shots \
+FLOWSTATE_SCREENSHOT_NOTE="Note title" \
+  cargo test -p flowstate-desktop --locked capture_pages -- --ignored
 ```
 
 Use Rust 1.92 or newer (required by the locked dependency set). This checkout is validated on Rust 1.99.1; the lower declared toolchain compatibility has not been tested. Linux builds need the usual native windowing/graphics dependencies and ALSA development libraries for optional audio input. No microphone is opened until Start is selected.
@@ -27,9 +46,9 @@ Use Rust 1.92 or newer (required by the locked dependency set). This checkout is
 Close the old app before migrating when possible. Use a **new destination**:
 
 ```sh
-cargo run -p focusflow-desktop -- migrate /path/to/electron.db /path/to/native-copy.db
-cargo run -p focusflow-desktop -- --db /path/to/native-copy.db check
-cargo run -p focusflow-desktop -- --db /path/to/native-copy.db
+cargo run -p flowstate-desktop -- migrate /path/to/electron.db /path/to/native-copy.db
+cargo run -p flowstate-desktop -- --db /path/to/native-copy.db check
+cargo run -p flowstate-desktop -- --db /path/to/native-copy.db
 ```
 
 Migration uses SQLite backup, validates table counts and database integrity, and refuses overwrites. Native startup refuses an original legacy database; migrate a copy first. Keep the original and a separate backup until you have verified your own content.
@@ -120,7 +139,7 @@ A ```` ```plot ```` block draws graphs. Write one curve per line, such as `y = s
 
 ### Tabs, side by side, and related notes
 
-Notes you open become tabs above the page. Middle-click or × closes a tab. Right-click a tab, or a note in Explorer, and choose **Open beside** to read a second note next to the editor. **Edit** in that pane swaps the two notes. Below 800 points of available space, the reference moves into a compact bar. Select its title to swap or × to close it. FocusFlow reopens your tabs and last note when it starts. Under each note, **Related notes** suggests unlinked notes that share rare words or tags, with the reason. **Link** adds them to a "Related" section.
+Notes you open become tabs above the page. Middle-click or × closes a tab. Right-click a tab, or a note in Explorer, and choose **Open beside** to read a second note next to the editor. **Edit** in that pane swaps the two notes. Below 800 points of available space, the reference moves into a compact bar. Select its title to swap or × to close it. FlowState reopens your tabs and last note when it starts. Under each note, **Related notes** suggests unlinked notes that share rare words or tags, with the reason. **Link** adds them to a "Related" section.
 
 ### Study numbers and practice exams
 
@@ -138,13 +157,20 @@ The Study page shows focus hours, sessions, how many cards are solid, and master
 
 Open the templates from the Notes landing page or **Note → New from template**. Use **Note → Create recall card** to keep a card linked to its saved source note.
 
+### Circuits (CircuiTikZ)
+
+Write a circuit in a ```` ```circuitikz ```` block, or paste a bare `\begin{circuitikz} … \end{circuitikz}` environment into a note. FlowState draws it natively, without a TeX installation. Component labels such as `$R_1$` render as LaTeX. The **∑** LaTeX dropdown has a **Circuits (CircuiTikZ)** submenu with nine starting circuits: a voltage divider, RC low-pass, RLC series, inverting amplifier, LED with resistor, switch and lamp, NPN common emitter, meters, and a logic gate. Search in the dropdown also finds them.
+
+The renderer understands the common `to[…]` bipoles (resistors, capacitors, inductors, sources, diodes, LEDs, switches, lamps, fuses, meters), `node[…]` shapes (grounds, supply rails, op amps, BJTs, MOSFETs, logic gates) and their anchors, poles such as `*-o`, `coordinate`, `($(a)!0.5!(b)$)` calculations, `-|` and `|-` paths, and `l=`, `a=`, `v=` and `i=` annotations with units. A part it does not know is drawn as a labelled box. **Note → Export → LaTeX** keeps each circuit as a real `circuitikz` environment and adds `\usepackage{circuitikz}` only when a note has circuits. [CircuiTikZ manual](https://ctan.org/pkg/circuitikz)
+
 ### Handwriting capture
 
-1. Run [Ollama](https://docs.ollama.com/capabilities/vision) on your device with an installed vision model. The app accepts a local model name or an existing loopback Ollama profile.
-2. Choose **Note → Capture handwriting** or press Ctrl/Cmd+Shift+H to pick a PNG or JPEG. From Canvas, choose **Transcribe ink** to use the current board’s freehand strokes.
-3. Select **Transcribe locally**, review the editable Markdown against the source, then copy it, create a note, or append it to the current note.
+1. Choose **Note → Capture handwriting** or press Ctrl/Cmd+Shift+H to pick a PNG or JPEG photo. From Canvas, choose **Transcribe ink** to use the current board’s freehand strokes.
+2. Pick what to recognize: **Auto** (text, equations and circuits on one page), **Text**, **Math** (derivations, symbol by symbol) or **Circuit** (a hand-drawn circuit becomes a CircuiTikZ block).
+3. **Using** selects the engine. **Local AI (offline)** is the default and runs a vision model through [Ollama](https://docs.ollama.com/capabilities/vision) on this computer. If Ollama or a vision model is missing, the card under the selector shows the install steps and a **Download** button for the suggested model; nothing downloads until you click it. Any connection from **Settings → AI** can be chosen instead. An online connection shows which server receives the image before you send it.
+4. Press **Recognize**, then compare the result with the photo. Switch between **Markdown** and **Preview** to check equations and circuits. Copy it, create a note, or append it to the current note.
 
-The app sends just the prepared image and transcription prompt to the loopback endpoint. Use a locally downloaded model and de-identified educational material. Accuracy depends on the model, handwriting, and image quality. API fixtures verify the request and streaming response. Live recognition was not tested with an installed vision model.
+Offline recognition sends only the prepared image and prompt to the loopback endpoint. Accuracy depends on the model, the handwriting and the image quality. Use de-identified educational material. API fixtures verify the request formats for Ollama, OpenAI-compatible and Anthropic vision requests. Live recognition was not tested with an installed vision model.
 
 ## Keyboard and appearance
 
@@ -190,6 +216,15 @@ Hover over a block in Edit. Drag the six dots in the left margin to reorder the 
 
 Each top-level list, table, callout, or fenced code block moves as a unit. A heading moves independently of the paragraphs below it. The editor preserves Markdown and uses the same undo history and autosave as typing. A move can add a blank line to keep neighboring paragraphs separate.
 
+## Settings
+
+**Settings** (More → Settings) is split into sections listed on the left: **Appearance**, **Notes**, **Editor**, **AI**, **Calendars**, **Audio**, and **Updates & data**. The search box at the top of the list finds a setting by name, such as "vim", "font" or "model". On narrow windows the list becomes a dropdown.
+
+- **Appearance**: theme swatches, the paper style, and **Highlight headings & bullet points**.
+- **Editor**: the editor font size and Vim mode.
+- **AI**: the status of offline AI and its vision and chat models. Each can stay on **Automatic** or use a specific installed model. **Download** fetches the suggested vision model when you click it. Below that are your other connections. **Add connection** offers presets for OpenAI, Anthropic, OpenRouter, LM Studio and Ollama, and checks the address as you type. Removing a connection asks first.
+- **Updates & data**: the installed version, update checks, and the path of the workspace database.
+
 ## Drawing canvas
 
 Open **Canvas** or press Ctrl/Cmd+Shift+B. The canvas opens the most recently saved board on its first visit. Use **Open board** to switch boards. **Draw**, **Erase**, **Text**, and **Select** use the same D, E, T, and V shortcuts as the React canvas. Scroll to zoom and middle-drag or use **Pan** to move the view. Shift-click text and images to select several objects. Drag to move them or use the selection window to rotate, resize, copy or delete them. Export PNG or SVG for sharing or use Board JSON to keep objects editable.
@@ -204,9 +239,9 @@ See the [feature-by-feature React parity audit](REACT_PARITY.md) for the remaini
 
 ## Encrypted workspace recovery
 
-Open **Share & backups → Encrypted backups & sync**. Daily local snapshots can use the device key next to the backup directory. Keep that key with local recovery copies. Portable backups use your passphrase and can be restored on another device. Native FocusFlow can open a portable encrypted backup from React.
+Open **Share & backups → Encrypted backups & sync**. Daily local snapshots can use the device key next to the backup directory. Keep that key with local recovery copies. Portable backups use your passphrase and can be restored on another device. Native FlowState can open a portable encrypted backup from React.
 
-A restore preview shows counts for the local workspace and the backup. Confirm before restoring. FocusFlow verifies the local snapshot still matches the preview and writes an encrypted recovery copy before replacing workspace data.
+A restore preview shows counts for the local workspace and the backup. Confirm before restoring. FlowState verifies the local snapshot still matches the preview and writes an encrypted recovery copy before replacing workspace data.
 
 For private GitHub sync, enter an owner, repository, token and backup passphrase, then choose **Compare native workspace**. Upload or restore after reviewing the difference. Optional periodic sync uploads changes only when GitHub still has the last verified version. Remote changes bring up a comparison for review. Native sync writes `focusflow/workspace.native.enc.json`. **Preview React backup** reads the original React file. The GitHub token and passphrase stay in memory for the current session. [GitHub repository contents API](https://docs.github.com/en/rest/repos/contents?apiVersion=2026-03-10)
 
@@ -221,3 +256,5 @@ Native schema 2 adds recoverable Trash. Moving a saved note to Trash hides it fr
 Task, reminder, workspace, reading, folder and recall forms now retain input until their save is acknowledged. Edits typed during an in-flight save stay in the form. Rejected form input is retained for correction. Unrelated command failures no longer clear pending note/timer saves. Search, workspace-note and history responses are checked against the current selection.
 
 New calendar profiles have persistent independent identifiers, allowing multiple accounts on the same Canvas host or Google `primary` calendar. Existing profiles keep their legacy identity; create a new profile for another account. Canvas requests unfinished planner items using the [documented incomplete-items filter](https://developerdocs.instructure.com/services/canvas/resources/planner). A calendar refresh only removes its own missing records, preserving an event still referenced by another profile.
+
+<!-- FlowState · crafted by I.E.S.S.A.C -->

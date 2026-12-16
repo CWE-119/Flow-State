@@ -1,4 +1,4 @@
-# FocusFlow masterplan: engineering notes, local AI, and exam coaching
+# FlowState masterplan: engineering notes, local AI, and exam coaching
 
 This plan covers the next set of native features. Everything renders inside the app without
 a browser, TeX installation, or cloud account. Optional tools such as OpenSCAD or Python are
@@ -30,21 +30,21 @@ only used when they are installed and the user clicks a button.
       real environment plus `\usepackage{circuitikz}`.
 - [x] A Circuits group in the LaTeX dropdown with nine starter circuits.
 
-## Phase 2: Local AI by default, handwriting to Markdown, LaTeX and circuits
+## Phase 2: Local AI by default, handwriting to Markdown, LaTeX and circuits. Done
 
-- [ ] Detect a local Ollama server (`/api/tags`) and list its installed vision models.
+- [x] Detect a local Ollama server (`/api/tags`) and list its installed vision models.
       Pick the best one automatically (qwen2.5vl, llama3.2-vision, gemma3, minicpm-v,
       llava, granite3.2-vision).
-- [ ] Setup guidance when Ollama is missing: the install link and
+- [x] Setup guidance when Ollama is missing: the install link and
       `ollama pull qwen2.5vl:7b`. A "Download model" button (Ollama `/api/pull`) runs only
       when clicked and shows progress.
-- [ ] One transcription prompt for mixed pages. Prose becomes Markdown, equations become
+- [x] One transcription prompt for mixed pages. Prose becomes Markdown, equations become
       `$…$`/`$$…$$`, and hand-drawn circuits become ` ```circuitikz ` blocks restricted
       to the components the preview supports.
-- [ ] Recognition modes: Auto, Text, Math, Circuit. Circuit mode uses a stricter prompt.
-- [ ] The review step previews the result (math, circuits, step check) before it goes
+- [x] Recognition modes: Auto, Text, Math, Circuit. Circuit mode uses a stricter prompt.
+- [x] The review step previews the result (math, circuits, step check) before it goes
       into a note.
-- [ ] Other configured providers (OpenAI-compatible or Anthropic with vision) are an
+- [x] Other configured providers (OpenAI-compatible or Anthropic with vision) are an
       explicit option, with a "this image leaves your computer" notice.
 
 ## Phase 3: Engineering diagrams
@@ -117,3 +117,5 @@ only used when they are installed and the user clicks a button.
 - Unit tests for parsers and planners. Ignored screenshot tests for visual review.
 - `cargo fmt`, `cargo clippy -D warnings`, and `cargo test --workspace` stay green.
 - Help (F1) and `docs/NATIVE.md` describe the feature the day it ships.
+
+<!-- FlowState · crafted by I.E.S.S.A.C -->

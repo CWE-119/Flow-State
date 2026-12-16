@@ -1,4 +1,4 @@
-# FocusFlow: learning workflow and optimization plan
+# FlowState: learning workflow and optimization plan
 
 ## Product decision
 
