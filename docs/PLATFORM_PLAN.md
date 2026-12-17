@@ -1,4 +1,4 @@
-# FlowState: learning workflow and optimization plan
+# Flow State: learning workflow and optimization plan
 
 ## Product decision
 

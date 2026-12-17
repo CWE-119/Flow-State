@@ -14,7 +14,7 @@ Items 2, 3, and 5 now have working first versions, documented in the
 Start with source-linked PDF reading and citations. It closes the biggest gap
 between a capable Markdown workspace and a research tool. Zotero already
 demonstrates annotation-to-note links with source pages and citations; integration
-would let FlowState build on that workflow instead of asking researchers to
+would let Flow State build on that workflow instead of asking researchers to
 re-enter their libraries. See [Zotero's PDF and note workflow](https://www.zotero.org/support/pdf_reader).
 
 Then connect learning to the material: definitions become retrieval questions,

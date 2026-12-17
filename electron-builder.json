@@ -1,6 +1,6 @@
 {
   "appId": "com.focusflow.app",
-  "productName": "FlowState",
+  "productName": "Flow State",
   "directories": {
     "buildResources": "public",
     "output": "dist_electron"
@@ -19,6 +19,12 @@
     "backend/package.json",
     "node_modules/**/*",
     "package.json"
+  ],
+  "extraResources": [
+    {
+      "from": "public/flow-state.ico",
+      "to": "flow-state.ico"
+    }
   ],
   "asarUnpack": [
     "backend/**",
@@ -46,7 +52,7 @@
         ]
       }
     ],
-    "icon": "public/FucosFlow.ico"
+    "icon": "public/flow-state.ico"
   },
   "nsis": {
     "oneClick": false,
@@ -59,13 +65,13 @@
       "dmg",
       "zip"
     ],
-    "icon": "public/FucosFlow.ico"
+    "icon": "public/flow-state.icns"
   },
   "linux": {
     "target": [
       "AppImage",
       "deb"
     ],
-    "icon": "FucosFlow.png"
+    "icon": "public/flow-state.png"
   }
 }

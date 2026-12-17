@@ -66,4 +66,4 @@ Flow State is free software under the [GNU Affero General Public License v3 or l
 
 ---
 
-The previous web/Electron edition is documented separately in the [Web and Electron guide](WEB_ELECTRON_GUIDE.md).
+The previous web/Electron edition is documented in the [Web and Electron guide](WEB_ELECTRON_GUIDE.md). The [project guide](PROJECT_GUIDE.md) covers Electron workflows in more detail.

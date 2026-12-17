@@ -5,11 +5,16 @@ const { spawn } = require('child_process');
 const { autoUpdater } = require('electron-updater');
 const { randomBytes } = require('node:crypto');
 
-// FlowState was called FocusFlow. Keep using an existing FocusFlow data folder so the
-// workspace database opens unchanged after the rename.
-const legacyUserData = path.join(app.getPath('appData'), 'FocusFlow');
-if (fs.existsSync(legacyUserData) && !fs.existsSync(path.join(app.getPath('appData'), 'FlowState'))) {
-  app.setPath('userData', legacyUserData);
+// Keep using the existing workspace after a product name change.
+const currentUserData = app.getPath('userData');
+if (!fs.existsSync(currentUserData)) {
+  for (const previousName of ['FlowState', 'FocusFlow']) {
+    const previousUserData = path.join(app.getPath('appData'), previousName);
+    if (fs.existsSync(previousUserData)) {
+      app.setPath('userData', previousUserData);
+      break;
+    }
+  }
 }
 
 const PORT = 3000;
@@ -229,8 +234,8 @@ function createWindow() {
       enableRemoteModule: false,
     },
     icon: isDev
-      ? path.join(__dirname, '../public/FucosFlow.ico')
-      : path.join(process.resourcesPath, 'FucosFlow.ico'),
+      ? path.join(__dirname, '../public/flow-state.ico')
+      : path.join(process.resourcesPath, 'flow-state.ico'),
   });
 
   // Load app
@@ -310,7 +315,7 @@ function createMenu() {
       label: 'Help',
       submenu: [
         {
-          label: 'About FlowState',
+          label: 'About Flow State',
           click: () => {
             // Open about dialog
           },

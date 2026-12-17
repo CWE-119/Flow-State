@@ -5,9 +5,13 @@ const TitleBar = () => {
 
   return (
     <div
-      className="fixed top-0 left-0 right-0 h-8 z-50 flex items-center justify-end select-none"
+      className="fixed top-0 left-0 right-0 h-8 z-50 flex items-center justify-between select-none"
       style={{ WebkitAppRegion: "drag" } as React.CSSProperties}
     >
+      <div className="flex items-center gap-2 pl-3">
+        <img src="/flow-state.svg" alt="" className="h-6 w-6 object-contain" />
+        <span className="text-xs font-semibold text-foreground">Flow State</span>
+      </div>
       <div
         className="flex items-center h-full"
         style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}

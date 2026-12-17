@@ -287,7 +287,7 @@ const Help = () => {
               Help
             </div>
             <h1 className="font-display text-3xl font-bold tracking-tighter sm:text-5xl">
-              FlowState Features
+              Flow State Features
             </h1>
           </div>
           <div className="flex-1" />
