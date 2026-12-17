@@ -114,7 +114,7 @@ const COMMANDS: &[Command] = &[
         Key::ArrowRight,
     ),
     command(Action::Settings, "Settings", CMD, Key::Comma),
-    command(Action::Quit, "Quit FlowState", CMD, Key::Q),
+    command(Action::Quit, "Quit Flow State", CMD, Key::Q),
     menu(Action::Page(Page::Learning), "Study workspaces"),
     menu(Action::Page(Page::Study), "Active recall"),
     menu(Action::Page(Page::Graph), "Note graph"),

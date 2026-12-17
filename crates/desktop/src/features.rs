@@ -318,7 +318,7 @@ impl App {
         let compact = ui.available_width() < 640.;
         ui.horizontal_wrapped(|ui| {
             ui.label(theme::display(
-                "Explore FlowState",
+                "Explore Flow State",
                 if compact { 28. } else { 38. },
             ));
             if ui.button("Editor tour").clicked() {

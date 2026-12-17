@@ -115,7 +115,7 @@ impl App {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let compact = ctx.content_rect().width() < 580.;
                         let quit =
-                            format!("Quit FlowState ({})", shortcuts::hint(ctx, Action::Quit));
+                            format!("Quit Flow State ({})", shortcuts::hint(ctx, Action::Quit));
                         if icon_button(ui, Icon::Power, &quit).clicked() {
                             self.quit(ctx);
                         }
@@ -253,7 +253,7 @@ impl App {
         }
         if ui
             .add(
-                egui::Button::new("Quit FlowState")
+                egui::Button::new("Quit Flow State")
                     .shortcut_text(shortcuts::hint(ui.ctx(), Action::Quit)),
             )
             .clicked()

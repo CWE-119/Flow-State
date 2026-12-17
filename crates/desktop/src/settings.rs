@@ -369,7 +369,7 @@ impl App {
         group(
             ui,
             "Colour theme",
-            "Pick where FlowState takes its colours from.",
+            "Pick where Flow State takes its colours from.",
             |ui| {
                 row(ui, "Colours come from", "", |ui| {
                     for &source in crate::appearance::ThemeSource::CHOICES {
@@ -803,7 +803,7 @@ impl App {
         group(
             ui,
             "Session key",
-            "For the connection the assistant is using. Kept in memory only, until FlowState closes.",
+            "For the connection the assistant is using. Kept in memory only, until Flow State closes.",
             |ui| {
                 ui.add(
                     widgets::field(&mut self.assistant.session_key)

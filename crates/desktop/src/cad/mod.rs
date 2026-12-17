@@ -1259,7 +1259,7 @@ fn drawing(
         ("SCALE / PROJECTION", format!("{scale_text} / third angle")),
         (
             "DATE",
-            format!("{} · FlowState", chrono::Local::now().format("%Y-%m-%d")),
+            format!("{} · Flow State", chrono::Local::now().format("%Y-%m-%d")),
         ),
     ];
     let (bx, by, bw) = (167., 158., 120.);

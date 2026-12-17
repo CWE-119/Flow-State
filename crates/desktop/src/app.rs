@@ -1113,7 +1113,7 @@ mod tests {
         for width in [1280., 520.] {
             for (page, heading) in [
                 (Page::Home, "SESSION TIMER"),
-                (Page::Features, "Explore FlowState"),
+                (Page::Features, "Explore Flow State"),
                 (Page::Tour, "Editor tour"),
                 (Page::Notes, "Equivalent circuit"),
                 (Page::Graph, "Connected notes · Double-click to open"),

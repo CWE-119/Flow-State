@@ -60,9 +60,10 @@ jobs:
       - name: Package Linux
         if: runner.os == 'Linux'
         run: |
-          mkdir -p packages staging/FlowState
+          mkdir -p packages staging/FlowState/usr/share/icons/hicolor/512x512/apps
           install -m755 target/release/flowstate staging/FlowState/flowstate
           install -m644 packaging/linux/flowstate.desktop staging/FlowState/flowstate.desktop
+          install -m644 crates/desktop/assets/flow-state.png staging/FlowState/usr/share/icons/hicolor/512x512/apps/flowstate.png
           install -m644 LICENSE THIRD_PARTY_NOTICES.md staging/FlowState/
           tar -czf "packages/FlowState-$FLOWSTATE_VERSION-linux-x64.tar.gz" -C staging FlowState
       - name: Package macOS
@@ -73,6 +74,7 @@ jobs:
           install -m755 target/release/flowstate staging/FlowState.app/Contents/MacOS/flowstate
           install -m644 packaging/macos/Info.plist staging/FlowState.app/Contents/Info.plist
           mkdir -p staging/FlowState.app/Contents/Resources
+          install -m644 crates/desktop/assets/flow-state.icns staging/FlowState.app/Contents/Resources/FlowState.icns
           install -m644 LICENSE THIRD_PARTY_NOTICES.md staging/FlowState.app/Contents/Resources/
           /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${FLOWSTATE_VERSION%%-*}" staging/FlowState.app/Contents/Info.plist
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${FLOWSTATE_VERSION%%-*}" staging/FlowState.app/Contents/Info.plist
@@ -120,4 +122,4 @@ jobs:
         run: |
           cd packages
           sha256sum FlowState-* > SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" FlowState-* SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --latest=false --title "FlowState Native ${GITHUB_REF_NAME#native-v}"
+          gh release create "$GITHUB_REF_NAME" FlowState-* SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --latest=false --title "Flow State Native ${GITHUB_REF_NAME#native-v}"

@@ -20,7 +20,7 @@ const INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 /// Where the source is, as the AGPL asks interactive programs to say.
 const SOURCE: &str = "https://github.com/CWE-119/focus-flow-dashboard";
 /// Hidden credit, revealed from Settings → Updates & data.
-const CREDIT: &str = "FlowState · crafted by I.E.S.S.A.C";
+const CREDIT: &str = "Flow State · crafted by I.E.S.S.A.C";
 
 /// Set by **Restart**: `main` starts FlowState again once the window has closed.
 static RESTART: AtomicBool = AtomicBool::new(false);
@@ -39,7 +39,7 @@ fn executable() -> anyhow::Result<PathBuf> {
         .get()
         .cloned()
         .flatten()
-        .context("Couldn't find the FlowState program file")
+        .context("Couldn't find the Flow State program file")
 }
 
 /// Starts FlowState again if **Restart** closed it.
@@ -158,7 +158,7 @@ fn replace(new: &Path, current: &Path) -> anyhow::Result<()> {
     let staged = folder.join(".flowstate-update");
     std::fs::copy(new, &staged).with_context(|| {
         format!(
-            "FlowState can't write to {}; install the update from the downloaded package",
+            "Flow State can't write to {}; install the update from the downloaded package",
             folder.display()
         )
     })?;
@@ -188,8 +188,8 @@ fn install_release(release: &Release, report: &dyn Fn(&str)) -> anyhow::Result<O
     let sums = release
         .checksums
         .as_deref()
-        .context("This release has no checksums, so FlowState can't verify it")?;
-    report(&format!("Downloading FlowState {}…", release.version));
+        .context("This release has no checksums, so Flow State can't verify it")?;
+    report(&format!("Downloading Flow State {}…", release.version));
     let bytes = releases::download(url, releases::PACKAGE_LIMIT)?;
     report("Checking the download…");
     let sums = String::from_utf8(releases::download(sums, 1024 * 1024)?)?;
@@ -212,7 +212,7 @@ fn install_release(release: &Release, report: &dyn Fn(&str)) -> anyhow::Result<O
             let installed = replace_running(&folder.join("FlowState").join("flowstate"))?;
             let _ = std::fs::remove_dir_all(&folder);
             Ok(Outcome::Restart(format!(
-                "FlowState {} is installed at {}.",
+                "Flow State {} is installed at {}.",
                 release.version,
                 installed.display()
             )))
@@ -224,7 +224,7 @@ fn install_release(release: &Release, report: &dyn Fn(&str)) -> anyhow::Result<O
                 .spawn()
                 .context("Couldn't open the installer")?;
             Ok(Outcome::Quit(format!(
-                "The FlowState {} installer is open. FlowState closes so it can finish.",
+                "The Flow State {} installer is open. Flow State closes so it can finish.",
                 release.version
             )))
         }
@@ -236,7 +236,7 @@ fn install_release(release: &Release, report: &dyn Fn(&str)) -> anyhow::Result<O
             std::fs::write(&saved, &bytes)?;
             let _ = Process::new("open").arg("-R").arg(&saved).spawn();
             Ok(Outcome::Done(format!(
-                "Saved {}. Open it and move FlowState into Applications, replacing this copy.",
+                "Saved {}. Open it and move Flow State into Applications, replacing this copy.",
                 saved.display()
             )))
         }
@@ -272,7 +272,7 @@ fn update_from_source(checkout: &Path, report: &dyn Fn(&str)) -> anyhow::Result<
             .args(["pull", "--ff-only"]),
         "git pull",
     )?;
-    report("Building FlowState. This can take a few minutes…");
+    report("Building Flow State. This can take a few minutes…");
     let cargo = std::env::var_os("HOME")
         .map(|home| PathBuf::from(home).join(".cargo/bin/cargo"))
         .filter(|cargo| cargo.is_file())
@@ -310,7 +310,7 @@ impl App {
             if let Some(result) = result {
                 if let Ok(Some(release)) = &result {
                     self.info(format!(
-                        "FlowState {} is available in Settings → Updates",
+                        "Flow State {} is available in Settings → Updates",
                         release.version
                     ));
                 }
@@ -353,14 +353,14 @@ impl App {
         }
     }
 
-    /// Closes FlowState and starts the updated copy.
+    /// Closes Flow State and starts the updated copy.
     pub fn restart(&mut self, ctx: &egui::Context) {
         RESTART.store(true, Ordering::SeqCst);
         self.quit(ctx);
     }
 
     pub fn update_settings(&mut self, ui: &mut egui::Ui) {
-        // Clicking the version five times shows who made FlowState.
+        // Clicking the version five times shows who made Flow State.
         let taps_id = egui::Id::new("flowstate-version-taps");
         let mut taps = ui
             .ctx()
@@ -385,7 +385,7 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             ui.label(
                 egui::RichText::new(
-                    "FlowState is free software under the GNU AGPL v3 or later and comes with \
+                    "Flow State is free software under the GNU AGPL v3 or later and comes with \
                      no warranty.",
                 )
                 .small()
@@ -400,7 +400,7 @@ impl App {
         if ui
             .checkbox(
                 &mut self.updates.automatic,
-                "Check daily while FlowState is open",
+                "Check daily while Flow State is open",
             )
             .changed()
         {
@@ -424,7 +424,7 @@ impl App {
         let mut install = None;
         match &self.updates.result {
             Some(Ok(Some(release))) => {
-                ui.strong(format!("FlowState {} is available", release.version));
+                ui.strong(format!("Flow State {} is available", release.version));
                 ui.horizontal_wrapped(|ui| {
                     if release.package.is_some()
                         && release.checksums.is_some()
@@ -491,7 +491,7 @@ impl App {
         let mut restart = false;
         match &self.updates.installed {
             Some(Ok(Outcome::Restart(message))) => {
-                ui.label(format!("{message} Restart FlowState to use it."));
+                ui.label(format!("{message} Restart Flow State to use it."));
                 restart = ui.button("Restart now").clicked();
             }
             Some(Ok(Outcome::Quit(message) | Outcome::Done(message))) => {

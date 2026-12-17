@@ -20,7 +20,7 @@ const WORKFLOWS: [(Page, &str, &str); 6] = [
     (
         Page::Study,
         "Recall",
-        "Create cards from a saved note or the glossary. Reveal the answer before grading your recall. FlowState schedules the next review from that grade.",
+        "Create cards from a saved note or the glossary. Reveal the answer before grading your recall. Flow State schedules the next review from that grade.",
     ),
     (
         Page::Canvas,
@@ -42,7 +42,7 @@ impl App {
         let mut open = true;
         let mut navigate = None;
         let mut commands = false;
-        egui::Window::new("FlowState help")
+        egui::Window::new("Flow State help")
             .open(&mut open)
             .default_width(520.)
             .show(ctx, |ui| {

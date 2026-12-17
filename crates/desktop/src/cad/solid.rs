@@ -724,7 +724,7 @@ impl Mesh {
     pub fn stl(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(84 + self.triangles.len() * 50);
         let mut header = [b' '; 80];
-        let title = b"FlowState CAD export (mm)";
+        let title = b"Flow State CAD export (mm)";
         header[..title.len()].copy_from_slice(title);
         out.extend_from_slice(&header);
         out.extend_from_slice(&(self.triangles.len() as u32).to_le_bytes());

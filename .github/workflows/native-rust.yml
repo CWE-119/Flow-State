@@ -1,9 +1,9 @@
 name: Native Rust checks
 on:
   push:
-    paths: ['crates/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/native-rust.yml']
+    paths: ['crates/**', 'Cargo.toml', 'Cargo.lock', 'packaging/**', '.github/workflows/native-rust.yml', '.github/workflows/native-release.yml']
   pull_request:
-    paths: ['crates/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/native-rust.yml']
+    paths: ['crates/**', 'Cargo.toml', 'Cargo.lock', 'packaging/**', '.github/workflows/native-rust.yml', '.github/workflows/native-release.yml']
 permissions:
   contents: read
 jobs:

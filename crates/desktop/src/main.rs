@@ -116,11 +116,11 @@ fn write_crash_report(path: &Path, details: std::fmt::Arguments<'_>) {
     let now = chrono::Utc::now();
     let report = path.with_extension(format!("crash-{}.log", now.format("%Y%m%dT%H%M%S%.3fZ")));
     let contents = format!(
-        "FlowState {} · {now}\n\n{details}\n",
+        "Flow State {} · {now}\n\n{details}\n",
         env!("CARGO_PKG_VERSION")
     );
     if flowstate_storage::write_new_file(&report, contents.as_bytes()).is_ok() {
-        eprintln!("FlowState crash report written to {}", report.display());
+        eprintln!("Flow State crash report written to {}", report.display());
     }
 }
 
@@ -203,9 +203,13 @@ fn main() -> Result<()> {
                     format_args!("{panic}\n\n{}", std::backtrace::Backtrace::force_capture()),
                 );
             }));
+            let icon =
+                eframe::icon_data::from_png_bytes(include_bytes!("../assets/flow-state.png"))
+                    .expect("Flow State icon should decode");
             let options = eframe::NativeOptions {
                 viewport: eframe::egui::ViewportBuilder::default()
-                    .with_title("FlowState · Native Workspace")
+                    .with_title("Flow State · Native Workspace")
+                    .with_icon(icon)
                     // Matches flowstate.desktop, so launchers and docks show the app's icon.
                     .with_app_id("flowstate")
                     .with_inner_size([1360., 900.])
@@ -218,7 +222,7 @@ fn main() -> Result<()> {
                 ..Default::default()
             };
             let result = eframe::run_native(
-                "FlowState",
+                "Flow State",
                 options,
                 Box::new(|cc| Ok(Box::new(app::App::new(cc, path.clone())))),
             );

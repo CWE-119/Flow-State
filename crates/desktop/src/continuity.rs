@@ -397,7 +397,7 @@ impl App {
         if ui
             .checkbox(
                 &mut self.continuity.auto_backup,
-                "Save an encrypted snapshot daily while FlowState is open",
+                "Save an encrypted snapshot daily while Flow State is open",
             )
             .changed()
         {
@@ -511,7 +511,7 @@ impl App {
             .small(),
         );
         ui.checkbox(&mut self.continuity.auto_sync, "Sync every 15 minutes after the first successful comparison")
-            .on_hover_text("While FlowState is open, unchanged remote backups can accept newer local work. Changes from another device wait for review.");
+            .on_hover_text("While Flow State is open, unchanged remote backups can accept newer local work. Changes from another device wait for review.");
         ui.horizontal_wrapped(|ui| {
             for (label, react) in [
                 ("Compare native workspace", false),

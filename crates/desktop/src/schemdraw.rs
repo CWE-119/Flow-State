@@ -2100,7 +2100,7 @@ pub fn controls(ui: &mut egui::Ui, code: &str) {
         Some(Render::Done(_)) => {
             if ui
                 .small_button("Built-in preview")
-                .on_hover_text("Show the preview drawn by FlowState again")
+                .on_hover_text("Show the preview drawn by Flow State again")
                 .clicked()
                 && let Ok(mut map) = renders.lock()
             {

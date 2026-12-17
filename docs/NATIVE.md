@@ -162,7 +162,7 @@ Exported plots use the slider values written in the note. To keep a particular v
 
 ### Tabs, side by side, and related notes
 
-Notes you open become tabs above the page. Middle-click or × closes a tab. Right-click a tab, or a note in Explorer, and choose **Open beside** to read a second note next to the editor. **Edit** in that pane swaps the two notes. Below 800 points of available space, the reference moves into a compact bar. Select its title to swap or × to close it. FlowState reopens your tabs and last note when it starts. Under each note, **Related notes** suggests unlinked notes that share rare words or tags, with the reason. **Link** adds them to a "Related" section.
+Notes you open become tabs above the page. Middle-click or × closes a tab. Right-click a tab, or a note in Explorer, and choose **Open beside** to read a second note next to the editor. **Edit** in that pane swaps the two notes. Below 800 points of available space, the reference moves into a compact bar. Select its title to swap or × to close it. Flow State reopens your tabs and last note when it starts. Under each note, **Related notes** suggests unlinked notes that share rare words or tags, with the reason. **Link** adds them to a "Related" section.
 
 ### Study numbers and practice exams
 
@@ -192,7 +192,7 @@ Open the templates from the Notes landing page or **Note → New from template**
 
 ### Circuits (CircuiTikZ)
 
-Write a circuit in a ```` ```circuitikz ```` block, or paste a bare `\begin{circuitikz} … \end{circuitikz}` environment into a note. FlowState draws it natively, without a TeX installation. Component labels such as `$R_1$` render as LaTeX. The **∑** LaTeX dropdown has a **Circuits (CircuiTikZ)** submenu with nine starting circuits: a voltage divider, RC low-pass, RLC series, inverting amplifier, LED with resistor, switch and lamp, NPN common emitter, meters, and a logic gate. Search in the dropdown also finds them.
+Write a circuit in a ```` ```circuitikz ```` block, or paste a bare `\begin{circuitikz} … \end{circuitikz}` environment into a note. Flow State draws it natively, without a TeX installation. Component labels such as `$R_1$` render as LaTeX. The **∑** LaTeX dropdown has a **Circuits (CircuiTikZ)** submenu with nine starting circuits: a voltage divider, RC low-pass, RLC series, inverting amplifier, LED with resistor, switch and lamp, NPN common emitter, meters, and a logic gate. Search in the dropdown also finds them.
 
 The renderer understands the common `to[…]` bipoles (resistors, capacitors, inductors, sources, diodes, LEDs, switches, lamps, fuses, meters), `node[…]` shapes (grounds, supply rails, op amps, BJTs, MOSFETs, logic gates) and their anchors, poles such as `*-o`, `coordinate`, `($(a)!0.5!(b)$)` calculations, `-|` and `|-` paths, and `l=`, `a=`, `v=` and `i=` annotations with units. A part it does not know is drawn as a labelled box. **Note → Export → LaTeX** keeps each circuit as a real `circuitikz` environment and adds `\usepackage{circuitikz}` only when a note has circuits. [CircuiTikZ manual](https://ctan.org/pkg/circuitikz)
 
@@ -200,7 +200,7 @@ The renderer understands the common `to[…]` bipoles (resistors, capacitors, in
 
 A ```` ```wavedrom ```` block draws a [WaveDrom](https://wavedrom.com/tutorial.html) timing diagram from WaveJSON, written as in the WaveDrom editor (unquoted keys and single quotes are fine). Clocks (`p`, `n`, `P`, `N`), levels (`0`, `1`, `l`, `h`), `x`, `z`, data boxes (`=` and `2`–`9`, labelled from `data`), gaps (`|`), groups, `period`, `phase`, `head` and `foot` text with `tick` and `tock` numbers, and `config.hscale` are drawn. A `reg` diagram draws register bit fields with `bits`, `name`, `attr`, `type` and `config.lanes`. Arrows between nodes (`node` and `edge`) are not drawn yet; the preview says so.
 
-A ```` ```schemdraw ```` block, or a `python` block that imports schemdraw, previews a [Schemdraw](https://schemdraw.readthedocs.io) circuit without running Python. FlowState reads the common subset: `with schemdraw.Drawing() as d:` or `d += …`, element directions and lengths, `.at()`, `.to()`, `.tox()`, `.toy()`, labels (including `['+', '$v$', '-']` voltages and current labels), dots, `d.push()` and `d.pop()`, named elements and their anchors, op amps, transistors, logic gates, `for` loops and f-strings. Lines it can't read are listed under the drawing. **Render with Python** runs the block with your `python3` and the schemdraw package (installed with `python3 -m pip install schemdraw`) and shows that drawing instead; **Built-in preview** switches back. Nothing runs until you click, and a run stops after 20 seconds. **Note → Export → LaTeX** turns Schemdraw blocks into `circuitikz` figures.
+A ```` ```schemdraw ```` block, or a `python` block that imports schemdraw, previews a [Schemdraw](https://schemdraw.readthedocs.io) circuit without running Python. Flow State reads the common subset: `with schemdraw.Drawing() as d:` or `d += …`, element directions and lengths, `.at()`, `.to()`, `.tox()`, `.toy()`, labels (including `['+', '$v$', '-']` voltages and current labels), dots, `d.push()` and `d.pop()`, named elements and their anchors, op amps, transistors, logic gates, `for` loops and f-strings. Lines it can't read are listed under the drawing. **Render with Python** runs the block with your `python3` and the schemdraw package (installed with `python3 -m pip install schemdraw`) and shows that drawing instead; **Built-in preview** switches back. Nothing runs until you click, and a run stops after 20 seconds. **Note → Export → LaTeX** turns Schemdraw blocks into `circuitikz` figures.
 
 A ```` ```svg ```` block shows its SVG drawing on a white background. Images and fonts from files or the web are not loaded.
 
@@ -208,7 +208,7 @@ A ```` ```svg ```` block shows its SVG drawing on a white background. Images and
 
 ### CAD models (OpenSCAD)
 
-An ```` ```openscad ```` (or ```` ```scad ````) block becomes a 3D part inside the note. FlowState runs the [OpenSCAD](https://openscad.org/documentation.html) code itself, so nothing needs to be installed:
+An ```` ```openscad ```` (or ```` ```scad ````) block becomes a 3D part inside the note. Flow State runs the [OpenSCAD](https://openscad.org/documentation.html) code itself, so nothing needs to be installed:
 
 - **Turn and zoom.** Drag the view to turn the part. Pinch or press Ctrl and scroll to zoom. Double-click, or press **Home**, to reset. **Top**, **Front** and **Right** look straight along an axis.
 - **Sliders.** Top-level numbers become sliders, as in OpenSCAD's Customizer. A comment such as `width = 80; // [40:5:200] Plate width` sets the range, the step and the label. `/* [Group] */` headings group them, and anything after `/* [Hidden] */` stays hidden. `true`/`false` values get a checkbox. The part rebuilds as you drag. **Apply to note** writes the values into the code, **Reset** goes back, and **Copy code** copies the code with the new values.
@@ -240,7 +240,7 @@ Open **More → Commands & shortcuts**, press F1, or press Ctrl/Cmd+K. Search by
 | --- | --- |
 | Alt+Left / Alt+Right | Go back or forward when outside a text field |
 | Ctrl/Cmd+, | Open Settings |
-| Ctrl/Cmd+Q | Quit FlowState |
+| Ctrl/Cmd+Q | Quit Flow State |
 | Ctrl/Cmd+Shift+D / N / B | Open Focus, Notes, or Canvas |
 | Ctrl/Cmd+B | Toggle the Explorer in Notes or the note graph |
 | Ctrl/Cmd+E | Switch an open note between Edit and Preview |
@@ -302,9 +302,9 @@ See the [feature-by-feature React parity audit](REACT_PARITY.md) for the remaini
 
 ## Encrypted workspace recovery
 
-Open **Share & backups → Encrypted backups & sync**. Daily local snapshots can use the device key next to the backup directory. Keep that key with local recovery copies. Portable backups use your passphrase and can be restored on another device. Native FlowState can open a portable encrypted backup from React.
+Open **Share & backups → Encrypted backups & sync**. Daily local snapshots can use the device key next to the backup directory. Keep that key with local recovery copies. Portable backups use your passphrase and can be restored on another device. Native Flow State can open a portable encrypted backup from React.
 
-A restore preview shows counts for the local workspace and the backup. Confirm before restoring. FlowState verifies the local snapshot still matches the preview and writes an encrypted recovery copy before replacing workspace data.
+A restore preview shows counts for the local workspace and the backup. Confirm before restoring. Flow State verifies the local snapshot still matches the preview and writes an encrypted recovery copy before replacing workspace data.
 
 For private GitHub sync, enter an owner, repository, token and backup passphrase, then choose **Compare native workspace**. Upload or restore after reviewing the difference. Optional periodic sync uploads changes only when GitHub still has the last verified version. Remote changes bring up a comparison for review. Native sync writes `focusflow/workspace.native.enc.json`. **Preview React backup** reads the original React file. The GitHub token and passphrase stay in memory for the current session. [GitHub repository contents API](https://docs.github.com/en/rest/repos/contents?apiVersion=2026-03-10)
 
@@ -320,4 +320,4 @@ Task, reminder, workspace, reading, folder and recall forms now retain input unt
 
 New calendar profiles have persistent independent identifiers, allowing multiple accounts on the same Canvas host or Google `primary` calendar. Existing profiles keep their legacy identity; create a new profile for another account. Canvas requests unfinished planner items using the [documented incomplete-items filter](https://developerdocs.instructure.com/services/canvas/resources/planner). A calendar refresh only removes its own missing records, preserving an event still referenced by another profile.
 
-<!-- FlowState · crafted by I.E.S.S.A.C -->
+<!-- Flow State · crafted by I.E.S.S.A.C -->

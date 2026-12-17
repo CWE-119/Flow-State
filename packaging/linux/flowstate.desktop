@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
-Name=FlowState
-Comment=Notes, study planning, and focus sessions
+Name=Flow State
+Comment=Connected notes, focused study, and research
 Exec=flowstate
 Icon=flowstate
 StartupWMClass=flowstate

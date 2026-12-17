@@ -209,7 +209,7 @@ impl App {
             }
             if ui.button("Import share bundle").clicked()
                 && let Some(path) = rfd::FileDialog::new()
-                    .add_filter("FlowState share", &["json"])
+                    .add_filter("Flow State share", &["json"])
                     .pick_file()
             {
                 self.send(Command::ImportBundle(path));

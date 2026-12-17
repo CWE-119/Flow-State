@@ -720,7 +720,7 @@ pub fn field(text: &mut String) -> egui::TextEdit<'_> {
     egui::TextEdit::singleline(text).margin(egui::Margin::symmetric(8, 6))
 }
 
-/// A slider in FlowState's style: a thin rail, the chosen part filled in ink, and a round
+/// A slider in Flow State's style: a thin rail, the chosen part filled in ink, and a round
 /// handle. egui draws rails in the resting widget fill, which this theme keeps the same as
 /// the page, so a plain `Slider` shows only its handle.
 pub fn slider(ui: &mut egui::Ui, slider: egui::Slider<'_>) -> Response {
