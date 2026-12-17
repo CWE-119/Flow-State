@@ -112,7 +112,7 @@ jobs:
           pattern: flowstate-*
           path: packages
           merge-multiple: true
-      - name: Publish native packages without changing the Electron release channel
+      - name: Publish native packages and promote stable native versions
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -135,9 +135,11 @@ jobs:
             (cd packages && sha256sum FlowState-* > SHA256SUMS.txt)
             flags=()
             if [[ ${GITHUB_REF_NAME#native-v} == *-* ]]; then
-              flags+=(--prerelease)
+              flags+=(--prerelease --latest=false)
+            else
+              flags+=(--latest)
             fi
             gh release create "$GITHUB_REF_NAME" packages/FlowState-* packages/SHA256SUMS.txt \
-              --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --latest=false \
+              --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
               --title "Flow State Native ${GITHUB_REF_NAME#native-v}" "${flags[@]}"
           fi
