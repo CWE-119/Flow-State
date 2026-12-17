@@ -14,9 +14,19 @@ connected Markdown notes, scientific tools, diagrams, study planning, active
 recall, and a focus timer in one offline-first app. Your workspace stays on your
 device; local AI features can use Ollama.
 
+## Inside Flow State
+
+Open **More → Features** to browse examples, or press **F1** and choose **Open editor tour**. Select **Edit a copy** to experiment with the same note.
+
+![The editor tour with Markdown and rendered notes side by side](docs/screenshots/editor-tour.webp)
+
+| Interactive calculus | Tour preview |
+| --- | --- |
+| ![A curve, its tangent and a shaded integral in the editor tour](docs/screenshots/calculus.webp) | ![The editor tour showing nested lists, task checkboxes, and callouts](docs/screenshots/tour-preview.webp) |
+
 ## Download
 
-Native release packages are published for:
+Native releases list the packages available for each version. Supported formats include:
 
 | Platform | Package |
 | --- | --- |
@@ -24,7 +34,7 @@ Native release packages are published for:
 | Windows x64 | `.msi` installer and portable `.zip` |
 | macOS Apple silicon | `.zip` app bundle |
 
-Find packages and SHA-256 checksums on [GitHub Releases](https://github.com/CWE-119/focus-flow-dashboard/releases). macOS builds are not notarized.
+Find packages and SHA-256 checksums on [GitHub Releases](https://github.com/CWE-119/focus-flow-dashboard/releases). Apple silicon packages are ad hoc signed and require manual approval in macOS. If a platform build fails, its package can be added to the same release after a successful rerun.
 
 ## Build and test
 

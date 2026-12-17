@@ -43,10 +43,6 @@ jobs:
             echo "Native tag must match workspace version $version" >&2
             exit 1
           fi
-          if [[ $GITHUB_REF == refs/tags/* && $version == *-* ]]; then
-            echo "Use workflow dispatch to package development versions" >&2
-            exit 1
-          fi
           echo "FLOWSTATE_VERSION=$version" >> "$GITHUB_ENV"
       - run: cargo test --workspace --locked
       - run: cargo build -p flowstate-desktop --release --locked
@@ -105,7 +101,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: startsWith(github.ref, 'refs/tags/native-v')
+    if: ${{ always() && !cancelled() && startsWith(github.ref, 'refs/tags/native-v') }}
     needs: package
     runs-on: ubuntu-24.04
     permissions:
@@ -120,6 +116,28 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cd packages
-          sha256sum FlowState-* > SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" FlowState-* SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --latest=false --title "Flow State Native ${GITHUB_REF_NAME#native-v}"
+          set -euo pipefail
+          shopt -s nullglob
+          mkdir -p packages
+          assets=(packages/FlowState-*)
+          if (( ${#assets[@]} == 0 )); then
+            echo "No platform produced a release package" >&2
+            exit 1
+          fi
+          # Preserve previously published platforms when rerunning failed jobs.
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+              --pattern 'FlowState-*' --dir packages --skip-existing
+            (cd packages && sha256sum FlowState-* > SHA256SUMS.txt)
+            gh release upload "$GITHUB_REF_NAME" packages/FlowState-* packages/SHA256SUMS.txt \
+              --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            (cd packages && sha256sum FlowState-* > SHA256SUMS.txt)
+            flags=()
+            if [[ ${GITHUB_REF_NAME#native-v} == *-* ]]; then
+              flags+=(--prerelease)
+            fi
+            gh release create "$GITHUB_REF_NAME" packages/FlowState-* packages/SHA256SUMS.txt \
+              --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --latest=false \
+              --title "Flow State Native ${GITHUB_REF_NAME#native-v}" "${flags[@]}"
+          fi
