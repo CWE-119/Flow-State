@@ -94,23 +94,45 @@ fn move_request(step: &StudyStep, budget: i64) -> MoveStudyBlock {
 
 impl App {
     pub fn learning_view(&mut self, ui: &mut egui::Ui) {
+        let planner_on = self.plugin_enabled(flowstate_domain::FeaturePlugin::AcademicPlanner);
+        let learning_on =
+            self.plugin_enabled(flowstate_domain::FeaturePlugin::LearningIntelligence);
+        if !planner_on && !learning_on {
+            ui.heading("Study & research");
+            ui.label(
+                RichText::new(
+                    "Both the Academic Planner and Learning Intelligence plugins are disabled for this workspace.",
+                )
+                .weak(),
+            );
+            if ui.button("Enable Academic Planner plugin").clicked() {
+                self.feature_plugins
+                    .set_enabled(flowstate_domain::FeaturePlugin::AcademicPlanner, true);
+                self.save_feature_plugins();
+            }
+            return;
+        }
         ui.heading("Study & research");
         ui.horizontal_wrapped(|ui| {
-            for (index, name) in [
-                "Workspaces",
-                "Study plan",
-                "Reading & sources",
-                "Progress",
-                "Exam coach",
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                ui.selectable_value(&mut self.learning.tab, index, name);
+            for (index, name, enabled) in [
+                (0, "Workspaces", planner_on),
+                (1, "Study plan", planner_on),
+                (2, "Reading & sources", planner_on),
+                (3, "Progress", planner_on),
+                (4, "Exam coach", learning_on),
+                (5, "Capacity & routine", planner_on),
+                (6, "Knowledge debt", planner_on),
+            ] {
+                if enabled {
+                    ui.selectable_value(&mut self.learning.tab, index, name);
+                }
             }
         });
-        // The Workspaces tab lists workspaces itself; the others filter by one.
-        if self.learning.tab != 0 {
+        if !planner_on && self.learning.tab != 4 {
+            self.learning.tab = 4;
+        }
+        // The Workspaces, Capacity & routine, and Knowledge debt views work across all workspaces.
+        if matches!(self.learning.tab, 1..=4) {
             let mut project =
                 (!self.learning.selected.is_empty()).then(|| self.learning.selected.clone());
             pick_workspace(
@@ -128,6 +150,8 @@ impl App {
             1 => self.study_plan(ui),
             2 => self.study_readings(ui),
             4 => self.exam_coach(ui),
+            5 => self.capacity_and_routine_view(ui),
+            6 => self.knowledge_debt_view(ui),
             _ => self.study_progress(ui),
         });
     }

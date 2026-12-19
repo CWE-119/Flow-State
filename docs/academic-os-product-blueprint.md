@@ -246,7 +246,7 @@ Not every user needs every heavy or specialized Academic OS subsystem. Core stay
 | `ai-assistant` | **Plugin** | Heavy | AI sidebar (Ollama/OpenAI/Anthropic), handwriting OCR, future inline completion |
 | `drawing-canvas` | **Plugin** | Medium | Freehand whiteboard canvas + PNG/SVG export |
 | `learning-intelligence` | **Plugin** | Light | Active recall, Exam Coach, Question Bank, Validation Engine, Concept Mastery (FSRS decay), Mistake Journal, Prerequisite Graph (Phase 3) |
-| `academic-planner` | **Plugin** | Light | Study workspaces, Calendar/Canvas sync, future Fixed Commitments, Constraint Scheduler, Adaptive Routines, Debt (Phase 4) |
+| `academic-planner` | **Plugin** | Light | Study workspaces, Calendar/Canvas sync, Fixed Commitments & Protected Sleep, Workload Estimator, Constraint-Based Routine Scheduler, Knowledge Debt Recovery (Phase 4) |
 | `strict-accountability` *(planned)* | **Plugin (opt-in)** | Medium | Future Morning Protocol, Timed Challenges, Discipline Levels, Recall Pulse (Phase 6) |
 
 ### 10.3 Core domain entities
@@ -310,11 +310,11 @@ Workspace
 
 ### Phase 4 — Academic planning
 - [x] Exams and deadlines (Canvas LMS & Google Calendar sync, local reminders, desktop warnings, Activity grid)
-- [ ] Fixed commitments *(Weekday study availability caps and date overrides exist in `study_availability.rs`; full sleep/class/work block schedules remain)*
-- [ ] Workload estimation *(Planned/actual minutes and daily over-capacity warnings exist; automatic syllabus/mastery effort estimation remains)*
-- [ ] Constraint-based scheduling *(Deadline-bounded study block placement exists; full constraint solver remains)*
-- [ ] Adaptive routine generation *(Next-action prioritization and weekly review exist; automatic routine generation remains)*
-- [ ] Knowledge debt tracking
+- [x] Fixed commitments (`academic-planner` plugin, `crates/domain/src/planner.rs`, `crates/desktop/src/planner.rs`: protected sleep start/end, recurring weekly University/Work/Commute/Meals/Personal/Exercise blocks, rest days, contingency buffer, max daily study cap, one-click sync to Study Availability)
+- [x] Workload estimation (automatic remaining effort & Blueprint §5.2 four-part mix — Conceptual, Problem Solving, Active Recall, Mock Exam — driven by syllabus scope, workspace concept mastery, pending prerequisites, and imported deadlines)
+- [x] Constraint-based scheduling (daily capacity = 24h − sleep − fixed commitments − buffer, concrete free clock windows that never cut sleep or overlap commitments, configurable >80% overload & feasibility warnings)
+- [x] Adaptive routine generation (7-day / 14-day session-sized study routine rotating Debt Recovery, Conceptual, Problem Solving, Active Recall, and Mock Exam slots with one-click Apply to Study Plan)
+- [x] Knowledge debt tracking (tracks unprocessed `Captured`/`Processing` notes, unresolved concepts, overdue flashcards/questions, open mistakes, and overdue study blocks with recovery effort & realistic daily recovery allocation)
 
 ### Phase 5 — Mobile companion
 - [ ] Offline Markdown renderer

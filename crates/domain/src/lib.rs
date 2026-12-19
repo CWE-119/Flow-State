@@ -7,6 +7,7 @@ pub mod completion;
 pub mod diagrams;
 pub mod intelligence;
 pub mod linter;
+pub mod planner;
 pub mod plugins;
 pub mod study;
 use anyhow::{Result, ensure};

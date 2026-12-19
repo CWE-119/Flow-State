@@ -52,6 +52,7 @@ pub struct App {
     pub calendar: crate::connections::Connections,
     pub learning: crate::learning::Learning,
     pub intelligence: crate::intelligence::IntelligenceUi,
+    pub planner: crate::planner::PlannerUi,
     pub worker: Worker,
     pub path: PathBuf,
     pub workspace: Workspace,
@@ -168,6 +169,7 @@ impl App {
             calendar: crate::connections::Connections::default(),
             learning: crate::learning::Learning::default(),
             intelligence: crate::intelligence::IntelligenceUi::default(),
+            planner: crate::planner::PlannerUi::default(),
             worker,
             path,
             workspace: Workspace::default(),
@@ -267,6 +269,9 @@ impl App {
         app.send(Command::GetSetting(PluginConfig::SETTING_KEY.into()));
         app.send(Command::GetSetting(
             flowstate_domain::intelligence::LEARNING_INTELLIGENCE_KEY.into(),
+        ));
+        app.send(Command::GetSetting(
+            flowstate_domain::planner::ACADEMIC_PLANNER_KEY.into(),
         ));
         app
     }
@@ -665,6 +670,9 @@ impl App {
                         }
                         if key == flowstate_domain::intelligence::LEARNING_INTELLIGENCE_KEY {
                             self.intelligence.load(&value);
+                        }
+                        if key == flowstate_domain::planner::ACADEMIC_PLANNER_KEY {
+                            self.planner.load(&value);
                         }
                         if key == "ai.providers" {
                             match serde_json::from_str(&value) {
@@ -1226,6 +1234,25 @@ mod tests {
             for label in ["Experimental methods", "Bibliography", "Open source"] {
                 assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.job.text == label)), "{label} missing at {width}px");
             }
+            app.learning.tab = 5;
+            let output = render(&mut app, width);
+            assert!(
+                output.shapes.iter().any(|shape| matches!(
+                    &shape.shape,
+                    egui::Shape::Text(text)
+                        if text.galley.job.text == "Capacity, commitments & adaptive routine"
+                )),
+                "Capacity & routine heading missing at {width}px"
+            );
+            app.learning.tab = 6;
+            let output = render(&mut app, width);
+            assert!(
+                output.shapes.iter().any(|shape| matches!(
+                    &shape.shape,
+                    egui::Shape::Text(text) if text.galley.job.text == "Knowledge debt"
+                )),
+                "Knowledge debt heading missing at {width}px"
+            );
             app.learning.tab = 3;
             let started = Instant::now();
             loop {

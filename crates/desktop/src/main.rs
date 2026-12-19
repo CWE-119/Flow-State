@@ -37,6 +37,7 @@ mod linter;
 mod local_ai;
 mod math;
 mod notes;
+mod planner;
 mod plots;
 mod reader;
 mod related;

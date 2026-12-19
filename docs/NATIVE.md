@@ -77,6 +77,13 @@ Open a block’s **⋯ → Move to another date** menu to reschedule it. A move 
 
 In **Study → Progress**, compare planned and recorded focus minutes by day and see how much of the plan is marked complete. Move between weeks or filter by workspace. Review grades use the card’s current workspace and the review’s local date.
 
+### Fixed commitments, adaptive routine & knowledge debt
+
+Under **Study & research** (gated by the **Academic Planner** plugin in **More → Plugins**):
+
+- **Capacity & routine**: configure protected sleep hours, recurring weekly fixed commitments (university, work, commute, meals, personal, exercise), rest days, contingency buffer, session duration, and overload threshold (default 80%). Sync computed weekly capacity directly into **Study Availability**, add syllabus/exam goals to estimate Conceptual / Problem Solving / Active Recall / Mock Exam hours from live concept mastery, and generate a 7-day or 14-day clock-slotted routine with one-click **Apply routine to Study Plan** (sleep is never silently cut).
+- **Knowledge debt**: tracks unprocessed `Captured`/`Processing` notes, weak/pending concepts, overdue flashcards and questions, open Mistake Journal entries, and overdue study blocks, reporting total recovery effort and scheduling a realistic daily debt recovery budget inside the adaptive routine.
+
 ## Research sources and citations
 
 Select a workspace under **Study → Reading & sources**. Open **Bibliography** to import UTF-8 BibTeX or RIS files, export the workspace bibliography, or look up a DOI in Crossref. A lookup sends the DOI to Crossref and shows the title and citation before you add it. **Add reading** also accepts a DOI and title for manual entry.

@@ -180,7 +180,7 @@ impl FeaturePlugin {
                 "Active recall, multi-type question bank, deterministic grader, concept mastery decay, mistake journal, prerequisite graph, and exam coach"
             }
             Self::AcademicPlanner => {
-                "Study workspaces, availability caps, workload planning, bibliography, and Canvas/Google Calendar sync"
+                "Study workspaces, fixed commitments, sleep protection, workload estimation, constraint-based routine scheduler, knowledge debt recovery, bibliography, and calendar sync"
             }
         }
     }
