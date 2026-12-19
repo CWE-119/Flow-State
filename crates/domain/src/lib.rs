@@ -5,6 +5,7 @@ pub mod citations;
 pub mod coach;
 pub mod completion;
 pub mod diagrams;
+pub mod intelligence;
 pub mod linter;
 pub mod plugins;
 pub mod study;

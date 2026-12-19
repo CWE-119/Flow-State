@@ -164,9 +164,15 @@ Exported plots use the slider values written in the note. To keep a particular v
 
 Notes you open become tabs above the page. Middle-click or × closes a tab. Right-click a tab, or a note in Explorer, and choose **Open beside** to read a second note next to the editor. **Edit** in that pane swaps the two notes. Below 800 points of available space, the reference moves into a compact bar. Select its title to swap or × to close it. Flow State reopens your tabs and last note when it starts. Under each note, **Related notes** suggests unlinked notes that share rare words or tags, with the reason. **Link** adds them to a "Related" section.
 
-### Study numbers and practice exams
+### Study numbers, practice exams & Learning Intelligence
 
-The Study page shows focus hours, sessions, how many cards are solid, and mastery by topic, weakest first. **Start an exam** draws up to ten questions from your weakest cards. Mark each **Got it** or **Missed it**. When you finish, missed cards are scheduled again soon and their topics are listed for review. The AI panel's **Hint** and **Practice exam** presets do the same with your AI connection.
+Under **Active recall** (gated by the **Learning Intelligence** plugin in **More → Plugins**), switch between five tabs:
+
+- **Active recall**: spaced-repetition flashcards, study numbers, mastery by topic, and weak-card practice exams (**Start an exam**).
+- **Question bank**: create and drill structured **Multiple choice**, **Numeric** (with tolerance, fractions, scientific notation, and unit checking), **Short answer** (keyword coverage), and **Proof / Derivation** questions linked to concepts, notes, and workspaces.
+- **Concept mastery**: tracks mastery strictly from validated attempts with FSRS-inspired stability and time decay, accuracy, average response time, and weakest-first recommendations.
+- **Mistake journal**: automatically logs missed validation attempts with category (*Conceptual*, *Calculation*, *Memory*, *Misreading*, *Methodology*), repetition counts, root-cause notes, review scheduling, and one-click retry.
+- **Prerequisite graph**: cycle-safe directed prerequisite DAG showing mastered, learning, weak, and pending concepts with recursive prerequisite gap diagnosis before drilling advanced topics.
 
 ### Exam coach
 

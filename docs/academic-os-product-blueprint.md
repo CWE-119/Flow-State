@@ -245,7 +245,7 @@ Not every user needs every heavy or specialized Academic OS subsystem. Core stay
 | `academic-linter` | **Plugin** | Medium | 8-category deterministic linter + Problems panel (`Ctrl/Cmd+Shift+M`) |
 | `ai-assistant` | **Plugin** | Heavy | AI sidebar (Ollama/OpenAI/Anthropic), handwriting OCR, future inline completion |
 | `drawing-canvas` | **Plugin** | Medium | Freehand whiteboard canvas + PNG/SVG export |
-| `learning-intelligence` | **Plugin** | Light | Active recall, Exam Coach, future Question Bank, Concept Mastery, Mistake Journal, Prerequisite Graph (Phase 3) |
+| `learning-intelligence` | **Plugin** | Light | Active recall, Exam Coach, Question Bank, Validation Engine, Concept Mastery (FSRS decay), Mistake Journal, Prerequisite Graph (Phase 3) |
 | `academic-planner` | **Plugin** | Light | Study workspaces, Calendar/Canvas sync, future Fixed Commitments, Constraint Scheduler, Adaptive Routines, Debt (Phase 4) |
 | `strict-accountability` *(planned)* | **Plugin (opt-in)** | Medium | Future Morning Protocol, Timed Challenges, Discipline Levels, Recall Pulse (Phase 6) |
 
@@ -300,13 +300,13 @@ Workspace
 - [x] Lightweight AI completion (`completion.rs` + `ai-assistant` plugin: instant offline Tier-0 completion for LaTeX, CircuiTikZ/TikZ/Geometry/Network, `[[wiki links]]`, `[@citations]`, glossary terms, and fenced blocks with `Tab`/`Esc`, plus explicit `Ctrl+Space` Tier-1 AI continuation)
 
 ### Phase 3 — Learning intelligence
-- [ ] Question bank *(Basic Q&A recall cards exist; multi-type structured question bank remains)*
-- [ ] Question validation engine
+- [x] Question bank (`learning-intelligence` plugin, `crates/domain/src/intelligence.rs`, `crates/desktop/src/intelligence.rs`: Multiple Choice, Numeric with unit/tolerance, Short Answer, and Proof/Derivation prompts linked to concepts, workspaces, and notes)
+- [x] Question validation engine (deterministic grader supporting fraction/scientific/unit numeric parsing, sign-flip detection, keyword coverage, proof step check + self-grade confirmation, automatic mastery update & mistake logging)
 - [x] Active recall sessions (workspace-filtered review sessions linked to notes and glossary terms)
-- [x] Spaced repetition *(SM-2 implemented in `flowstate_domain::review`; FSRS upgrade planned)*
-- [ ] Concept mastery tracking
-- [ ] Mistake journal
-- [ ] Knowledge dependency graph *(Wikilink note graph exists in `graph.rs`; prerequisite mastery graph remains)*
+- [x] Spaced repetition (SM-2 flashcards in `flowstate_domain::review` + FSRS-inspired stability/difficulty & forgetting-curve decay in `flowstate_domain::intelligence`)
+- [x] Concept mastery tracking (attempt-validated 0–100% mastery with FSRS retrievability decay, accuracy, response time, and weakest-first ready-to-study recommendations)
+- [x] Mistake journal (auto-captured on misses & manual logging, 5 categories, repetition counters, root-cause notes, due-review tracking, one-click retry & auto-resolve)
+- [x] Knowledge dependency graph (cycle-safe directed prerequisite DAG with layered visualization, mastery status coloring, and recursive prerequisite gap diagnosis)
 
 ### Phase 4 — Academic planning
 - [x] Exams and deadlines (Canvas LMS & Google Calendar sync, local reminders, desktop warnings, Activity grid)

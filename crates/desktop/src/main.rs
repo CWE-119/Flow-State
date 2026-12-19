@@ -30,6 +30,7 @@ mod graph;
 mod graphics;
 mod handwriting;
 mod help;
+mod intelligence;
 mod latex;
 mod learning;
 mod linter;

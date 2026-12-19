@@ -177,7 +177,7 @@ impl FeaturePlugin {
                 "Infinite freehand whiteboard with ink smoothing, images, and PNG/SVG export"
             }
             Self::LearningIntelligence => {
-                "Spaced repetition flashcards, practice exams, exam coach, and upcoming concept mastery/mistake journal"
+                "Active recall, multi-type question bank, deterministic grader, concept mastery decay, mistake journal, prerequisite graph, and exam coach"
             }
             Self::AcademicPlanner => {
                 "Study workspaces, availability caps, workload planning, bibliography, and Canvas/Google Calendar sync"

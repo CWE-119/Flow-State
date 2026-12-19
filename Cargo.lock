@@ -1621,7 +1621,7 @@ checksum = "98de4bbd547a563b716d8dfa9aad1cb19bfab00f4fa09a6a4ed21dbcf44ce9c4"
 
 [[package]]
 name = "flowstate-ai"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "anyhow",
  "reqwest",
@@ -1633,7 +1633,7 @@ dependencies = [
 
 [[package]]
 name = "flowstate-application"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1645,7 +1645,7 @@ dependencies = [
 
 [[package]]
 name = "flowstate-desktop"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1689,7 +1689,7 @@ dependencies = [
 
 [[package]]
 name = "flowstate-domain"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "anyhow",
  "biblatex",
@@ -1700,11 +1700,12 @@ dependencies = [
  "serde_json",
  "tempfile",
  "url",
+ "uuid",
 ]
 
 [[package]]
 name = "flowstate-integrations"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1721,7 +1722,7 @@ dependencies = [
 
 [[package]]
 name = "flowstate-plugins"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -1733,7 +1734,7 @@ dependencies = [
 
 [[package]]
 name = "flowstate-storage"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "aes-gcm",
  "anyhow",

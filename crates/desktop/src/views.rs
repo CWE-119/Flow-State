@@ -17,24 +17,50 @@ pub enum SettingsSection {
 
 impl App {
     pub fn study(&mut self, ui: &mut egui::Ui) {
+        if !self.plugin_enabled(FeaturePlugin::LearningIntelligence) {
+            ui.heading("Learning intelligence");
+            ui.label(
+                RichText::new(
+                    "The Learning Intelligence plugin is currently disabled for this workspace.",
+                )
+                .weak(),
+            );
+            if ui.button("Enable Learning Intelligence plugin").clicked() {
+                self.feature_plugins
+                    .set_enabled(FeaturePlugin::LearningIntelligence, true);
+                self.save_feature_plugins();
+            }
+            return;
+        }
+        self.study_subtabs(ui);
         egui::ScrollArea::vertical()
             .id_salt("study-page")
             .auto_shrink([false, false])
-            .show(ui, |ui| {
-                self.recall(ui);
-                let cards: Vec<Card> = self
-                    .workspace
-                    .cards
-                    .iter()
-                    .filter(|card| {
-                        self.learning
-                            .recall_workspace
-                            .as_ref()
-                            .is_none_or(|workspace| card.workspace_id.as_ref() == Some(workspace))
-                    })
-                    .cloned()
-                    .collect();
-                self.practice(ui, cards);
+            .show(ui, |ui| match self.intelligence.tab {
+                crate::intelligence::StudySubTab::Recall => {
+                    self.recall(ui);
+                    let cards: Vec<Card> = self
+                        .workspace
+                        .cards
+                        .iter()
+                        .filter(|card| {
+                            self.learning
+                                .recall_workspace
+                                .as_ref()
+                                .is_none_or(|workspace| {
+                                    card.workspace_id.as_ref() == Some(workspace)
+                                })
+                        })
+                        .cloned()
+                        .collect();
+                    self.practice(ui, cards);
+                }
+                crate::intelligence::StudySubTab::QuestionBank => self.question_bank_view(ui),
+                crate::intelligence::StudySubTab::ConceptMastery => self.concept_mastery_view(ui),
+                crate::intelligence::StudySubTab::MistakeJournal => self.mistake_journal_view(ui),
+                crate::intelligence::StudySubTab::PrerequisiteGraph => {
+                    self.prerequisite_graph_view(ui)
+                }
             });
     }
 

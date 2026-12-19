@@ -51,6 +51,7 @@ pub struct App {
     pub reminder_open: bool,
     pub calendar: crate::connections::Connections,
     pub learning: crate::learning::Learning,
+    pub intelligence: crate::intelligence::IntelligenceUi,
     pub worker: Worker,
     pub path: PathBuf,
     pub workspace: Workspace,
@@ -166,6 +167,7 @@ impl App {
             reminder_open: false,
             calendar: crate::connections::Connections::default(),
             learning: crate::learning::Learning::default(),
+            intelligence: crate::intelligence::IntelligenceUi::default(),
             worker,
             path,
             workspace: Workspace::default(),
@@ -263,6 +265,9 @@ impl App {
         app.send(Command::GetSetting("ui.updates.auto".into()));
         app.send(Command::GetSetting("ui.linter.disabled".into()));
         app.send(Command::GetSetting(PluginConfig::SETTING_KEY.into()));
+        app.send(Command::GetSetting(
+            flowstate_domain::intelligence::LEARNING_INTELLIGENCE_KEY.into(),
+        ));
         app
     }
     pub fn send(&self, command: Command) {
@@ -657,6 +662,9 @@ impl App {
                         }
                         if key == PluginConfig::SETTING_KEY {
                             self.feature_plugins.restore_disabled(&value);
+                        }
+                        if key == flowstate_domain::intelligence::LEARNING_INTELLIGENCE_KEY {
+                            self.intelligence.load(&value);
                         }
                         if key == "ai.providers" {
                             match serde_json::from_str(&value) {
@@ -1176,6 +1184,36 @@ mod tests {
                     matches!(&shape.shape, egui::Shape::Text(text) if text.galley.job.text == heading)
                 ), "{heading} missing on {page:?} at {width}px");
             }
+            app.page = Page::Study;
+            for (tab, label) in [
+                (
+                    crate::intelligence::StudySubTab::QuestionBank,
+                    "Question bank & validation engine",
+                ),
+                (
+                    crate::intelligence::StudySubTab::ConceptMastery,
+                    "Concept mastery tracking",
+                ),
+                (
+                    crate::intelligence::StudySubTab::MistakeJournal,
+                    "Mistake journal",
+                ),
+                (
+                    crate::intelligence::StudySubTab::PrerequisiteGraph,
+                    "Knowledge dependency graph",
+                ),
+            ] {
+                app.intelligence.tab = tab;
+                let output = render(&mut app, width);
+                assert!(
+                    output.shapes.iter().any(|shape| matches!(
+                        &shape.shape,
+                        egui::Shape::Text(text) if text.galley.job.text == label
+                    )),
+                    "{label} missing on {tab:?} at {width}px"
+                );
+            }
+            app.intelligence.tab = crate::intelligence::StudySubTab::Recall;
             app.page = Page::Learning;
             app.learning.selected = "physics".into();
             app.learning.tab = 1;
