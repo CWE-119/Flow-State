@@ -60,7 +60,7 @@ fn highlight(language: &str, source: &str, dark: bool) -> Option<egui::text::Lay
     static THEMES: OnceLock<ThemeSet> = OnceLock::new();
     let definitions = SYNTAX.get_or_init(SyntaxSet::load_defaults_newlines);
     let token = match language.to_ascii_lowercase().as_str() {
-        "circuitikz" | "circuit" | "tikz" | "tikzpicture" => "tex",
+        "circuitikz" | "circuit" | "tikz" | "tikzpicture" | "geometry" | "network" => "tex",
         "schemdraw" => "py",
         "wavedrom" => "json",
         _ => language,

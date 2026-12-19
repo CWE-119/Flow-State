@@ -3,6 +3,7 @@ pub mod canvas;
 pub mod circuitikz;
 pub mod citations;
 pub mod coach;
+pub mod completion;
 pub mod diagrams;
 pub mod linter;
 pub mod plugins;

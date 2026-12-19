@@ -16,12 +16,16 @@ pub enum DiagramKind {
 }
 
 impl DiagramKind {
-    /// Detect a `circuitikz` or `tikz` fenced code block language tag.
+    /// Detect a `circuitikz`, `tikz`, `geometry`, or `network` fenced code block language tag.
     pub fn from_fence(info: &str) -> Option<Self> {
         let token = info.split_whitespace().next().unwrap_or("");
         if token.eq_ignore_ascii_case("circuitikz") {
             Some(Self::Circuitikz)
-        } else if token.eq_ignore_ascii_case("tikz") || token.eq_ignore_ascii_case("tikzpicture") {
+        } else if token.eq_ignore_ascii_case("tikz")
+            || token.eq_ignore_ascii_case("tikzpicture")
+            || token.eq_ignore_ascii_case("geometry")
+            || token.eq_ignore_ascii_case("network")
+        {
             Some(Self::Tikz)
         } else {
             None
@@ -107,6 +111,9 @@ pub enum ComponentKind {
     Wire,
     Arrow,
     BidirectionalArrow,
+    DashedLine,
+    DashedArrow,
+    DimensionLine,
     Resistor,
     Capacitor,
     Inductor,
@@ -140,6 +147,9 @@ impl ComponentKind {
         Self::Voltmeter,
         Self::Arrow,
         Self::BidirectionalArrow,
+        Self::DashedLine,
+        Self::DashedArrow,
+        Self::DimensionLine,
     ];
 
     pub fn label(self) -> &'static str {
@@ -147,6 +157,9 @@ impl ComponentKind {
             Self::Wire => "Wire",
             Self::Arrow => "Arrow",
             Self::BidirectionalArrow => "Bi-Arrow",
+            Self::DashedLine => "Dashed",
+            Self::DashedArrow => "Dash Arrow",
+            Self::DimensionLine => "Dimension",
             Self::Resistor => "Resistor",
             Self::Capacitor => "Capacitor",
             Self::Inductor => "Inductor",
@@ -168,6 +181,9 @@ impl ComponentKind {
             Self::Wire => "short",
             Self::Arrow => "->",
             Self::BidirectionalArrow => "<->",
+            Self::DashedLine => "dashed",
+            Self::DashedArrow => "dashed, ->",
+            Self::DimensionLine => "dashed, <->",
             Self::Resistor => "R",
             Self::Capacitor => "C",
             Self::Inductor => "L",
@@ -185,7 +201,15 @@ impl ComponentKind {
     }
 
     pub fn is_circuit_only(self) -> bool {
-        !matches!(self, Self::Wire | Self::Arrow | Self::BidirectionalArrow)
+        !matches!(
+            self,
+            Self::Wire
+                | Self::Arrow
+                | Self::BidirectionalArrow
+                | Self::DashedLine
+                | Self::DashedArrow
+                | Self::DimensionLine
+        )
     }
 
     pub fn from_token(token: &str) -> Option<Self> {
@@ -257,6 +281,16 @@ pub enum NodeKind {
     Box,
     Circle,
     Text,
+    Triangle,
+    RightAngle,
+    AngleArc,
+    PointMarker,
+    Router,
+    Switch,
+    Server,
+    Database,
+    Cloud,
+    ClientHost,
 }
 
 impl NodeKind {
@@ -278,6 +312,16 @@ impl NodeKind {
         Self::Box,
         Self::Circle,
         Self::Text,
+        Self::Triangle,
+        Self::RightAngle,
+        Self::AngleArc,
+        Self::PointMarker,
+        Self::Router,
+        Self::Switch,
+        Self::Server,
+        Self::Database,
+        Self::Cloud,
+        Self::ClientHost,
     ];
 
     pub fn label(self) -> &'static str {
@@ -299,6 +343,16 @@ impl NodeKind {
             Self::Box => "Box",
             Self::Circle => "Circle",
             Self::Text => "Label",
+            Self::Triangle => "Triangle",
+            Self::RightAngle => "Right ∠",
+            Self::AngleArc => "Angle θ",
+            Self::PointMarker => "Point",
+            Self::Router => "Router",
+            Self::Switch => "Switch",
+            Self::Server => "Server",
+            Self::Database => "Database",
+            Self::Cloud => "Cloud",
+            Self::ClientHost => "Client",
         }
     }
 
@@ -321,11 +375,55 @@ impl NodeKind {
             Self::Box => "draw, rectangle",
             Self::Circle => "draw, circle",
             Self::Text => "",
+            Self::Triangle => "triangle",
+            Self::RightAngle => "right angle",
+            Self::AngleArc => "angle arc",
+            Self::PointMarker => "point",
+            Self::Router => "router",
+            Self::Switch => "switch",
+            Self::Server => "server",
+            Self::Database => "database",
+            Self::Cloud => "cloud",
+            Self::ClientHost => "client",
         }
     }
 
     pub fn is_circuit_only(self) -> bool {
-        !matches!(self, Self::Box | Self::Circle | Self::Text)
+        !matches!(
+            self,
+            Self::Box
+                | Self::Circle
+                | Self::Text
+                | Self::Triangle
+                | Self::RightAngle
+                | Self::AngleArc
+                | Self::PointMarker
+                | Self::Router
+                | Self::Switch
+                | Self::Server
+                | Self::Database
+                | Self::Cloud
+                | Self::ClientHost
+        )
+    }
+
+    pub fn is_geometry(self) -> bool {
+        matches!(
+            self,
+            Self::Triangle | Self::RightAngle | Self::AngleArc | Self::PointMarker
+        )
+    }
+
+    pub fn is_network(self) -> bool {
+        matches!(
+            self,
+            Self::Router
+                | Self::Switch
+                | Self::Server
+                | Self::Database
+                | Self::Cloud
+                | Self::ClientHost
+        )
     }
 
     pub fn is_logic_gate(self) -> bool {
@@ -396,6 +494,14 @@ impl CircuitNode {
             NodeKind::Circle => "S_0".into(),
             NodeKind::Text => "$V_{out}$".into(),
             NodeKind::Vcc => "+5V".into(),
+            NodeKind::AngleArc => "$\\theta$".into(),
+            NodeKind::PointMarker => "$P$".into(),
+            NodeKind::Router => "Router".into(),
+            NodeKind::Switch => "Switch".into(),
+            NodeKind::Server => "Server".into(),
+            NodeKind::Database => "DB".into(),
+            NodeKind::Cloud => "Internet".into(),
+            NodeKind::ClientHost => "Client".into(),
             _ => String::new(),
         };
         Self {
@@ -581,6 +687,26 @@ pub const TEMPLATES: &[CircuitTemplate] = &[
         kind: DiagramKind::Tikz,
         source: "\\begin{tikzpicture}\n  \\node[draw, circle] at (0,2) {$+$};\n  \\node[draw, rectangle] at (2.5,2) {Controller};\n  \\node[draw, rectangle] at (6,2) {Plant $G(s)$};\n  \\node[draw, rectangle] at (4.25,0) {Sensor $H(s)$};\n  \\draw[->] (-1.5,2) -- (-0.5,2);\n  \\draw[->] (0.5,2) -- (1.5,2);\n  \\draw[->] (3.5,2) -- (5,2);\n  \\draw[->] (7,2) -- (8.5,2);\n  \\draw (7.5,2) -- (7.5,0);\n  \\draw[->] (7.5,0) -- (5.25,0);\n  \\draw (3.25,0) -- (0,0);\n  \\draw[->] (0,0) -- (0,1.5);\n\\end{tikzpicture}",
     },
+    CircuitTemplate {
+        name: "Right Triangle & Altitude (Geometry)",
+        kind: DiagramKind::Tikz,
+        source: "\\begin{tikzpicture}\n  \\draw (0,0) -- (5,0);\n  \\draw (5,0) -- (5,3);\n  \\draw (0,0) -- (5,3);\n  \\draw[dashed] (5,0) -- (3.68,2.21);\n  \\draw (5,0) node[right angle] {};\n  \\draw (0,0) node[angle arc] {$\\theta$};\n  \\draw (0,0) node[point] {$A$};\n  \\draw (5,0) node[point] {$B$};\n  \\draw (5,3) node[point] {$C$};\n  \\draw[dashed, <->] (0,-0.6) -- node[midway, above] {$a = 5$} (5,-0.6);\n\\end{tikzpicture}",
+    },
+    CircuitTemplate {
+        name: "Free-Body Force Diagram (Geometry)",
+        kind: DiagramKind::Tikz,
+        source: "\\begin{tikzpicture}\n  \\node[draw, rectangle] at (2,2) {$m$};\n  \\draw[->] (2,2.4) -- node[midway, above] {$\\vec{N}$} (2,4);\n  \\draw[->] (2,1.6) -- node[midway, above] {$m\\vec{g}$} (2,0);\n  \\draw[->] (2.7,2) -- node[midway, above] {$\\vec{F}$} (4.8,2);\n  \\draw[dashed, ->] (1.3,2) -- node[midway, above] {$\\vec{f}_k$} (-0.5,2);\n\\end{tikzpicture}",
+    },
+    CircuitTemplate {
+        name: "Client–Router–Server (Network)",
+        kind: DiagramKind::Tikz,
+        source: "\\begin{tikzpicture}\n  \\draw (0,2) node[client] (c1) {Client};\n  \\draw (3,2) node[router] (r1) {Gateway};\n  \\draw (6,2) node[switch] (sw1) {Core SW};\n  \\draw (9,3) node[server] (s1) {API};\n  \\draw (9,1) node[database] (db1) {SQLite};\n  \\draw[->] (0.7,2) -- node[midway, above] {HTTPS} (2.3,2);\n  \\draw[<->] (3.7,2) -- (5.2,2);\n  \\draw[->] (6.8,2.2) -- (8.3,3);\n  \\draw[dashed, <->] (6.8,1.8) -- (8.3,1);\n\\end{tikzpicture}",
+    },
+    CircuitTemplate {
+        name: "Cloud Web Cluster (Network)",
+        kind: DiagramKind::Tikz,
+        source: "\\begin{tikzpicture}\n  \\draw (0,2) node[cloud] (net) {Internet};\n  \\draw (3,2) node[router] (lb) {Edge LB};\n  \\draw (6,3.2) node[server] (app1) {Node 1};\n  \\draw (6,0.8) node[server] (app2) {Node 2};\n  \\draw (9,2) node[database] (db) {Primary DB};\n  \\draw[->] (0.9,2) -- (2.3,2);\n  \\draw[->] (3.7,2.2) -- (5.2,3.2);\n  \\draw[->] (3.7,1.8) -- (5.2,0.8);\n  \\draw[dashed, ->] (6.8,3.0) -- (8.3,2.2);\n  \\draw[dashed, ->] (6.8,1.0) -- (8.3,1.8);\n\\end{tikzpicture}",
+    },
 ];
 
 fn clamp_coord(value: f32) -> f32 {
@@ -765,14 +891,18 @@ impl CircuitDiagram {
             let x2 = fmt_coord(comp.to[0]);
             let y2 = fmt_coord(comp.to[1]);
             match comp.kind {
-                ComponentKind::Arrow | ComponentKind::BidirectionalArrow => {
-                    let arrow = comp.kind.latex_token();
+                ComponentKind::Arrow
+                | ComponentKind::BidirectionalArrow
+                | ComponentKind::DashedLine
+                | ComponentKind::DashedArrow
+                | ComponentKind::DimensionLine => {
+                    let style = comp.kind.latex_token();
                     if comp.label.trim().is_empty() {
-                        let _ = writeln!(out, "  \\draw[{arrow}] ({x1},{y1}) -- ({x2},{y2});");
+                        let _ = writeln!(out, "  \\draw[{style}] ({x1},{y1}) -- ({x2},{y2});");
                     } else {
                         let _ = writeln!(
                             out,
-                            "  \\draw[{arrow}] ({x1},{y1}) -- node[midway, above] {{{}}} ({x2},{y2});",
+                            "  \\draw[{style}] ({x1},{y1}) -- node[midway, above] {{{}}} ({x2},{y2});",
                             comp.label.trim()
                         );
                     }
@@ -906,10 +1036,12 @@ impl CircuitDiagram {
         }
         for node in &self.nodes {
             let (px, py) = match node.kind {
-                NodeKind::OpAmp | NodeKind::Box => (1.15, 0.85),
-                k if k.is_logic_gate() => (1.10, 0.65),
-                NodeKind::Npn | NodeKind::Nmos | NodeKind::Circle => (0.85, 0.85),
-                NodeKind::Text => (0.45, 0.35),
+                NodeKind::OpAmp | NodeKind::Box | NodeKind::Cloud => (1.15, 0.85),
+                k if k.is_logic_gate() || k.is_network() => (1.10, 0.75),
+                NodeKind::Npn | NodeKind::Nmos | NodeKind::Circle | NodeKind::Triangle => {
+                    (0.85, 0.85)
+                }
+                NodeKind::Text | NodeKind::PointMarker => (0.45, 0.35),
                 _ => (0.60, 0.65),
             };
             include(node.pos[0], node.pos[1], px, py);
@@ -1278,6 +1410,79 @@ pub fn component_primitives(comp: &CircuitComponent, out: &mut Vec<DrawCmd>) {
                 });
             }
             symbol_half_height = 0.14;
+        }
+        ComponentKind::DashedLine | ComponentKind::DashedArrow | ComponentKind::DimensionLine => {
+            // Draw crisp dash segments along the vector from -> to.
+            let dash = 0.16_f32;
+            let gap = 0.10_f32;
+            let step = dash + gap;
+            let mut s = 0.0_f32;
+            while s < len {
+                let s1 = (s + dash).min(len);
+                out.push(DrawCmd::Line {
+                    a: [comp.from[0] + ux * s, comp.from[1] + uy * s],
+                    b: [comp.from[0] + ux * s1, comp.from[1] + uy * s1],
+                    width: 1.6,
+                    style: StrokeStyle::Secondary,
+                });
+                s += step;
+            }
+            let head_len = 0.22_f32.min(len * 0.35);
+            let head_w = 0.10_f32.min(len * 0.2);
+            if matches!(
+                comp.kind,
+                ComponentKind::DashedArrow | ComponentKind::DimensionLine
+            ) {
+                let tip = comp.to;
+                out.push(DrawCmd::Polyline {
+                    points: vec![
+                        tip,
+                        [
+                            tip[0] - ux * head_len + nx * head_w,
+                            tip[1] - uy * head_len + ny * head_w,
+                        ],
+                        [
+                            tip[0] - ux * head_len - nx * head_w,
+                            tip[1] - uy * head_len - ny * head_w,
+                        ],
+                    ],
+                    width: 1.2,
+                    closed: true,
+                    fill: Some(FillStyle::Ink),
+                    stroke: Some(StrokeStyle::Wire),
+                });
+            }
+            if comp.kind == ComponentKind::DimensionLine {
+                let tail = comp.from;
+                out.push(DrawCmd::Polyline {
+                    points: vec![
+                        tail,
+                        [
+                            tail[0] + ux * head_len + nx * head_w,
+                            tail[1] + uy * head_len + ny * head_w,
+                        ],
+                        [
+                            tail[0] + ux * head_len - nx * head_w,
+                            tail[1] + uy * head_len - ny * head_w,
+                        ],
+                    ],
+                    width: 1.2,
+                    closed: true,
+                    fill: Some(FillStyle::Ink),
+                    stroke: Some(StrokeStyle::Wire),
+                });
+                // End witness ticks for engineering dimensioning.
+                let tick = 0.16_f32;
+                for end in [comp.from, comp.to] {
+                    out.push(DrawCmd::Line {
+                        a: [end[0] - nx * tick, end[1] - ny * tick],
+                        b: [end[0] + nx * tick, end[1] + ny * tick],
+                        width: 1.4,
+                        style: StrokeStyle::Secondary,
+                    });
+                }
+            }
+            symbol_half_height = 0.16;
         }
         ComponentKind::Resistor => {
             out.push(DrawCmd::Line {
@@ -2204,6 +2409,310 @@ pub fn node_primitives(node: &CircuitNode, out: &mut Vec<DrawCmd>) {
                 });
             }
         }
+        NodeKind::Triangle => {
+            out.push(DrawCmd::Polyline {
+                points: vec![pt(0.0, 0.56), pt(-0.56, -0.40), pt(0.56, -0.40)],
+                width: 1.9,
+                closed: true,
+                fill: Some(FillStyle::Surface),
+                stroke: Some(StrokeStyle::Component),
+            });
+            let pretty = display_label(&node.label);
+            if !pretty.is_empty() {
+                out.push(DrawCmd::Text {
+                    pos: [node.pos[0], node.pos[1] - 0.10],
+                    text: pretty,
+                    size: 0.22,
+                    align: TextAlign::Center,
+                    style: StrokeStyle::Label,
+                });
+            }
+        }
+        NodeKind::RightAngle => {
+            let s = 0.30_f32;
+            out.push(DrawCmd::Polyline {
+                points: vec![pt(-s, 0.0), pt(-s, s), pt(0.0, s)],
+                width: 1.8,
+                closed: false,
+                fill: None,
+                stroke: Some(StrokeStyle::Accent),
+            });
+        }
+        NodeKind::AngleArc => {
+            let r = 0.45_f32;
+            let mut pts = Vec::with_capacity(11);
+            for i in 0..=10 {
+                let a = (i as f32 / 10.0) * (std::f32::consts::FRAC_PI_3);
+                pts.push(pt(a.cos() * r, a.sin() * r));
+            }
+            out.push(DrawCmd::Polyline {
+                points: pts,
+                width: 1.8,
+                closed: false,
+                fill: None,
+                stroke: Some(StrokeStyle::Accent),
+            });
+            let pretty = display_label(&node.label);
+            if !pretty.is_empty() {
+                out.push(DrawCmd::Text {
+                    pos: pt(0.66, 0.28),
+                    text: pretty,
+                    size: 0.22,
+                    align: TextAlign::Center,
+                    style: StrokeStyle::Label,
+                });
+            }
+        }
+        NodeKind::PointMarker => {
+            out.push(DrawCmd::Circle {
+                center: node.pos,
+                radius: 0.09,
+                width: 1.6,
+                fill: Some(FillStyle::Ink),
+                stroke: Some(StrokeStyle::Component),
+            });
+            let pretty = display_label(&node.label);
+            if !pretty.is_empty() {
+                out.push(DrawCmd::Text {
+                    pos: [node.pos[0], node.pos[1] + 0.24],
+                    text: pretty,
+                    size: 0.22,
+                    align: TextAlign::Center,
+                    style: StrokeStyle::Label,
+                });
+            }
+        }
+        NodeKind::Router => {
+            let r = 0.46_f32;
+            out.push(DrawCmd::Circle {
+                center: node.pos,
+                radius: r,
+                width: 1.9,
+                fill: Some(FillStyle::Surface),
+                stroke: Some(StrokeStyle::Component),
+            });
+            // Crossing routing arrows inside circle.
+            for (a, b) in [
+                (pt(-0.26, 0.0), pt(0.26, 0.0)),
+                (pt(0.0, -0.26), pt(0.0, 0.26)),
+            ] {
+                out.push(DrawCmd::Line {
+                    a,
+                    b,
+                    width: 1.6,
+                    style: StrokeStyle::Accent,
+                });
+            }
+            for (tip, d1, d2) in [
+                (pt(0.28, 0.0), pt(0.18, 0.08), pt(0.18, -0.08)),
+                (pt(-0.28, 0.0), pt(-0.18, 0.08), pt(-0.18, -0.08)),
+                (pt(0.0, 0.28), pt(-0.08, 0.18), pt(0.08, 0.18)),
+                (pt(0.0, -0.28), pt(-0.08, -0.18), pt(0.08, -0.18)),
+            ] {
+                out.push(DrawCmd::Polyline {
+                    points: vec![d1, tip, d2],
+                    width: 1.4,
+                    closed: false,
+                    fill: None,
+                    stroke: Some(StrokeStyle::Accent),
+                });
+            }
+            let pretty = display_label(&node.label);
+            if !pretty.is_empty() {
+                out.push(DrawCmd::Text {
+                    pos: [node.pos[0], node.pos[1] - 0.68],
+                    text: pretty,
+                    size: 0.21,
+                    align: TextAlign::Center,
+                    style: StrokeStyle::Label,
+                });
+            }
+        }
+        NodeKind::Switch => {
+            out.push(DrawCmd::Rect {
+                center: node.pos,
+                size: [1.15, 0.56],
+                rounding: 0.08,
+                width: 1.9,
+                fill: Some(FillStyle::Surface),
+                stroke: Some(StrokeStyle::Component),
+            });
+            for (y_off, dir) in [(0.11_f32, 1.0_f32), (-0.11_f32, -1.0_f32)] {
+                out.push(DrawCmd::Line {
+                    a: pt(-0.34, y_off),
+                    b: pt(0.34, y_off),
+                    width: 1.5,
+                    style: StrokeStyle::Accent,
+                });
+                let tip = pt(0.36 * dir, y_off);
+                out.push(DrawCmd::Polyline {
+                    points: vec![
+                        pt(0.24 * dir, y_off + 0.07),
+                        tip,
+                        pt(0.24 * dir, y_off - 0.07),
+                    ],
+                    width: 1.4,
+                    closed: false,
+                    fill: None,
+                    stroke: Some(StrokeStyle::Accent),
+                });
+            }
+            let pretty = display_label(&node.label);
+            if !pretty.is_empty() {
+                out.push(DrawCmd::Text {
+                    pos: [node.pos[0], node.pos[1] - 0.50],
+                    text: pretty,
+                    size: 0.21,
+                    align: TextAlign::Center,
+                    style: StrokeStyle::Label,
+                });
+            }
+        }
+        NodeKind::Server => {
+            out.push(DrawCmd::Rect {
+                center: node.pos,
+                size: [0.86, 0.92],
+                rounding: 0.08,
+                width: 1.9,
+                fill: Some(FillStyle::Surface),
+                stroke: Some(StrokeStyle::Component),
+            });
+            for y_off in [0.16_f32, -0.16_f32] {
+                out.push(DrawCmd::Line {
+                    a: pt(-0.42, y_off),
+                    b: pt(0.42, y_off),
+                    width: 1.3,
+                    style: StrokeStyle::Secondary,
+                });
+            }
+            for y_off in [0.31_f32, 0.0_f32, -0.31_f32] {
+                out.push(DrawCmd::Circle {
+                    center: pt(0.26, y_off),
+                    radius: 0.045,
+                    width: 1.2,
+                    fill: Some(FillStyle::Accent),
+                    stroke: None,
+                });
+                out.push(DrawCmd::Line {
+                    a: pt(-0.30, y_off),
+                    b: pt(0.08, y_off),
+                    width: 1.5,
+                    style: StrokeStyle::Component,
+                });
+            }
+            let pretty = display_label(&node.label);
+            if !pretty.is_empty() {
+                out.push(DrawCmd::Text {
+                    pos: [node.pos[0], node.pos[1] - 0.68],
+                    text: pretty,
+                    size: 0.21,
+                    align: TextAlign::Center,
+                    style: StrokeStyle::Label,
+                });
+            }
+        }
+        NodeKind::Database => {
+            // Cylinder drum: body rectangle + curved top & bottom caps.
+            out.push(DrawCmd::Rect {
+                center: node.pos,
+                size: [0.84, 0.72],
+                rounding: 0.04,
+                width: 1.8,
+                fill: Some(FillStyle::Surface),
+                stroke: Some(StrokeStyle::Component),
+            });
+            for cy in [0.36_f32, 0.12_f32, -0.12_f32, -0.36_f32] {
+                let mut arc = Vec::with_capacity(13);
+                for i in 0..=12 {
+                    let a = std::f32::consts::PI * (i as f32 / 12.0);
+                    arc.push(pt(a.cos() * 0.42, cy - a.sin() * 0.11));
+                }
+                out.push(DrawCmd::Polyline {
+                    points: arc,
+                    width: 1.6,
+                    closed: false,
+                    fill: None,
+                    stroke: Some(StrokeStyle::Component),
+                });
+            }
+            let pretty = display_label(&node.label);
+            if !pretty.is_empty() {
+                out.push(DrawCmd::Text {
+                    pos: [node.pos[0], node.pos[1] - 0.68],
+                    text: pretty,
+                    size: 0.21,
+                    align: TextAlign::Center,
+                    style: StrokeStyle::Label,
+                });
+            }
+        }
+        NodeKind::Cloud => {
+            let mut pts = Vec::with_capacity(14);
+            for &(x, y) in &[
+                (-0.56, -0.22),
+                (-0.72, -0.05),
+                (-0.62, 0.18),
+                (-0.36, 0.24),
+                (-0.18, 0.42),
+                (0.14, 0.42),
+                (0.34, 0.26),
+                (0.62, 0.22),
+                (0.74, 0.02),
+                (0.60, -0.22),
+            ] {
+                pts.push(pt(x, y));
+            }
+            out.push(DrawCmd::Polyline {
+                points: pts,
+                width: 1.9,
+                closed: true,
+                fill: Some(FillStyle::Surface),
+                stroke: Some(StrokeStyle::Component),
+            });
+            let pretty = display_label(&node.label);
+            if !pretty.is_empty() {
+                out.push(DrawCmd::Text {
+                    pos: [node.pos[0], node.pos[1] + 0.02],
+                    text: pretty,
+                    size: 0.21,
+                    align: TextAlign::Center,
+                    style: StrokeStyle::Label,
+                });
+            }
+        }
+        NodeKind::ClientHost => {
+            // Monitor + stand base.
+            out.push(DrawCmd::Rect {
+                center: pt(0.0, 0.12),
+                size: [0.92, 0.62],
+                rounding: 0.08,
+                width: 1.9,
+                fill: Some(FillStyle::Surface),
+                stroke: Some(StrokeStyle::Component),
+            });
+            out.push(DrawCmd::Line {
+                a: pt(0.0, -0.19),
+                b: pt(0.0, -0.38),
+                width: 2.0,
+                style: StrokeStyle::Component,
+            });
+            out.push(DrawCmd::Line {
+                a: pt(-0.32, -0.38),
+                b: pt(0.32, -0.38),
+                width: 2.2,
+                style: StrokeStyle::Component,
+            });
+            let pretty = display_label(&node.label);
+            if !pretty.is_empty() {
+                out.push(DrawCmd::Text {
+                    pos: [node.pos[0], node.pos[1] - 0.62],
+                    text: pretty,
+                    size: 0.21,
+                    align: TextAlign::Center,
+                    style: StrokeStyle::Label,
+                });
+            }
+        }
     }
 }
 
@@ -2740,6 +3249,16 @@ fn parse_node_kind_and_meta(opts: &str) -> (NodeKind, i16, LabelAnchor) {
             }
             "circle" => kind = NodeKind::Circle,
             "rectangle" => kind = NodeKind::Box,
+            "triangle" => kind = NodeKind::Triangle,
+            "right angle" => kind = NodeKind::RightAngle,
+            "angle arc" => kind = NodeKind::AngleArc,
+            "point" => kind = NodeKind::PointMarker,
+            "router" => kind = NodeKind::Router,
+            "switch" => kind = NodeKind::Switch,
+            "server" => kind = NodeKind::Server,
+            "database" | "db" | "cylinder" => kind = NodeKind::Database,
+            "cloud" => kind = NodeKind::Cloud,
+            "client" | "host" | "workstation" => kind = NodeKind::ClientHost,
             "draw" => has_draw = true,
             "left" => anchor = LabelAnchor::Left,
             "right" => anchor = LabelAnchor::Right,
@@ -2904,26 +3423,38 @@ fn parse_draw_statement(
         return None;
     }
     let draw_opts = cur.parse_brackets().unwrap_or("");
-    let mut line_kind = ComponentKind::Wire;
+    let mut arrow_mode = 0u8; // 0 = plain, 1 = ->, 2 = <->
+    let mut dashed = false;
     let mut reverse_arrow = false;
     for part in split_top_level_commas(draw_opts) {
         let lower = part.to_ascii_lowercase();
         match lower.as_str() {
             "<->" | "stealth-stealth" | "latex-latex" => {
-                line_kind = ComponentKind::BidirectionalArrow;
+                arrow_mode = 2;
             }
             "->" | "-stealth" | "-latex" => {
-                line_kind = ComponentKind::Arrow;
+                arrow_mode = 1;
             }
             "<-" | "stealth-" | "latex-" => {
-                line_kind = ComponentKind::Arrow;
+                arrow_mode = 1;
                 reverse_arrow = true;
+            }
+            "dashed" | "dotted" | "densely dashed" | "loosely dashed" => {
+                dashed = true;
             }
             "" | "thick" | "thin" | "semithick" | "very thick" | "ultra thick" | "draw"
             | "black" | "gray" => {}
             _ => return None,
         }
     }
+    let line_kind = match (dashed, arrow_mode) {
+        (false, 0) => ComponentKind::Wire,
+        (false, 1) => ComponentKind::Arrow,
+        (false, _) => ComponentKind::BidirectionalArrow,
+        (true, 0) => ComponentKind::DashedLine,
+        (true, 1) => ComponentKind::DashedArrow,
+        (true, _) => ComponentKind::DimensionLine,
+    };
 
     let mut pos = cur.parse_coord(None, existing_nodes, named, coords)?;
     let mut comps = Vec::new();

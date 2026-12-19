@@ -82,6 +82,21 @@ impl Drop for Assistant {
     }
 }
 impl App {
+    /// Returns the currently selected chat provider and session key (local Ollama or configured remote).
+    pub fn active_chat_provider(&self) -> Option<(Provider, String)> {
+        if self.assistant.local {
+            self.local_ai
+                .chat_provider()
+                .map(|provider| (provider, String::new()))
+        } else {
+            self.assistant
+                .providers
+                .get(self.assistant.selected)
+                .cloned()
+                .map(|provider| (provider, self.assistant.session_key.clone()))
+        }
+    }
+
     pub fn assistant_panel(&mut self, ctx: &egui::Context) {
         let width = ctx.content_rect().width();
         if width < 1180. {

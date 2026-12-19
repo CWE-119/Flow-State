@@ -265,6 +265,9 @@ impl App {
                 }
                 return;
             }
+            if self.page == Page::Notes && self.reader.editing && self.reader.dismiss_completion() {
+                return;
+            }
             if self.keep_vim_focus(ctx) {
                 return;
             }

@@ -49,6 +49,78 @@ pub struct Reader {
     pub mentions: Vec<(i64, String)>,
     pub backlinks_for: Option<i64>,
     pub circuit: crate::circuit_canvas::InlineCircuitState,
+    completion: InlineCompletion,
+}
+
+#[derive(Default)]
+struct InlineCompletion {
+    active: Option<flowstate_domain::completion::InlineSuggestion>,
+    active_cursor: Option<usize>,
+    dismissed: Option<(usize, usize)>,
+    cache_rev: Option<u64>,
+    note_titles: Vec<String>,
+    citation_keys: Vec<String>,
+    glossary_terms: Vec<String>,
+    ai_busy: bool,
+    ai_cursor: Option<usize>,
+    ai_text: String,
+    ai_cancel: flowstate_ai::Cancellation,
+    ai_rx: Option<std::sync::mpsc::Receiver<crate::assistant::Message>>,
+}
+
+impl InlineCompletion {
+    fn reset(&mut self) {
+        self.ai_cancel.cancel();
+        self.active = None;
+        self.active_cursor = None;
+        self.dismissed = None;
+        self.ai_busy = false;
+        self.ai_cursor = None;
+        self.ai_text.clear();
+        self.ai_rx = None;
+    }
+
+    fn poll_ai(&mut self) {
+        let Some(rx) = &self.ai_rx else {
+            return;
+        };
+        while let Ok(msg) = rx.try_recv() {
+            match msg {
+                crate::assistant::Message::Event(flowstate_ai::Event::Text(t)) => {
+                    self.ai_text.push_str(&t);
+                }
+                crate::assistant::Message::Event(_) => {}
+                crate::assistant::Message::Finished(res) => {
+                    self.ai_busy = false;
+                    if res.is_err() {
+                        self.ai_text.clear();
+                        self.ai_cursor = None;
+                    }
+                }
+            }
+        }
+        if !self.ai_busy {
+            self.ai_rx = None;
+            let trimmed = self.ai_text.trim_matches('\r').trim_end();
+            if !trimmed.is_empty()
+                && let Some(cursor) = self.ai_cursor
+            {
+                self.active = Some(flowstate_domain::completion::InlineSuggestion {
+                    preview: trimmed
+                        .lines()
+                        .next()
+                        .unwrap_or(trimmed)
+                        .chars()
+                        .take(72)
+                        .collect(),
+                    insert_text: trimmed.to_owned(),
+                    replace_chars: 0,
+                    kind: flowstate_domain::completion::CompletionKind::Ai,
+                });
+                self.active_cursor = Some(cursor);
+            }
+        }
+    }
 }
 
 struct SlashTrigger {
@@ -182,8 +254,24 @@ impl Reader {
         self.mentions.clear();
         self.backlinks_for = None;
         self.circuit.reset_note();
+        self.completion.reset();
         self.editing = editing;
         self.editing_focus = editing;
+    }
+    pub(crate) fn dismiss_completion(&mut self) -> bool {
+        if self.completion.active.is_some() || self.completion.ai_busy {
+            self.completion.ai_cancel.cancel();
+            self.completion.ai_busy = false;
+            self.completion.ai_rx = None;
+            self.completion.ai_text.clear();
+            self.completion.active = None;
+            if let Some(cursor) = self.completion.active_cursor.take() {
+                self.completion.dismissed = Some((cursor, 0));
+            }
+            true
+        } else {
+            false
+        }
     }
     pub(crate) fn document(
         &mut self,
@@ -301,6 +389,18 @@ const MARKDOWN_INSERTS: &[(&str, &str, &str, &str)] = &[
         "\n```\n\n",
     ),
     (
+        "Geometry diagram",
+        "\n\n```geometry\n",
+        "\\begin{tikzpicture}\n  \\draw (0,0) -- (5,0) -- (5,3) -- (0,0);\n  \\draw (5,0) node[right angle] {};\n  \\draw (0,0) node[angle arc] {$\\theta$};\n  \\draw[dashed, <->] (0,-0.6) -- node[midway, above] {$a = 5$} (5,-0.6);\n\\end{tikzpicture}",
+        "\n```\n\n",
+    ),
+    (
+        "Network topology",
+        "\n\n```network\n",
+        "\\begin{tikzpicture}\n  \\draw (0,2) node[client] (c1) {Client};\n  \\draw (3,2) node[router] (r1) {Router};\n  \\draw (6,2) node[server] (s1) {Server};\n  \\draw (9,2) node[database] (db1) {DB};\n  \\draw[->] (0.7,2) -- (2.3,2);\n  \\draw[<->] (3.7,2) -- (5.3,2);\n  \\draw[dashed, <->] (6.7,2) -- (8.3,2);\n\\end{tikzpicture}",
+        "\n```\n\n",
+    ),
+    (
         "Schemdraw circuit",
         "\n\n```schemdraw\n",
         "import schemdraw\nimport schemdraw.elements as elm\n\nwith schemdraw.Drawing() as d:\n    elm.SourceV().up().label('5 V')\n    elm.Resistor().right().label('$R_1$')\n    elm.Capacitor().down().label('$C_1$')\n    elm.Line().left()",
@@ -351,6 +451,18 @@ fn byte_index(text: &str, character: usize) -> usize {
     text.char_indices()
         .nth(character)
         .map_or(text.len(), |(byte, _)| byte)
+}
+
+fn apply_inline_completion(
+    text: &mut String,
+    cursor_char: usize,
+    suggestion: &flowstate_domain::completion::InlineSuggestion,
+) -> usize {
+    let start_char = cursor_char.saturating_sub(suggestion.replace_chars);
+    let start_byte = byte_index(text, start_char);
+    let end_byte = byte_index(text, cursor_char);
+    text.replace_range(start_byte..end_byte, &suggestion.insert_text);
+    start_char + suggestion.insert_text.chars().count()
 }
 
 /// The slash already occupies an otherwise empty line. Reuse its surrounding
@@ -1476,8 +1588,40 @@ impl App {
     }
 
     fn note_source(&mut self, ui: &mut egui::Ui, id: egui::Id, height: f32) {
+        self.reader.completion.poll_ai();
         let vim_enabled = self.reader.vim.enabled();
         let blocked = self.command_palette.is_open() || egui::Popup::is_any_open(ui.ctx());
+
+        // Accept active inline completion with Tab, or trigger Tier-1 AI completion with Ctrl+Space,
+        // before TextEdit consumes keyboard focus or inserts a literal tab.
+        let mut accepted_completion = false;
+        if !blocked
+            && self.reader.vim.inserting()
+            && ui.memory(|m| m.has_focus(id))
+            && let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), id)
+            && let Some(range) = state.cursor.char_range()
+            && let Some(caret) = range.single()
+        {
+            if let Some(suggestion) = self.reader.completion.active.clone()
+                && self.reader.completion.active_cursor == Some(caret.index)
+                && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Tab))
+            {
+                let new_caret =
+                    apply_inline_completion(&mut self.editor.content, caret.index, &suggestion);
+                state
+                    .cursor
+                    .set_char_range(Some(CCursorRange::one(CCursor::new(new_caret))));
+                state.store(ui.ctx(), id);
+                self.reader.completion.reset();
+                self.changed();
+                accepted_completion = true;
+            } else if self.plugin_enabled(flowstate_domain::FeaturePlugin::AiAssistant)
+                && ui.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Space))
+            {
+                self.trigger_ai_inline_completion(ui.ctx(), caret.index);
+            }
+        }
+
         let input = self
             .reader
             .vim
@@ -1499,6 +1643,14 @@ impl App {
             .show(ui);
         if input.changed || output.response.changed() {
             self.changed();
+            if self.reader.completion.ai_busy {
+                self.reader.completion.ai_cancel.cancel();
+                self.reader.completion.ai_busy = false;
+                self.reader.completion.ai_rx = None;
+            }
+        }
+        if accepted_completion {
+            output.response.request_focus();
         }
         if self.reader.live.active {
             self.reader.live.record_source_lines(&output);
@@ -1597,6 +1749,14 @@ impl App {
             {
                 self.equation_preview(ui, &output, &span, &source);
             }
+            if !blocked
+                && self.reader.vim.inserting()
+                && let Some(caret) = range.single()
+            {
+                self.show_inline_completion(ui, id, caret.index, cursor_rect);
+            } else {
+                self.reader.completion.active = None;
+            }
             let range = range.as_sorted_char_range();
             self.assistant.selection = self
                 .editor
@@ -1605,8 +1765,209 @@ impl App {
                 .skip(range.start)
                 .take(range.len())
                 .collect();
+        } else {
+            self.reader.completion.active = None;
         }
         self.block_handle(ui, &output);
+    }
+
+    fn trigger_ai_inline_completion(&mut self, ctx: &egui::Context, cursor_char: usize) {
+        let Some((provider, key)) = self.active_chat_provider() else {
+            self.info(
+                "Configure Local AI or an AI provider in Settings → AI for inline AI completion",
+            );
+            return;
+        };
+        let (prompt, context) = flowstate_domain::completion::build_ai_completion_prompt(
+            &self.editor.title,
+            &self.editor.content,
+            cursor_char,
+        );
+        self.reader.completion.ai_cancel.cancel();
+        self.reader.completion.ai_cancel = flowstate_ai::Cancellation::default();
+        self.reader.completion.ai_busy = true;
+        self.reader.completion.ai_cursor = Some(cursor_char);
+        self.reader.completion.ai_text.clear();
+        self.reader.completion.dismissed = None;
+        let cancel = self.reader.completion.ai_cancel.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.reader.completion.ai_rx = Some(rx);
+        let wake = ctx.clone();
+        std::thread::spawn(move || {
+            let req = flowstate_ai::Request {
+                prompt,
+                context,
+                max_tokens: 180,
+            };
+            let result = flowstate_ai::generate(&provider, &req, &key, &cancel, |event| {
+                let _ = tx.send(crate::assistant::Message::Event(event));
+                wake.request_repaint();
+            });
+            let _ = tx.send(crate::assistant::Message::Finished(
+                result.map_err(|e| e.to_string()),
+            ));
+            wake.request_repaint();
+        });
+    }
+
+    fn show_inline_completion(
+        &mut self,
+        ui: &mut egui::Ui,
+        source_id: egui::Id,
+        cursor_char: usize,
+        cursor_rect: egui::Rect,
+    ) {
+        let content_len = self.editor.content.len();
+        if self.reader.completion.dismissed == Some((cursor_char, content_len)) {
+            self.reader.completion.active = None;
+            return;
+        }
+        if self
+            .reader
+            .completion
+            .dismissed
+            .is_some_and(|(c, l)| c != cursor_char || (l != 0 && l != content_len))
+        {
+            self.reader.completion.dismissed = None;
+        }
+        if self.reader.completion.dismissed == Some((cursor_char, 0)) {
+            // Stamp content length right after Esc dismiss so typing clears it cleanly.
+            self.reader.completion.dismissed = Some((cursor_char, content_len));
+            self.reader.completion.active = None;
+            return;
+        }
+
+        if self.reader.completion.cache_rev != Some(self.workspace_rev) {
+            self.reader.completion.note_titles = self
+                .workspace
+                .notes
+                .iter()
+                .filter(|n| n.id != self.editor.id)
+                .map(|n| n.title.clone())
+                .collect();
+            self.reader.completion.citation_keys = self
+                .workspace
+                .readings
+                .iter()
+                .filter_map(|r| r.citation.as_ref().map(|c| c.key.clone()))
+                .filter(|k| !k.is_empty())
+                .collect();
+            self.reader.completion.glossary_terms = self
+                .workspace
+                .glossary
+                .iter()
+                .map(|g| g.term.clone())
+                .collect();
+            self.reader.completion.cache_rev = Some(self.workspace_rev);
+        }
+
+        // Keep an active AI suggestion if the cursor hasn't moved; otherwise compute instant Tier-0.
+        let keep_ai = self
+            .reader
+            .completion
+            .active
+            .as_ref()
+            .is_some_and(|s| s.kind == flowstate_domain::completion::CompletionKind::Ai)
+            && self.reader.completion.active_cursor == Some(cursor_char);
+        if !keep_ai {
+            let tier0 = flowstate_domain::completion::suggest(
+                &self.editor.content,
+                cursor_char,
+                &self.reader.completion.note_titles,
+                &self.reader.completion.citation_keys,
+                &self.reader.completion.glossary_terms,
+            );
+            self.reader.completion.active = tier0;
+            self.reader.completion.active_cursor =
+                self.reader.completion.active.as_ref().map(|_| cursor_char);
+        }
+
+        let ai_busy = self.reader.completion.ai_busy;
+        let Some(suggestion) = self.reader.completion.active.clone() else {
+            if ai_busy {
+                let anchor = egui::pos2(cursor_rect.left(), cursor_rect.bottom() + 4.);
+                egui::Area::new(pane_id().with("inline-completion-pill"))
+                    .order(egui::Order::Foreground)
+                    .fixed_pos(anchor)
+                    .interactable(false)
+                    .show(ui.ctx(), |ui| {
+                        egui::Frame::popup(ui.style()).show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spinner();
+                                ui.label(
+                                    RichText::new("Completing… (Esc to cancel)").small().weak(),
+                                );
+                            });
+                        });
+                    });
+            }
+            return;
+        };
+
+        let anchor = egui::pos2(
+            cursor_rect
+                .left()
+                .min((ui.ctx().content_rect().right() - 320.).max(20.)),
+            cursor_rect.bottom() + 4.,
+        );
+        let mut clicked_accept = false;
+        let mut clicked_dismiss = false;
+        egui::Area::new(pane_id().with("inline-completion-pill"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(anchor)
+            .show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style())
+                    .inner_margin(egui::Margin::symmetric(8, 5))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(suggestion.kind.badge())
+                                    .small()
+                                    .strong()
+                                    .color(ui.visuals().hyperlink_color),
+                            );
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new(&suggestion.preview).monospace().small(),
+                                    )
+                                    .frame(false),
+                                )
+                                .on_hover_text("Press Tab or click to accept")
+                                .clicked()
+                            {
+                                clicked_accept = true;
+                            }
+                            ui.label(RichText::new("Tab").monospace().small().weak());
+                            if ui
+                                .add(
+                                    egui::Button::new(RichText::new("×").small().weak())
+                                        .frame(false),
+                                )
+                                .on_hover_text("Dismiss (Esc)")
+                                .clicked()
+                            {
+                                clicked_dismiss = true;
+                            }
+                        });
+                    });
+            });
+
+        if clicked_accept {
+            let new_caret =
+                apply_inline_completion(&mut self.editor.content, cursor_char, &suggestion);
+            let mut state = egui::TextEdit::load_state(ui.ctx(), source_id).unwrap_or_default();
+            state
+                .cursor
+                .set_char_range(Some(CCursorRange::one(CCursor::new(new_caret))));
+            state.store(ui.ctx(), source_id);
+            ui.memory_mut(|m| m.request_focus(source_id));
+            self.reader.completion.reset();
+            self.changed();
+        } else if clicked_dismiss {
+            self.reader.completion.active = None;
+            self.reader.completion.dismissed = Some((cursor_char, content_len));
+        }
     }
 
     fn note_insert_menu(&mut self, ui: &mut egui::Ui, source_id: egui::Id) {

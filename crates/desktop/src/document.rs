@@ -812,7 +812,10 @@ impl Document {
         self.blocks.iter().enumerate().find_map(|(i, block)| {
             if let Block::Code { language, text } = block
                 && (crate::circuit::is_circuit(language, text)
-                    || matches!(language.as_str(), "tikz" | "tikzpicture"))
+                    || matches!(
+                        language.as_str(),
+                        "tikz" | "tikzpicture" | "geometry" | "network"
+                    ))
                 && text.trim() == needle
             {
                 Some(i)
@@ -825,7 +828,10 @@ impl Document {
         self.blocks.iter().enumerate().rev().find_map(|(i, block)| {
             if let Block::Code { language, text } = block
                 && (crate::circuit::is_circuit(language, text)
-                    || matches!(language.as_str(), "tikz" | "tikzpicture"))
+                    || matches!(
+                        language.as_str(),
+                        "tikz" | "tikzpicture" | "geometry" | "network"
+                    ))
             {
                 Some((i, text.clone()))
             } else {
@@ -1074,8 +1080,11 @@ impl Document {
                 Block::Code { language, text } => {
                     use crate::graphics::Kind;
                     let is_circuit = caps.diagrams && crate::circuit::is_circuit(language, text);
-                    let is_tikz =
-                        caps.diagrams && matches!(language.as_str(), "tikz" | "tikzpicture");
+                    let is_tikz = caps.diagrams
+                        && matches!(
+                            language.as_str(),
+                            "tikz" | "tikzpicture" | "geometry" | "network"
+                        );
                     let is_circuit_editable = is_circuit || is_tikz;
                     let diagram_kind = if is_tikz {
                         flowstate_domain::circuitikz::DiagramKind::Tikz

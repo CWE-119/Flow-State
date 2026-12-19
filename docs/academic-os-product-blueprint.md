@@ -292,12 +292,12 @@ Workspace
 - [x] Knowledge lifecycle states (`KnowledgeStage`: Captured → Processing → Structured → Validated → Mastered, persisted in SQLite/vault/share bundles/encrypted backups, editable in note header & menu, filterable in Explorer, and checked by linter `KNOW004`)
 
 ### Phase 2 — Technical workspace
-- [ ] Unified engineering canvas *(Partial: freehand drawing boards + inline CircuiTikZ/TikZ canvas + ASCII diagrams done; geometry, function plots, and network topologies remain)*
-- [x] CircuitTikZ integration (inline click/double-click canvas directly inside notes, toggleable auto-open, components/nodes, SVG/PNG/`.tex` export)
-- [x] TikZ integration (inline TikZ boxes, circles, arrows, labels, bidirectional sync, lossless raw-line preservation)
+- [x] Unified engineering canvas (`technical-diagrams`, `interactive-plots`, `cad-openscad`, `drawing-canvas` plugins: freehand boards, interactive 2D/3D math plots, 3D OpenSCAD CAD, ASCII diagrams, and inline CircuiTikZ/TikZ/Geometry/Network visual editor with double-click activation)
+- [x] CircuitTikZ integration (inline double-click canvas directly inside notes, native `circuit.rs` preview, passive/power/logic/nodes palettes, SVG/PNG/`.tex` export)
+- [x] TikZ integration (inline TikZ, Geometry — triangles, right angles, angle arcs, points, vectors, dashed/dimension lines — and Network Topology — client, router, switch, server, database, cloud — with bidirectional sync and lossless raw-line preservation)
 - [x] Diagram source synchronization (exact fenced-block byte-range replacement preserving surrounding Markdown and raw TikZ lines)
-- [x] Extensible linter engine (deterministic `LintEngine` + `LintRule` trait covering Markdown, LaTeX via `RaTeX`, TikZ, CircuiTikZ, Code/JSON/DBML/Mermaid, References, Knowledge, and Accessibility; Problems panel with `Ctrl/Cmd+Shift+M`, jump-to-line, and `flowstate lint` CLI)
-- [ ] Lightweight AI completion *(Contextual AI sidebar + local Ollama handwriting OCR done; inline Tab/Esc editor completion remains)*
+- [x] Extensible linter engine (`academic-linter` plugin: deterministic `LintEngine` + `LintRule` trait covering Markdown, LaTeX via `RaTeX`, TikZ, CircuiTikZ, Code/JSON/DBML/Mermaid, References, Knowledge, and Accessibility; Problems panel with `Ctrl/Cmd+Shift+M`, jump-to-line, and `flowstate lint` CLI)
+- [x] Lightweight AI completion (`completion.rs` + `ai-assistant` plugin: instant offline Tier-0 completion for LaTeX, CircuiTikZ/TikZ/Geometry/Network, `[[wiki links]]`, `[@citations]`, glossary terms, and fenced blocks with `Tab`/`Esc`, plus explicit `Ctrl+Space` Tier-1 AI continuation)
 
 ### Phase 3 — Learning intelligence
 - [ ] Question bank *(Basic Q&A recall cards exist; multi-type structured question bank remains)*

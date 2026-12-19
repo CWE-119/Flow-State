@@ -17,6 +17,8 @@ pub enum PaletteGroup {
     Logic,
     Nodes,
     Tikz,
+    Geometry,
+    Network,
 }
 
 impl PaletteGroup {
@@ -26,6 +28,8 @@ impl PaletteGroup {
         (Self::Logic, "Logic"),
         (Self::Nodes, "Nodes"),
         (Self::Tikz, "TikZ"),
+        (Self::Geometry, "Geom"),
+        (Self::Network, "Net"),
     ];
 }
 
@@ -113,7 +117,11 @@ impl ActiveCircuit {
         } else {
             source_text.to_owned()
         };
-        let default_group = if diagram.nodes.iter().any(|n| n.kind.is_logic_gate()) {
+        let default_group = if diagram.nodes.iter().any(|n| n.kind.is_network()) {
+            PaletteGroup::Network
+        } else if diagram.nodes.iter().any(|n| n.kind.is_geometry()) {
+            PaletteGroup::Geometry
+        } else if diagram.nodes.iter().any(|n| n.kind.is_logic_gate()) {
             PaletteGroup::Logic
         } else if diagram.kind == circuitikz::DiagramKind::Tikz {
             PaletteGroup::Tikz
@@ -677,9 +685,48 @@ fn group_tools(group: PaletteGroup) -> Vec<(CircuitTool, &'static str)> {
                 CircuitTool::Component(ComponentKind::BidirectionalArrow),
                 "Bi-Arrow",
             ),
+            (CircuitTool::Component(ComponentKind::DashedLine), "Dashed"),
             (CircuitTool::Node(NodeKind::Box), "Box"),
             (CircuitTool::Node(NodeKind::Circle), "Circle"),
             (CircuitTool::Node(NodeKind::Text), "Label"),
+        ],
+        PaletteGroup::Geometry => vec![
+            (CircuitTool::Component(ComponentKind::Arrow), "Vector"),
+            (
+                CircuitTool::Component(ComponentKind::DashedLine),
+                "Aux Line",
+            ),
+            (
+                CircuitTool::Component(ComponentKind::DashedArrow),
+                "Dash Vec",
+            ),
+            (
+                CircuitTool::Component(ComponentKind::DimensionLine),
+                "Dimension",
+            ),
+            (CircuitTool::Node(NodeKind::Triangle), "Triangle"),
+            (CircuitTool::Node(NodeKind::RightAngle), "Right ∠"),
+            (CircuitTool::Node(NodeKind::AngleArc), "Angle θ"),
+            (CircuitTool::Node(NodeKind::PointMarker), "Point"),
+            (CircuitTool::Node(NodeKind::Circle), "Circle"),
+            (CircuitTool::Node(NodeKind::Box), "Rect"),
+        ],
+        PaletteGroup::Network => vec![
+            (CircuitTool::Node(NodeKind::ClientHost), "Client"),
+            (CircuitTool::Node(NodeKind::Router), "Router"),
+            (CircuitTool::Node(NodeKind::Switch), "Switch"),
+            (CircuitTool::Node(NodeKind::Server), "Server"),
+            (CircuitTool::Node(NodeKind::Database), "Database"),
+            (CircuitTool::Node(NodeKind::Cloud), "Cloud"),
+            (CircuitTool::Component(ComponentKind::Arrow), "Link →"),
+            (
+                CircuitTool::Component(ComponentKind::BidirectionalArrow),
+                "Duplex ↔",
+            ),
+            (
+                CircuitTool::Component(ComponentKind::DashedArrow),
+                "Async ⇢",
+            ),
         ],
     }
 }
