@@ -86,14 +86,42 @@ jobs:
         shell: pwsh
         env:
           DOTNET_ROLL_FORWARD: Major
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
         run: |
+          $ErrorActionPreference = 'Stop'
           $version = $env:FLOWSTATE_VERSION
           $msiVersion = $version.Split('-')[0]
-          New-Item -ItemType Directory -Path packages | Out-Null
+          New-Item -ItemType Directory -Path packages -Force | Out-Null
+
+          $signTool = $null
+          $pfxPath = $null
+          if ($env:WINDOWS_CERT_PFX_BASE64 -and $env:WINDOWS_CERT_PASSWORD) {
+            $pfxPath = Join-Path $env:RUNNER_TEMP 'codesign.pfx'
+            [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64))
+            $kits = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin' -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending
+            foreach ($dir in $kits) {
+              $candidate = Join-Path $dir.FullName 'x64\signtool.exe'
+              if (Test-Path $candidate) { $signTool = $candidate; break }
+            }
+            if (-not $signTool) { throw 'signtool.exe not found in Windows SDK' }
+            & $signTool sign /f $pfxPath /p $env:WINDOWS_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /d "Flow State" target/release/flowstate.exe
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else {
+            Write-Host 'Note: WINDOWS_CERT_PFX_BASE64/WINDOWS_CERT_PASSWORD not set; building unsigned Windows package.'
+          }
+
           Compress-Archive -Path target/release/flowstate.exe, LICENSE, THIRD_PARTY_NOTICES.md -DestinationPath "packages/FlowState-$version-windows-x64.zip"
           dotnet tool install wix --tool-path "$env:RUNNER_TEMP/wix" --version 5.0.2
-          & "$env:RUNNER_TEMP/wix/wix.exe" build -arch x64 -d "AppVersion=$msiVersion" -o "packages/FlowState-$version-windows-x64.msi" packaging/windows/FlowState.wxs
+          $msiPath = "packages/FlowState-$version-windows-x64.msi"
+          & "$env:RUNNER_TEMP/wix/wix.exe" build -arch x64 -d "AppVersion=$msiVersion" -d "BinPath=target\release\flowstate.exe" -o $msiPath packaging/windows/FlowState.wxs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          if ($signTool -and $pfxPath) {
+            & $signTool sign /f $pfxPath /p $env:WINDOWS_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /d "Flow State Installer" $msiPath
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Remove-Item $pfxPath -Force -ErrorAction SilentlyContinue
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: flowstate-${{ matrix.platform }}

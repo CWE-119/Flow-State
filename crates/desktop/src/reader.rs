@@ -48,6 +48,7 @@ pub struct Reader {
     pub backlinks: Vec<(i64, String)>,
     pub mentions: Vec<(i64, String)>,
     pub backlinks_for: Option<i64>,
+    pub circuit: crate::circuit_canvas::InlineCircuitState,
 }
 
 struct SlashTrigger {
@@ -180,10 +181,15 @@ impl Reader {
         self.backlinks.clear();
         self.mentions.clear();
         self.backlinks_for = None;
+        self.circuit.reset_note();
         self.editing = editing;
         self.editing_focus = editing;
     }
-    fn document(&mut self, text: &str, glossary: &crate::glossary::GlossaryIndex) -> Arc<Document> {
+    pub(crate) fn document(
+        &mut self,
+        text: &str,
+        glossary: &crate::glossary::GlossaryIndex,
+    ) -> Arc<Document> {
         self.cached
             .get_or_insert_with(|| {
                 let mut document = Document::parse(text);
@@ -286,6 +292,12 @@ const MARKDOWN_INSERTS: &[(&str, &str, &str, &str)] = &[
         "WaveDrom timing diagram",
         "\n\n```wavedrom\n",
         "{ signal: [\n  { name: 'clk',  wave: 'p.....' },\n  { name: 'data', wave: 'x.34.x', data: ['A', 'B'] },\n  { name: 'req',  wave: '0.1..0' }\n]}",
+        "\n```\n\n",
+    ),
+    (
+        "CircuiTikZ diagram",
+        "\n\n```circuitikz\n",
+        "\\begin{circuitikz}\n  \\draw (0,0) to[V, l=$V_s$] (0,2)\n        (0,2) to[R, l=$R_1$] (3,2)\n        (3,2) to[R, l=$R_2$] (3,0)\n        (3,0) -- (0,0);\n\\end{circuitikz}",
         "\n```\n\n",
     ),
     (
@@ -572,7 +584,10 @@ impl App {
         });
         let mut link = None;
         let mut tops = Vec::new();
+        let mut block_anchors = Vec::new();
+        let mut circuit_outcome = crate::circuit_canvas::CircuitOutcome::default();
         let preview = scroll.show(ui, |ui| {
+            let content_origin_y = ui.cursor().top();
             egui::Frame::new()
                 .inner_margin(egui::Margin::symmetric(20, 0))
                 .show(ui, |ui| {
@@ -597,9 +612,36 @@ impl App {
                                 &mut self.reader.collapsed
                             };
                             let plain = self.reader.plain_headings;
-                            (link, tops) = document::heading_positions(|| {
-                                doc.show(ui, collapsed, jump, true, !plain)
-                            });
+                            if live {
+                                let (l, layout) = document::layout_positions(|| {
+                                    doc.show(ui, collapsed, jump, true, !plain)
+                                });
+                                link = l;
+                                tops = layout.headings;
+                                block_anchors = layout
+                                    .blocks
+                                    .into_iter()
+                                    .map(|(line, screen_y)| {
+                                        (line, (screen_y - content_origin_y).max(0.0))
+                                    })
+                                    .collect();
+                            } else {
+                                let mut host = crate::circuit_canvas::InlineHost::new(
+                                    &mut self.reader.circuit,
+                                    self.annotations.editing,
+                                );
+                                (link, tops) = document::heading_positions(|| {
+                                    doc.show_with_circuit(
+                                        ui,
+                                        collapsed,
+                                        jump,
+                                        true,
+                                        !plain,
+                                        Some(&mut host),
+                                    )
+                                });
+                                circuit_outcome = host.outcome;
+                            }
                         }
                         if self.annotations.editing {
                             ui.set_min_height((body.y - ui.min_rect().min.y) + 170.);
@@ -635,10 +677,15 @@ impl App {
             self.reader.live.rendered(
                 ui,
                 preview.id,
+                preview.state.offset.y,
                 preview.content_size.y - preview.inner_rect.height(),
+                #[cfg(test)]
+                preview.inner_rect.top(),
+                &block_anchors,
             );
         } else {
             self.reader.preview_scroll = Some(preview.id);
+            self.apply_circuit_outcome(circuit_outcome);
         }
         let title = if self.editor.title.trim().is_empty() {
             "Untitled".to_owned()
@@ -749,6 +796,9 @@ impl App {
                 if self.reader.focus_mode && ui.button("Exit focus").on_hover_text("Esc").clicked()
                 {
                     self.toggle_reading_focus();
+                }
+                if !self.reader.focus_mode {
+                    self.problems_badge(ui);
                 }
                 if !self.reader.editing
                     && !self.reader.focus_mode
@@ -1192,12 +1242,85 @@ impl App {
         }
     }
 
+    fn apply_circuit_outcome(&mut self, outcome: crate::circuit_canvas::CircuitOutcome) {
+        if let Some((block_index, kind, text)) = outcome.open_block {
+            if let Some(range) =
+                flowstate_domain::circuitikz::locate_circuit_block(&self.editor.content, &text)
+            {
+                let diagram = flowstate_domain::circuitikz::CircuitDiagram::parse(kind, &text);
+                self.reader
+                    .circuit
+                    .open_preview_block(block_index, range, diagram, &text);
+            } else {
+                self.fail("Could not locate circuit block in note source");
+            }
+        }
+        if let Some((range, new_body)) = outcome.replace_block
+            && let Some((updated, new_range)) = flowstate_domain::circuitikz::replace_circuit_block(
+                &self.editor.content,
+                range,
+                &new_body,
+            )
+        {
+            self.editor.content = updated;
+            if let Some(active) = &mut self.reader.circuit.active {
+                active.source_range = new_range;
+            }
+            self.changed();
+        }
+        if let Some((msg, is_error)) = outcome.status {
+            if is_error {
+                self.fail(msg);
+            } else {
+                self.info(msg);
+            }
+        }
+        if outcome.closed_dirty && (self.dirty() || self.editor.id == 0) {
+            self.save();
+        }
+    }
+
+    pub fn insert_circuitikz_diagram(&mut self) {
+        if !self.has_editor {
+            return;
+        }
+        let template = flowstate_domain::circuitikz::TEMPLATES[0].source.trim();
+        let fence = format!("```circuitikz\n{template}\n```");
+        if !self.editor.content.is_empty() && !self.editor.content.ends_with('\n') {
+            self.editor.content.push('\n');
+        }
+        if !self.editor.content.is_empty() {
+            self.editor.content.push('\n');
+        }
+        self.editor.content.push_str(&fence);
+        self.editor.content.push('\n');
+        self.changed();
+        if !self.reader.editing {
+            let doc = self
+                .reader
+                .document(&self.editor.content, &self.glossary.index);
+            if let Some((index, text)) = doc.last_circuit_block()
+                && let Some(range) =
+                    flowstate_domain::circuitikz::locate_circuit_block(&self.editor.content, &text)
+            {
+                let diagram = flowstate_domain::circuitikz::CircuitDiagram::parse(
+                    flowstate_domain::circuitikz::DiagramKind::Circuitikz,
+                    &text,
+                );
+                self.reader
+                    .circuit
+                    .open_preview_block(index, range, diagram, &text);
+            }
+        }
+    }
+
     pub fn start_editing(&mut self) {
         if self.page == Page::Notes && self.has_editor && !self.reader.editing {
             if self.annotations.editing {
                 self.info("Turn off annotation mode before editing the note.");
                 return;
             }
+            self.reader.circuit.active = None;
             self.reader.editing = true;
             self.reader.editing_focus = true;
             self.reader.vim.reset();
@@ -1211,6 +1334,7 @@ impl App {
             self.start_editing();
             return;
         }
+        self.reader.circuit.active = None;
         self.reader.editing = false;
         egui::Popup::close_id(&self.reader.ctx, pane_id().with("block-actions"));
         self.reader.blocks = Default::default();
@@ -1289,8 +1413,25 @@ impl App {
         if input.changed || output.response.changed() {
             self.changed();
         }
+        if self.reader.live.active {
+            self.reader.live.record_source_lines(&output);
+        }
         if std::mem::take(&mut self.reader.editing_focus) {
             output.response.request_focus();
+        }
+        if let Some((target_id, line, col)) = self.linter.pending_jump
+            && (target_id == 0 || target_id == self.editor.id)
+        {
+            self.linter.pending_jump = None;
+            let char_offset =
+                flowstate_domain::linter::line_col_to_char_offset(&self.editor.content, line, col);
+            let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+            state
+                .cursor
+                .set_char_range(Some(CCursorRange::one(CCursor::new(char_offset))));
+            state.store(ui.ctx(), id);
+            output.response.request_focus();
+            self.reader.blocks.scroll_to_cursor = true;
         }
         if output.response.has_focus()
             && let Some(range) = output.cursor_range
@@ -2648,5 +2789,137 @@ mod tests {
                 ctx.memory(|memory| memory.focused())
             );
         }
+    }
+
+    #[test]
+    fn circuitikz_preview_opens_inline_canvas_only_on_double_click_and_syncs() {
+        use eframe::App as _;
+        use std::time::{Duration, Instant};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("circuit-inline.db");
+        let content = "# XOR\n\n```circuitikz\n\\documentclass{article}\n\\usepackage{circuitikz}\n\n\\begin{document}\n\\begin{circuitikz}\n  \\draw (0,0) node[xor port] (my_xor) {};\n  \\draw (my_xor.in 1) -- ++(-0.5,0) node[left] {A};\n  \\draw (my_xor.in 2) -- ++(-0.5,0) node[left] {B};\n  \\draw (my_xor.out) -- ++(0.5,0) node[right] {Y};\n\\end{circuitikz}\n\\end{document}\n```\n\nFooter text.\n";
+        let note = flowstate_storage::Store::open(&path)
+            .unwrap()
+            .save_note(&Note {
+                title: "XOR".into(),
+                content: content.into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let ctx = egui::Context::default();
+        let mut app = App::new(&eframe::CreationContext::_new_kittest(ctx.clone()), path);
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut clock = 0.0_f64;
+        let mut render = |app: &mut App, events: Vec<egui::Event>, dt: f64| {
+            clock += dt;
+            ctx.run(
+                egui::RawInput {
+                    time: Some(clock),
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280., 840.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| app.update(ctx, &mut frame),
+            )
+        };
+        let started = Instant::now();
+        while !app.ready || app.workspace.notes.is_empty() {
+            assert!(started.elapsed() < Duration::from_secs(5));
+            let _ = render(&mut app, vec![], 0.05);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        app.open_note(note.id);
+        // Wait for async circuit SVG texture to appear and settle.
+        let mut click_target = None;
+        let started = Instant::now();
+        while click_target.is_none() {
+            assert!(started.elapsed() < Duration::from_secs(5));
+            let output = render(&mut app, vec![], 0.05);
+            // Default view must NOT auto-open canvas.
+            assert!(!app.reader.circuit.is_open());
+            // Find the syntax-highlighted circuitikz code text below the diagram.
+            click_target = output.shapes.iter().find_map(|shape| {
+                let egui::Shape::Text(text) = &shape.shape else {
+                    return None;
+                };
+                text.galley
+                    .job
+                    .text
+                    .contains("xor port")
+                    .then(|| text.pos + egui::vec2(40., 12.))
+            });
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let target_pos = click_target.unwrap();
+
+        let click_events = |pos| {
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]
+        };
+
+        // Single click must NOT open the inline canvas.
+        let _ = render(&mut app, click_events(target_pos), 1.0);
+        let _ = render(&mut app, vec![], 1.0);
+        assert!(
+            !app.reader.circuit.is_open(),
+            "single click should not open inline canvas"
+        );
+
+        // Double click (two clicks close together) MUST open the inline canvas in place.
+        let _ = render(&mut app, click_events(target_pos), 1.0);
+        let _ = render(&mut app, click_events(target_pos), 0.08);
+        let _ = render(&mut app, vec![], 0.05);
+        assert!(
+            app.reader.circuit.is_open(),
+            "double-click should open inline CircuiTikZ canvas"
+        );
+        let active = app.reader.circuit.active.as_ref().unwrap();
+        assert!(
+            active
+                .diagram
+                .nodes
+                .iter()
+                .any(|n| n.kind == flowstate_domain::circuitikz::NodeKind::XorGate),
+            "XOR gate should be parsed into visual canvas model"
+        );
+
+        // Escape closes the inline canvas cleanly without losing surrounding text.
+        let _ = render(
+            &mut app,
+            vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: Some(egui::Key::Escape),
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            0.1,
+        );
+        assert!(!app.reader.circuit.is_open());
+        assert!(app.editor.content.contains("Footer text."));
+
+        // Edit mode stays raw Markdown code cleanly.
+        app.start_editing();
+        let _ = render(&mut app, vec![], 0.1);
+        assert!(app.reader.editing);
+        assert!(!app.reader.circuit.is_open());
     }
 }

@@ -1,3 +1,7 @@
+#![cfg_attr(
+    all(target_os = "windows", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
 mod annotations;
 mod app;
 mod appearance;
@@ -10,6 +14,7 @@ mod catalog;
 mod cells;
 mod checker;
 mod circuit;
+mod circuit_canvas;
 mod coach;
 mod connections;
 mod continuity;
@@ -27,6 +32,7 @@ mod handwriting;
 mod help;
 mod latex;
 mod learning;
+mod linter;
 mod local_ai;
 mod math;
 mod notes;
@@ -75,6 +81,8 @@ enum Action {
     },
     /// Check the native database and print record counts.
     Check,
+    /// Run the built-in linter across all notes in the native database.
+    Lint,
     /// Export selected notes in a portable JSON bundle.
     Share {
         #[arg(long, required = true, value_delimiter = ',')]
@@ -125,6 +133,17 @@ fn write_crash_report(path: &Path, details: std::fmt::Arguments<'_>) {
 }
 
 fn main() -> Result<()> {
+    #[cfg(all(target_os = "windows", not(debug_assertions)))]
+    if std::env::args_os().len() > 1 {
+        unsafe extern "system" {
+            fn AttachConsole(dw_process_id: u32) -> i32;
+        }
+        // Attach to the caller's terminal for CLI subcommands (`smoke`, `lint`, `check`),
+        // while keeping double-click GUI launches free of a flashing console window.
+        unsafe {
+            let _ = AttachConsole(u32::MAX);
+        }
+    }
     let args = Args::parse();
     if let Some(Action::Migrate {
         source,
@@ -177,6 +196,47 @@ fn main() -> Result<()> {
                 w.cards.len(),
                 w.drawings.len()
             );
+        }
+        Some(Action::Lint) => {
+            anyhow::ensure!(
+                path.is_file(),
+                "Workspace does not exist: {}",
+                path.display()
+            );
+            let store = flowstate_storage::Store::open(&path)?;
+            let w = store.workspace()?;
+            let engine = flowstate_domain::linter::LintEngine::with_builtin_rules();
+            let diags = linter::lint_workspace(&engine, &w, None);
+            let mut errors = 0usize;
+            let mut warnings = 0usize;
+            let mut suggestions = 0usize;
+            for d in &diags {
+                match d.severity {
+                    flowstate_domain::linter::Severity::Error => errors += 1,
+                    flowstate_domain::linter::Severity::Warning => warnings += 1,
+                    flowstate_domain::linter::Severity::Suggestion => suggestions += 1,
+                }
+                println!(
+                    "[{}] {} ({}) {}:{}:{} - {}",
+                    d.severity.label().to_uppercase(),
+                    d.code,
+                    d.category.label(),
+                    d.note_title,
+                    d.line,
+                    d.column,
+                    d.message
+                );
+            }
+            println!(
+                "Lint complete: {} notes checked, {} errors, {} warnings, {} suggestions",
+                w.notes.len(),
+                errors,
+                warnings,
+                suggestions
+            );
+            if errors > 0 {
+                anyhow::bail!("{errors} lint error(s) found");
+            }
         }
         Some(Action::Share { notes, output }) => {
             let mut s = flowstate_application::Service::open(&path)?;

@@ -7,8 +7,10 @@ use std::{
 };
 
 thread_local! {
-    /// Screen tops of the headings drawn inside `heading_positions`.
+    /// Screen tops of the headings drawn inside `heading_positions` / `layout_positions`.
     static HEADING_TOPS: RefCell<Option<Vec<(usize, f32)>>> = const { RefCell::new(None) };
+    /// Screen tops of every outermost block drawn inside `layout_positions`: (source_line, top).
+    static BLOCK_ANCHORS: RefCell<Option<Vec<(usize, f32)>>> = const { RefCell::new(None) };
     /// How many `Document::show` calls are running, so nested documents aren't counted.
     static SHOWING: Cell<u32> = const { Cell::new(0) };
 }
@@ -22,6 +24,25 @@ pub fn heading_positions<R>(draw: impl FnOnce() -> R) -> (R, Vec<(usize, f32)>) 
         .with(|tops| tops.borrow_mut().take())
         .unwrap_or_default();
     (result, tops)
+}
+
+pub struct LayoutPositions {
+    pub headings: Vec<(usize, f32)>,
+    pub blocks: Vec<(usize, f32)>,
+}
+
+/// Runs `draw` and returns both heading positions and per-block `(source_line, screen_top)` anchors.
+pub fn layout_positions<R>(draw: impl FnOnce() -> R) -> (R, LayoutPositions) {
+    HEADING_TOPS.with(|tops| *tops.borrow_mut() = Some(Vec::new()));
+    BLOCK_ANCHORS.with(|anchors| *anchors.borrow_mut() = Some(Vec::new()));
+    let result = draw();
+    let headings = HEADING_TOPS
+        .with(|tops| tops.borrow_mut().take())
+        .unwrap_or_default();
+    let blocks = BLOCK_ANCHORS
+        .with(|anchors| anchors.borrow_mut().take())
+        .unwrap_or_default();
+    (result, LayoutPositions { headings, blocks })
 }
 
 /// Marks one running `Document::show` for as long as it lives.
@@ -110,6 +131,8 @@ impl Marker {
 #[derive(Default, Debug)]
 pub struct Document {
     blocks: Vec<Block>,
+    /// Original 0-based Markdown source line where each block starts.
+    block_lines: Vec<usize>,
     /// Step-check findings for display equations, by block index.
     checks: std::collections::HashMap<usize, Vec<crate::checker::Finding>>,
 }
@@ -117,6 +140,13 @@ pub struct Document {
 #[derive(Default)]
 struct Build {
     document: Document,
+    line_starts: Vec<usize>,
+    line_map: Option<Vec<usize>>,
+    block_start: Option<usize>,
+    heading_start: usize,
+    code_start: usize,
+    table_start: usize,
+    quote_start: usize,
     line: Vec<Ink>,
     heading: Option<u8>,
     code: Option<(String, String)>,
@@ -136,6 +166,21 @@ struct Build {
     video_tag_open: bool,
 }
 impl Build {
+    fn byte_to_orig_line(&self, byte: usize) -> usize {
+        let norm_line = self
+            .line_starts
+            .partition_point(|&start| start <= byte)
+            .saturating_sub(1);
+        self.line_map
+            .as_ref()
+            .and_then(|map| map.get(norm_line).copied())
+            .unwrap_or(norm_line)
+    }
+    fn push_block(&mut self, block: Block, start_byte: usize) {
+        let line = self.byte_to_orig_line(start_byte);
+        self.document.blocks.push(block);
+        self.document.block_lines.push(line);
+    }
     fn text(&mut self, value: &str, code: bool) {
         if let Some((_, alt)) = &mut self.image {
             alt.push_str(value);
@@ -199,18 +244,26 @@ impl Build {
                 line,
             }
         };
-        self.document.blocks.push(block);
+        let start_byte = self.block_start.take().unwrap_or(self.quote_start);
+        self.push_block(block, start_byte);
     }
-    fn consume(&mut self, event: Event<'_>) {
+    fn consume(&mut self, event: Event<'_>, range: std::ops::Range<usize>) {
         match event {
             Event::Start(tag) => match tag {
                 Tag::FootnoteDefinition(name) => {
                     self.paragraph();
+                    self.block_start = Some(range.start);
                     self.text(&format!("[{name}]  "), false);
+                }
+                Tag::Paragraph => {
+                    if self.block_start.is_none() {
+                        self.block_start = Some(range.start);
+                    }
                 }
                 Tag::Heading { level, .. } => {
                     self.paragraph();
                     self.heading = Some(level as u8);
+                    self.heading_start = range.start;
                 }
                 Tag::CodeBlock(kind) => {
                     self.paragraph();
@@ -219,12 +272,15 @@ impl Build {
                         _ => String::new(),
                     };
                     self.code = Some((label, String::new()));
+                    self.code_start = range.start;
                 }
                 Tag::Emphasis => self.emph += 1,
                 Tag::Strong => self.strong += 1,
                 Tag::Strikethrough => self.strike += 1,
                 Tag::BlockQuote(kind) => {
                     self.paragraph();
+                    self.quote_start = range.start;
+                    self.block_start = Some(range.start);
                     self.quotes.push(kind);
                 }
                 Tag::List(start) => {
@@ -234,6 +290,7 @@ impl Build {
                 }
                 Tag::Item => {
                     self.paragraph();
+                    self.block_start = Some(range.start);
                     self.item = Some(match self.lists.last_mut() {
                         Some(Some(index)) => {
                             let marker = Marker::Number(*index);
@@ -246,6 +303,7 @@ impl Build {
                 Tag::Table(_) => {
                     self.paragraph();
                     self.table = Some(Vec::new());
+                    self.table_start = range.start;
                 }
                 Tag::Link {
                     link_type,
@@ -283,26 +341,31 @@ impl Build {
                             Ink::Picture { alt, .. } => alt,
                         })
                         .collect::<String>();
-                    self.document.blocks.push(Block::Heading {
-                        title,
-                        level: self.heading.take().unwrap_or(2),
-                        end: 0,
-                    });
+                    let start = self.heading_start;
+                    let level = self.heading.take().unwrap_or(2);
+                    self.push_block(
+                        Block::Heading {
+                            title,
+                            level,
+                            end: 0,
+                        },
+                        start,
+                    );
                 }
                 TagEnd::CodeBlock => {
                     if let Some((language, mut text)) = self.code.take() {
                         if text.ends_with('\n') {
                             text.pop();
                         }
-                        self.document.blocks.push(Block::Code { language, text });
+                        let start = self.code_start;
+                        self.push_block(Block::Code { language, text }, start);
                     }
                 }
                 TagEnd::BlockQuote(_) => {
                     self.paragraph();
                     if let Some((kind, title)) = self.callout.take() {
-                        self.document
-                            .blocks
-                            .push(Block::Quote(Some(kind), title, Vec::new()));
+                        let start = self.quote_start;
+                        self.push_block(Block::Quote(Some(kind), title, Vec::new()), start);
                     }
                     self.quotes.pop();
                 }
@@ -328,7 +391,8 @@ impl Build {
                 }
                 TagEnd::Table => {
                     if let Some(table) = self.table.take() {
-                        self.document.blocks.push(Block::Table(table));
+                        let start = self.table_start;
+                        self.push_block(Block::Table(table), start);
                     }
                 }
                 _ => {}
@@ -336,20 +400,38 @@ impl Build {
             Event::Html(value) | Event::InlineHtml(value) => {
                 if let Some(source) = video_source(&value) {
                     self.paragraph();
-                    self.document.blocks.push(Block::Video(source.to_owned()));
+                    self.push_block(Block::Video(source.to_owned()), range.start);
                     self.video_tag_open = !value.to_ascii_lowercase().contains("</video>");
                 } else if self.video_tag_open && value.trim().eq_ignore_ascii_case("</video>") {
                     self.video_tag_open = false;
                 } else {
+                    if self.block_start.is_none() {
+                        self.block_start = Some(range.start);
+                    }
                     self.text(&value, false);
                 }
             }
-            Event::Text(value) => self.text(&value, false),
-            Event::Code(value) => self.text(&value, true),
-            Event::InlineMath(value) => self.line.push(Ink::Math(value.into_string())),
+            Event::Text(value) => {
+                if self.block_start.is_none() {
+                    self.block_start = Some(range.start);
+                }
+                self.text(&value, false);
+            }
+            Event::Code(value) => {
+                if self.block_start.is_none() {
+                    self.block_start = Some(range.start);
+                }
+                self.text(&value, true);
+            }
+            Event::InlineMath(value) => {
+                if self.block_start.is_none() {
+                    self.block_start = Some(range.start);
+                }
+                self.line.push(Ink::Math(value.into_string()));
+            }
             Event::DisplayMath(value) => {
                 self.paragraph();
-                self.document.blocks.push(Block::Math(value.into_string()));
+                self.push_block(Block::Math(value.into_string()), range.start);
             }
             Event::SoftBreak => {
                 if !self.quotes.is_empty()
@@ -366,7 +448,7 @@ impl Build {
             Event::HardBreak => self.text("\n", false),
             Event::Rule => {
                 self.paragraph();
-                self.document.blocks.push(Block::Rule);
+                self.push_block(Block::Rule, range.start);
             }
             Event::TaskListMarker(checked) => {
                 if self.item.is_some() {
@@ -534,12 +616,24 @@ impl Document {
         let mut builder = Build::default();
         // Bare CircuiTikZ environments preview like fenced circuit blocks, and `\[ \]` and
         // `\( \)` math like `$$` and `$`.
-        let source = crate::circuit::fence_environments(source);
-        let source = crate::math::normalize_delimiters(&source);
-        for event in markdown(&source) {
-            builder.consume(event);
+        let (fenced, line_map) = crate::circuit::fence_environments_with_map(source);
+        let source = crate::math::normalize_delimiters(&fenced);
+        let mut line_starts = vec![0usize];
+        for (idx, b) in source.bytes().enumerate() {
+            if b == b'\n' {
+                line_starts.push(idx + 1);
+            }
+        }
+        builder.line_starts = line_starts;
+        builder.line_map = line_map;
+        for (event, range) in markdown(&source).into_offset_iter() {
+            builder.consume(event, range);
         }
         builder.paragraph();
+        debug_assert_eq!(
+            builder.document.blocks.len(),
+            builder.document.block_lines.len()
+        );
         let mut stack = Vec::<(usize, u8)>::new();
         let count = builder.document.blocks.len();
         for index in 0..count {
@@ -682,6 +776,32 @@ impl Document {
                 _ => None,
             })
     }
+    pub fn circuit_block_index_for_text(&self, body: &str) -> Option<usize> {
+        let needle = body.trim();
+        self.blocks.iter().enumerate().find_map(|(i, block)| {
+            if let Block::Code { language, text } = block
+                && (crate::circuit::is_circuit(language, text)
+                    || matches!(language.as_str(), "tikz" | "tikzpicture"))
+                && text.trim() == needle
+            {
+                Some(i)
+            } else {
+                None
+            }
+        })
+    }
+    pub fn last_circuit_block(&self) -> Option<(usize, String)> {
+        self.blocks.iter().enumerate().rev().find_map(|(i, block)| {
+            if let Block::Code { language, text } = block
+                && (crate::circuit::is_circuit(language, text)
+                    || matches!(language.as_str(), "tikz" | "tikzpicture"))
+            {
+                Some((i, text.clone()))
+            } else {
+                None
+            }
+        })
+    }
     pub fn show(
         &self,
         ui: &mut egui::Ui,
@@ -690,6 +810,17 @@ impl Document {
         reader: bool,
         highlight: bool,
     ) -> Option<String> {
+        self.show_with_circuit(ui, collapsed, jump, reader, highlight, None)
+    }
+    pub fn show_with_circuit(
+        &self,
+        ui: &mut egui::Ui,
+        collapsed: &mut std::collections::HashSet<usize>,
+        jump: Option<usize>,
+        reader: bool,
+        highlight: bool,
+        mut circuit_host: Option<&mut crate::circuit_canvas::InlineHost<'_>>,
+    ) -> Option<String> {
         let (_showing, outermost) = Showing::start();
         let mut target = None;
         let mut index = 0;
@@ -697,6 +828,16 @@ impl Document {
         let mut tone = 0;
         let mut section = None;
         while let Some(block) = self.blocks.get(index) {
+            if outermost {
+                let top = ui.cursor().top();
+                if let Some(&line) = self.block_lines.get(index) {
+                    BLOCK_ANCHORS.with(|anchors| {
+                        if let Some(anchors) = anchors.borrow_mut().as_mut() {
+                            anchors.push((line, top));
+                        }
+                    });
+                }
+            }
             match block {
                 Block::Heading { title, level, end } => {
                     let within = jump.is_some_and(|section| (index..*end).contains(&section));
@@ -891,73 +1032,156 @@ impl Document {
                 }
                 Block::Code { language, text } => {
                     use crate::graphics::Kind;
-                    let [r, g, b, _] = ui.visuals().text_color().to_array();
-                    let [pr, pg, pb, _] = ui.visuals().panel_fill.to_array();
-                    let (ink, paper) = ([r, g, b], [pr, pg, pb]);
-                    let schemdraw = crate::schemdraw::is_schemdraw(language, text);
-                    let kind = match language.as_str() {
-                        "mermaid" => Some(Kind::Mermaid),
-                        "dbml" => Some(Kind::Dbml),
-                        "svg" => Some(Kind::Svg),
-                        _ if crate::wavedrom::is_wavedrom(language) => {
-                            Some(Kind::WaveDrom { ink, paper })
-                        }
-                        _ if schemdraw => Some(Kind::Schemdraw { ink, paper }),
-                        _ if crate::circuit::is_circuit(language, text) => {
-                            Some(Kind::Circuit { ink, paper })
-                        }
-                        _ => None,
+                    let is_circuit = crate::circuit::is_circuit(language, text);
+                    let is_tikz = matches!(language.as_str(), "tikz" | "tikzpicture");
+                    let is_circuit_editable = is_circuit || is_tikz;
+                    let diagram_kind = if is_tikz {
+                        flowstate_domain::circuitikz::DiagramKind::Tikz
+                    } else {
+                        flowstate_domain::circuitikz::DiagramKind::Circuitikz
                     };
-                    // A finished "Render with Python" replaces the built-in preview.
-                    let python = schemdraw
-                        .then(|| crate::schemdraw::rendered(ui.ctx(), text))
-                        .flatten();
-                    match (python, kind) {
-                        (Some(Ok(svg)), _) => crate::graphics::show(ui, Kind::Svg, &svg),
-                        (python, Some(kind)) => {
-                            if let Some(Err(error)) = python {
-                                ui.label(
-                                    RichText::new(format!("Python render failed: {error}"))
-                                        .small()
-                                        .color(ui.visuals().error_fg_color),
-                                );
-                            }
-                            crate::graphics::show(ui, kind, text);
+
+                    if reader
+                        && is_circuit_editable
+                        && circuit_host
+                            .as_deref()
+                            .is_some_and(|host| host.is_active_block(index))
+                    {
+                        if let Some(host) = circuit_host.as_deref_mut() {
+                            crate::circuit_canvas::show_inline_editor(
+                                ui,
+                                host.state,
+                                &mut host.outcome,
+                            );
                         }
-                        _ => {}
-                    }
-                    egui::Frame::new()
-                        .inner_margin(12)
-                        .fill(ui.visuals().faint_bg_color)
-                        .corner_radius(4)
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.horizontal(|ui| {
-                                if !language.is_empty() {
-                                    ui.label(RichText::new(language).small().weak());
+                    } else {
+                        let [r, g, b, _] = ui.visuals().text_color().to_array();
+                        let [pr, pg, pb, _] = ui.visuals().panel_fill.to_array();
+                        let (ink, paper) = ([r, g, b], [pr, pg, pb]);
+                        let schemdraw = crate::schemdraw::is_schemdraw(language, text);
+                        let kind = match language.as_str() {
+                            "mermaid" => Some(Kind::Mermaid),
+                            "dbml" => Some(Kind::Dbml),
+                            "svg" => Some(Kind::Svg),
+                            _ if crate::wavedrom::is_wavedrom(language) => {
+                                Some(Kind::WaveDrom { ink, paper })
+                            }
+                            _ if schemdraw => Some(Kind::Schemdraw { ink, paper }),
+                            _ if is_circuit => Some(Kind::Circuit { ink, paper }),
+                            _ => None,
+                        };
+                        let interactive = reader
+                            && is_circuit_editable
+                            && circuit_host
+                                .as_deref()
+                                .is_some_and(|host| !host.annotations_editing);
+                        // A finished "Render with Python" replaces the built-in preview.
+                        let python = schemdraw
+                            .then(|| crate::schemdraw::rendered(ui.ctx(), text))
+                            .flatten();
+                        match (python, kind) {
+                            (Some(Ok(svg)), _) => crate::graphics::show(ui, Kind::Svg, &svg),
+                            (python, Some(kind)) => {
+                                if let Some(Err(error)) = python {
+                                    ui.label(
+                                        RichText::new(format!("Python render failed: {error}"))
+                                            .small()
+                                            .color(ui.visuals().error_fg_color),
+                                    );
                                 }
-                                if ui.small_button("Copy").clicked() {
-                                    ui.ctx().copy_text(text.clone());
+                                if interactive && matches!(kind, Kind::Circuit { .. }) {
+                                    if let Some(resp) =
+                                        crate::graphics::show_clickable(ui, kind, text)
+                                    {
+                                        let resp = resp
+                                            .on_hover_text("Double-click to edit on canvas")
+                                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                                        if resp.double_clicked()
+                                            && let Some(host) = circuit_host.as_deref_mut()
+                                        {
+                                            host.outcome.open_block =
+                                                Some((index, diagram_kind, text.clone()));
+                                        }
+                                    }
+                                } else {
+                                    crate::graphics::show(ui, kind, text);
                                 }
-                                if reader {
-                                    crate::cells::controls(ui, language, text);
-                                    if schemdraw {
-                                        crate::schemdraw::controls(ui, text);
+                            }
+                            (None, None) if interactive && is_tikz => {
+                                let palette =
+                                    crate::circuit_canvas::svg_palette_from_visuals(ui.visuals());
+                                if let Ok(svg) =
+                                    flowstate_domain::circuitikz::CircuitDiagram::parse(
+                                        diagram_kind,
+                                        text,
+                                    )
+                                    .to_svg_with_palette(&palette)
+                                    && let Some(resp) =
+                                        crate::graphics::show_clickable(ui, Kind::Svg, &svg)
+                                {
+                                    let resp = resp
+                                        .on_hover_text("Double-click to edit on canvas")
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                                    if resp.double_clicked()
+                                        && let Some(host) = circuit_host.as_deref_mut()
+                                    {
+                                        host.outcome.open_block =
+                                            Some((index, diagram_kind, text.clone()));
                                     }
                                 }
-                            });
-                            egui::ScrollArea::horizontal()
-                                .id_salt(("reading-code", index))
-                                .show(ui, |ui| {
-                                    ui.add(
-                                        egui::Label::new(crate::syntax::job(ui, language, text))
+                            }
+                            _ => {}
+                        }
+                        let mut copy_clicked = false;
+                        let code_frame = egui::Frame::new()
+                            .inner_margin(12)
+                            .fill(ui.visuals().faint_bg_color)
+                            .corner_radius(4)
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    if !language.is_empty() {
+                                        ui.label(RichText::new(language).small().weak());
+                                    }
+                                    if ui.small_button("Copy").clicked() {
+                                        copy_clicked = true;
+                                        ui.ctx().copy_text(text.clone());
+                                    }
+                                    if reader {
+                                        crate::cells::controls(ui, language, text);
+                                        if schemdraw {
+                                            crate::schemdraw::controls(ui, text);
+                                        }
+                                    }
+                                });
+                                egui::ScrollArea::horizontal()
+                                    .id_salt(("reading-code", index))
+                                    .show(ui, |ui| {
+                                        ui.add(
+                                            egui::Label::new(crate::syntax::job(
+                                                ui, language, text,
+                                            ))
                                             .extend()
                                             .selectable(true),
-                                    );
-                                });
-                        });
-                    if reader {
-                        crate::cells::output(ui, language, text);
+                                        );
+                                    });
+                            });
+                        if interactive
+                            && !copy_clicked
+                            && ui.input(|i| {
+                                i.pointer
+                                    .button_double_clicked(egui::PointerButton::Primary)
+                                    && i.pointer
+                                        .interact_pos()
+                                        .is_some_and(|p| code_frame.response.rect.contains(p))
+                            })
+                            && let Some(host) = circuit_host.as_deref_mut()
+                        {
+                            host.outcome.open_block = Some((index, diagram_kind, text.clone()));
+                        }
+                        if reader {
+                            crate::cells::output(ui, language, text);
+                        }
                     }
                 }
                 Block::Math(value) => {

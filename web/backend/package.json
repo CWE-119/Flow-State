@@ -1,7 +1,6 @@
 {
-  "name": "flowstate-backend",
+  "name": "focus-flow-backend",
   "version": "1.2.0",
-  "license": "AGPL-3.0-or-later",
   "main": "index.js",
   "scripts": {
     "dev": "node index.js",

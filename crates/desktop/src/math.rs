@@ -2,7 +2,8 @@
 use eframe::egui::{self, Color32, ColorImage};
 use ratex_types::{color::Color, math_style::MathStyle};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
+    hash::{Hash, Hasher},
     sync::{Arc, Mutex},
     time::Instant,
 };
@@ -19,9 +20,18 @@ struct Entry {
 }
 #[derive(Default)]
 struct Cache {
-    entries: HashMap<Formula, Entry>,
+    entries: HashMap<u64, Entry>,
     in_flight: usize,
-    active: std::collections::HashSet<Formula>,
+    active: HashSet<u64>,
+}
+
+fn formula_key(source: &str, display: bool, color: Color32) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    source.len().hash(&mut h);
+    source.hash(&mut h);
+    display.hash(&mut h);
+    color.hash(&mut h);
+    h.finish()
 }
 
 fn render(formula: &Formula) -> anyhow::Result<ColorImage> {
@@ -93,11 +103,8 @@ pub fn show_fitted(
     display: bool,
     max: Option<egui::Vec2>,
 ) -> Option<String> {
-    let formula = Formula {
-        source: source.into(),
-        display,
-        color: ui.visuals().text_color(),
-    };
+    let color = ui.visuals().text_color();
+    let key = formula_key(source, display, color);
     let ctx = ui.ctx().clone();
     let cache: Arc<Mutex<Cache>> = ctx.data_mut(|data| {
         data.get_temp_mut_or_default::<Arc<Mutex<Cache>>>(egui::Id::new("document-equation-cache"))
@@ -106,30 +113,35 @@ pub fn show_fitted(
     let mut cached = None;
     let mut request = false;
     if let Ok(mut state) = cache.lock() {
-        if let Some(entry) = state.entries.get_mut(&formula) {
+        if let Some(entry) = state.entries.get_mut(&key) {
             entry.accessed = Instant::now();
             cached = Some(entry.image.clone());
         } else if state.in_flight < 2
-            && !state.active.contains(&formula)
+            && !state.active.contains(&key)
             && ui
                 .clip_rect()
                 .expand(80.)
                 .y_range()
                 .contains(ui.next_widget_position().y)
         {
-            state.active.insert(formula.clone());
+            state.active.insert(key);
             state.in_flight += 1;
             request = true;
         }
     }
     if request {
+        let formula = Formula {
+            source: source.into(),
+            display,
+            color,
+        };
         std::thread::spawn(move || {
             let result = render(&formula)
                 .map(|pixels| ctx.load_texture("equation", pixels, egui::TextureOptions::LINEAR))
                 .map_err(|e| e.to_string());
             if let Ok(mut state) = cache.lock() {
                 state.in_flight -= 1;
-                state.active.remove(&formula);
+                state.active.remove(&key);
                 let mut bytes = result.as_ref().ok().map_or(0, |tex| tex.byte_size());
                 bytes += state
                     .entries
@@ -142,7 +154,7 @@ pub fn show_fitted(
                         .entries
                         .iter()
                         .min_by_key(|(_, entry)| entry.accessed)
-                        .map(|(key, _)| key.clone())
+                        .map(|(&k, _)| k)
                     else {
                         break;
                     };
@@ -151,7 +163,7 @@ pub fn show_fitted(
                     }
                 }
                 state.entries.insert(
-                    formula,
+                    key,
                     Entry {
                         image: result,
                         accessed: Instant::now(),

@@ -122,6 +122,9 @@ pub struct App {
     pub background_rx: mpsc::Receiver<Background>,
     pub command_palette: crate::shortcuts::CommandPalette,
     pub dashboard: crate::dashboard::Dashboard,
+    pub linter: crate::linter::LinterUi,
+    pub workspace_rev: u64,
+    pub editor_rev: u64,
     pub font_size: f32,
 }
 pub enum Background {
@@ -236,6 +239,9 @@ impl App {
             background_rx,
             command_palette: Default::default(),
             dashboard: Default::default(),
+            linter: crate::linter::LinterUi::default(),
+            workspace_rev: 0,
+            editor_rev: 0,
             font_size: 16.,
         };
         app.send(Command::GetSetting("ai.providers".into()));
@@ -253,6 +259,7 @@ impl App {
         app.send(Command::GetSetting(crate::settings::FONT_SETTING.into()));
         app.send(Command::GetSetting(crate::vim::SETTING.into()));
         app.send(Command::GetSetting("ui.updates.auto".into()));
+        app.send(Command::GetSetting("ui.linter.disabled".into()));
         app
     }
     pub fn send(&self, command: Command) {
@@ -266,6 +273,7 @@ impl App {
     }
     pub fn changed(&mut self) {
         self.reader.invalidate();
+        self.editor_rev = self.editor_rev.wrapping_add(1);
         self.last_edit = Instant::now();
         self.autosave_blocked = false;
     }
@@ -315,6 +323,7 @@ impl App {
         self.assistant.selection.clear();
         self.versions.clear();
         self.versions_open = false;
+        self.editor_rev = self.editor_rev.wrapping_add(1);
     }
 
     pub fn open_note_in_folder(&mut self, id: i64, folder: Option<i64>) {
@@ -339,10 +348,14 @@ impl App {
         } else {
             return;
         }
+        let jump_here = self
+            .linter
+            .pending_jump
+            .is_some_and(|(target, _, _)| target == id || (target == 0 && id == 0));
         self.assistant.selection.clear();
         self.has_editor = true;
-        self.focus_title = id == 0;
-        self.reader.reset(id == 0);
+        self.focus_title = id == 0 && !jump_here;
+        self.reader.reset(id == 0 || jump_here);
         self.explorer.close_drawer();
         self.explorer.reveal(self.editor.folder_id);
         if id != 0 {
@@ -398,6 +411,8 @@ impl App {
                         self.reader.invalidate();
                     }
                     self.workspace = w;
+                    self.workspace_rev = self.workspace_rev.wrapping_add(1);
+                    self.linter.invalidate();
                     self.reconcile_task_selection();
                 }
                 Event::StudyWeek { request, result } => self.learning.week.receive(request, result),
@@ -436,6 +451,7 @@ impl App {
                     self.editor.last_viewed_at = note.last_viewed_at.clone();
                     self.baseline = note;
                     self.saving = false;
+                    self.workspace_rev = self.workspace_rev.wrapping_add(1);
                     self.info("Saved locally");
                     if unchanged && self.close_after_save && !self.board_dirty {
                         self.allow_close = true;
@@ -620,6 +636,9 @@ impl App {
                         }
                         if key == "ui.updates.auto" {
                             self.updates.automatic = value == "true";
+                        }
+                        if key == "ui.linter.disabled" {
+                            self.linter.restore_disabled(&value);
                         }
                         if key == "ai.providers" {
                             match serde_json::from_str(&value) {
@@ -915,6 +934,7 @@ impl eframe::App for App {
         let reading_focus = self.page == Page::Notes && self.has_editor && self.reader.focus_mode;
         if !reading_focus {
             self.workspace_header(ctx);
+            self.problems_panel(ctx);
         }
         self.poll_connections(ctx);
         self.poll_updates(ctx);

@@ -192,7 +192,7 @@ Open the templates from the Notes landing page or **Note → New from template**
 
 ### Circuits (CircuiTikZ)
 
-Write a circuit in a ```` ```circuitikz ```` block, or paste a bare `\begin{circuitikz} … \end{circuitikz}` environment into a note. Flow State draws it natively, without a TeX installation. Component labels such as `$R_1$` render as LaTeX. The **∑** LaTeX dropdown has a **Circuits (CircuiTikZ)** submenu with nine starting circuits: a voltage divider, RC low-pass, RLC series, inverting amplifier, LED with resistor, switch and lamp, NPN common emitter, meters, and a logic gate. Search in the dropdown also finds them.
+Write a circuit in a ```` ```circuitikz ```` block, or paste a bare `\begin{circuitikz} … \end{circuitikz}` environment into a note. Flow State draws it natively on the active app background, without a TeX installation. Double-click the rendered circuit or its code block in Preview to turn that diagram area into an interactive inline visual canvas (drag/place passive parts, sources, logic gates, nodes, and TikZ primitives, inspect labels, undo/redo, and export SVG/PNG/LaTeX without leaving the note). Component labels such as `$R_1$` render as LaTeX. The **∑** LaTeX dropdown has a **Circuits (CircuiTikZ)** submenu with nine starting circuits: a voltage divider, RC low-pass, RLC series, inverting amplifier, LED with resistor, switch and lamp, NPN common emitter, meters, and a logic gate. Search in the dropdown also finds them.
 
 The renderer understands the common `to[…]` bipoles (resistors, capacitors, inductors, sources, diodes, LEDs, switches, lamps, fuses, meters), `node[…]` shapes (grounds, supply rails, op amps, BJTs, MOSFETs, logic gates) and their anchors, poles such as `*-o`, `coordinate`, `($(a)!0.5!(b)$)` calculations, `-|` and `|-` paths, and `l=`, `a=`, `v=` and `i=` annotations with units. A part it does not know is drawn as a labelled box. **Note → Export → LaTeX** keeps each circuit as a real `circuitikz` environment and adds `\usepackage{circuitikz}` only when a note has circuits. [CircuiTikZ manual](https://ctan.org/pkg/circuitikz)
 
@@ -202,7 +202,11 @@ A ```` ```wavedrom ```` block draws a [WaveDrom](https://wavedrom.com/tutorial.h
 
 A ```` ```schemdraw ```` block, or a `python` block that imports schemdraw, previews a [Schemdraw](https://schemdraw.readthedocs.io) circuit without running Python. Flow State reads the common subset: `with schemdraw.Drawing() as d:` or `d += …`, element directions and lengths, `.at()`, `.to()`, `.tox()`, `.toy()`, labels (including `['+', '$v$', '-']` voltages and current labels), dots, `d.push()` and `d.pop()`, named elements and their anchors, op amps, transistors, logic gates, `for` loops and f-strings. Lines it can't read are listed under the drawing. **Render with Python** runs the block with your `python3` and the schemdraw package (installed with `python3 -m pip install schemdraw`) and shows that drawing instead; **Built-in preview** switches back. Nothing runs until you click, and a run stops after 20 seconds. **Note → Export → LaTeX** turns Schemdraw blocks into `circuitikz` figures.
 
-A ```` ```svg ```` block shows its SVG drawing on a white background. Images and fonts from files or the web are not loaded.
+A ```` ```svg ```` block shows its SVG drawing on the active app background. Images and fonts from files or the web are not loaded.
+
+### Built-in Linter & Problems Panel
+
+Press **Ctrl/Cmd+Shift+M** or click the header diagnostic badge to open the **Problems** panel. Flow State runs deterministic offline linting across Markdown structure, LaTeX math (validated with RaTeX), TikZ & CircuiTikZ semantics/connectivity, fenced code blocks (JSON, DBML, Mermaid, language tags), broken `[[wiki links]]` & footnotes, knowledge hygiene, and accessibility. Click any diagnostic to jump directly to its line in Edit mode, toggle individual rules, or run the linter headlessly via `cargo run -p flowstate-desktop -- --db /path/to/workspace.db lint`.
 
 **Insert** in the Edit toolbar has a starting example for each of these blocks.
 

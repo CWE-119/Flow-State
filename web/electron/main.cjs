@@ -5,18 +5,6 @@ const { spawn } = require('child_process');
 const { autoUpdater } = require('electron-updater');
 const { randomBytes } = require('node:crypto');
 
-// Keep using the existing workspace after a product name change.
-const currentUserData = app.getPath('userData');
-if (!fs.existsSync(currentUserData)) {
-  for (const previousName of ['FlowState', 'FocusFlow']) {
-    const previousUserData = path.join(app.getPath('appData'), previousName);
-    if (fs.existsSync(previousUserData)) {
-      app.setPath('userData', previousUserData);
-      break;
-    }
-  }
-}
-
 const PORT = 3000;
 const API_PORT = 5000;
 const localApiToken = randomBytes(32).toString('hex');

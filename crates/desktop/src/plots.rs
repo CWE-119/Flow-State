@@ -102,6 +102,8 @@ struct State {
     /// Yaw, pitch and zoom of a 3D view.
     orbit: Option<(f32, f32, f32)>,
     image: Option<(u64, egui::TextureHandle, Vec2)>,
+    raster: crate::cad::view::Buffers,
+    interacting_until: Option<std::time::Instant>,
 }
 
 struct Plot {
@@ -1010,26 +1012,55 @@ fn surface(ui: &mut egui::Ui, figure: &Figure, state: &mut State, key: u64) {
     let size = Vec2::new(width, (width * 0.6).clamp(240., 420.));
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
     let (mut yaw, mut pitch, mut zoom) = state.orbit.unwrap_or((32., 28., 1.));
+    let mut interacted = false;
     if response.dragged() {
         let delta = response.drag_delta();
-        yaw -= delta.x * 0.5;
-        pitch = (pitch + delta.y * 0.5).clamp(-89., 89.);
-        state.orbit = Some((yaw, pitch, zoom));
+        if delta != Vec2::ZERO {
+            yaw -= delta.x * 0.5;
+            pitch = (pitch + delta.y * 0.5).clamp(-89., 89.);
+            state.orbit = Some((yaw, pitch, zoom));
+            interacted = true;
+        }
     }
     if response.hovered() {
         let change = ui.input(|input| input.zoom_delta());
         if (change - 1.).abs() > 1e-4 {
             zoom = (zoom * change).clamp(0.3, 6.);
             state.orbit = Some((yaw, pitch, zoom));
+            interacted = true;
         }
     }
     if response.double_clicked() {
         state.orbit = None;
         (yaw, pitch, zoom) = (32., 28., 1.);
     }
+    if interacted || state.playing.iter().any(|&p| p) {
+        state.interacting_until =
+            Some(std::time::Instant::now() + std::time::Duration::from_millis(140));
+    }
+    let interactive = match state.interacting_until {
+        Some(until) => {
+            let now = std::time::Instant::now();
+            if now < until {
+                ui.ctx().request_repaint_after(
+                    until.saturating_duration_since(now) + std::time::Duration::from_millis(10),
+                );
+                true
+            } else {
+                state.interacting_until = None;
+                false
+            }
+        }
+        None => false,
+    };
     let visuals = ui.visuals();
     ui.painter().rect_filled(rect, 6., visuals.faint_bg_color);
     let pixels = ui.ctx().pixels_per_point();
+    let quality = if interactive {
+        view::Quality::Interactive
+    } else {
+        view::Quality::Sharp
+    };
     let mut hasher = std::hash::DefaultHasher::new();
     (
         key,
@@ -1037,6 +1068,7 @@ fn surface(ui: &mut egui::Ui, figure: &Figure, state: &mut State, key: u64) {
         pitch.to_bits(),
         zoom.to_bits(),
         (width * pixels) as u32,
+        quality,
     )
         .hash(&mut hasher);
     for value in &state.values {
@@ -1045,7 +1077,7 @@ fn surface(ui: &mut egui::Ui, figure: &Figure, state: &mut State, key: u64) {
     let image_key = hasher.finish();
     if state.image.as_ref().is_none_or(|(k, _, _)| *k != image_key) && ui.is_rect_visible(rect) {
         let color = COLORS[0];
-        let (image, _) = view::render(
+        let (image, _) = view::render_into(
             &prepared.mesh,
             view::View::Orbit { yaw, pitch, zoom },
             (size.x * pixels) as usize,
@@ -1056,11 +1088,22 @@ fn surface(ui: &mut egui::Ui, figure: &Figure, state: &mut State, key: u64) {
                 edge: [40, 70, 100],
                 background: None,
             },
+            quality,
+            &mut state.raster,
         );
-        let texture = ui
-            .ctx()
-            .load_texture("plot-surface", image, egui::TextureOptions::LINEAR);
-        state.image = Some((image_key, texture, size));
+        match &mut state.image {
+            Some((old_key, texture, old_size)) => {
+                texture.set(image, egui::TextureOptions::LINEAR);
+                *old_key = image_key;
+                *old_size = size;
+            }
+            None => {
+                let texture =
+                    ui.ctx()
+                        .load_texture("plot-surface", image, egui::TextureOptions::LINEAR);
+                state.image = Some((image_key, texture, size));
+            }
+        }
     }
     if let Some((cached_key, texture, image_size)) = &state.image
         && *cached_key == image_key

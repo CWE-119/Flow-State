@@ -28,19 +28,19 @@ dist_electron-trash-*/
 *.db
 
 # Backend
-backend/node_modules
-backend/.env
-backend/.env.local
-backend/dist
-backend/*.db
-backend/*.sqlite
-backend/*.sqlite3
-backend/*.db-shm
-backend/*.db-wal
-backend/*.sqlite-shm
-backend/*.sqlite-wal
-backend/*.sqlite3-shm
-backend/*.sqlite3-wal
+web/backend/node_modules
+web/backend/.env
+web/backend/.env.local
+web/backend/dist
+web/backend/*.db
+web/backend/*.sqlite
+web/backend/*.sqlite3
+web/backend/*.db-shm
+web/backend/*.db-wal
+web/backend/*.sqlite-shm
+web/backend/*.sqlite-wal
+web/backend/*.sqlite3-shm
+web/backend/*.sqlite3-wal
 *.integrations.key
 *.calendar.key
 *.native-backups/

@@ -1,8 +1,10 @@
 //! UI-independent workspace models and invariants.
 pub mod canvas;
+pub mod circuitikz;
 pub mod citations;
 pub mod coach;
 pub mod diagrams;
+pub mod linter;
 pub mod study;
 use anyhow::{Result, ensure};
 use chrono::{DateTime, Duration, Utc};

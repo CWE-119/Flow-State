@@ -9,7 +9,7 @@ const { createContinuityService, seal, unseal } = require('../continuity.cjs');
 const { refreshGoogleToken } = require('../google-token.cjs');
 
 async function fixture() {
-  const directory = mkdtempSync(path.join(tmpdir(), 'flowstate-study-test-'));
+  const directory = mkdtempSync(path.join(tmpdir(), 'focusflow-study-test-'));
   const filename = path.join(directory, 'test.db');
   const database = openDatabase(filename);
   const schema = readFileSync(path.join(__dirname, '../index.js'), 'utf8').match(/const initSQL = `([\s\S]*?)`;/)[1];

@@ -4,7 +4,8 @@ import { existsSync, readFileSync } from "node:fs";
 const EXPECTED_GITHUB_OWNER = "CWE-119";
 const EXPECTED_GITHUB_REPO = "focus-flow-dashboard";
 const EXPECTED_REPOSITORY_URL = `https://github.com/${EXPECTED_GITHUB_OWNER}/${EXPECTED_GITHUB_REPO}.git`;
-const WINDOWS_RELEASE_WORKFLOW = ".github/workflows/release-windows.yml";
+// The web app lives in web/; the workflow stays at the repository root.
+const WINDOWS_RELEASE_WORKFLOW = "../.github/workflows/release-windows.yml";
 
 const fail = (message) => {
   console.error(`release-check: ${message}`);

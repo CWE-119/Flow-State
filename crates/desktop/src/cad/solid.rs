@@ -854,17 +854,22 @@ fn parallel<T: Send>(out: &mut [T], work: impl Fn(usize, &mut T) + Sync) {
     });
 }
 
-/// Samples the field on `grid`.
+const SAMPLE_BLOCK: usize = 4;
+
+/// Samples the field on `grid` and marks which 4×4×4 cell blocks can cross the surface.
 ///
 /// Every field here changes by at most the distance moved, so a block whose centre is
 /// farther from the surface than the block's half diagonal cannot contain any surface.
 /// Points that only belong to such blocks take the centre's value: their sign is right,
 /// and no edge that crosses the surface touches them.
-fn sample(shape: &Shape, grid: &Grid, cancel: &AtomicBool) -> Result<Vec<f32>> {
-    const BLOCK: usize = 4;
+fn sample(
+    shape: &Shape,
+    grid: &Grid,
+    cancel: &AtomicBool,
+) -> Result<(Vec<f32>, Vec<bool>, [usize; 3])> {
     let [nx, ny, nz] = grid.dims;
-    let blocks = [nx, ny, nz].map(|n| (n - 1).div_ceil(BLOCK).max(1));
-    let half = BLOCK as f64 * grid.cell / 2.;
+    let blocks = [nx, ny, nz].map(|n| (n - 1).div_ceil(SAMPLE_BLOCK).max(1));
+    let half = SAMPLE_BLOCK as f64 * grid.cell / 2.;
     let reach = half * 3f64.sqrt() + grid.cell;
     let mut coarse = vec![0f64; blocks.iter().product()];
     parallel(&mut coarse, |index, value| {
@@ -873,54 +878,126 @@ fn sample(shape: &Shape, grid: &Grid, cancel: &AtomicBool) -> Result<Vec<f32>> {
             index / blocks[0] % blocks[1],
             index / (blocks[0] * blocks[1]),
         ];
-        let centre: V3 =
-            std::array::from_fn(|a| grid.origin[a] + (b[a] * BLOCK) as f64 * grid.cell + half);
+        let centre: V3 = std::array::from_fn(|a| {
+            grid.origin[a] + (b[a] * SAMPLE_BLOCK) as f64 * grid.cell + half
+        });
         *value = shape.sdf(centre);
     });
-    let block = |b: [usize; 3]| coarse[b[0] + b[1] * blocks[0] + b[2] * blocks[0] * blocks[1]];
+    let b_idx = |bx: usize, by: usize, bz: usize| bx + by * blocks[0] + bz * blocks[0] * blocks[1];
+    let near_block: Vec<bool> = coarse.iter().map(|d| d.abs() <= reach).collect();
+    // Any cell or grid edge inside a 4×4×4 block whose 3×3×3 neighborhood has no near block
+    // has constant sign on all 8 corners and can be skipped during both sampling and meshing.
+    let mut active_block = vec![false; coarse.len()];
+    for bz in 0..blocks[2] {
+        let z0 = bz.saturating_sub(1);
+        let z1 = (bz + 1).min(blocks[2] - 1);
+        for by in 0..blocks[1] {
+            let y0 = by.saturating_sub(1);
+            let y1 = (by + 1).min(blocks[1] - 1);
+            for bx in 0..blocks[0] {
+                let x0 = bx.saturating_sub(1);
+                let x1 = (bx + 1).min(blocks[0] - 1);
+                'check: for nz_b in z0..=z1 {
+                    for ny_b in y0..=y1 {
+                        for nx_b in x0..=x1 {
+                            if near_block[b_idx(nx_b, ny_b, nz_b)] {
+                                active_block[b_idx(bx, by, bz)] = true;
+                                break 'check;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     let cancelled = AtomicBool::new(false);
     let mut values = vec![0f32; nx * ny * nz];
-    parallel(&mut values, |index, value| {
-        let p = [index % nx, index / nx % ny, index / (nx * ny)];
-        if p[0] == 0 && p[1] == 0 && cancel.load(Ordering::Relaxed) {
-            cancelled.store(true, Ordering::Relaxed);
+    let slice_len = nx * ny;
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get().min(16));
+    let k_per = nz.div_ceil(threads).max(1);
+    std::thread::scope(|scope| {
+        for (band, slab) in values.chunks_mut(k_per * slice_len).enumerate() {
+            let coarse = &coarse;
+            let near_block = &near_block;
+            let active_block = &active_block;
+            let cancelled = &cancelled;
+            scope.spawn(move || {
+                let k_start = band * k_per;
+                let k_count = slab.len() / slice_len;
+                for dk in 0..k_count {
+                    if cancel.load(Ordering::Relaxed) {
+                        cancelled.store(true, Ordering::Relaxed);
+                    }
+                    if cancelled.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    let k = k_start + dk;
+                    let bz_own = (k / SAMPLE_BLOCK).min(blocks[2] - 1);
+                    let bz_first = if k % SAMPLE_BLOCK == 0 && k > 0 {
+                        k / SAMPLE_BLOCK - 1
+                    } else {
+                        bz_own
+                    };
+                    let z = grid.origin[2] + k as f64 * grid.cell;
+                    let z_slice = &mut slab[dk * slice_len..(dk + 1) * slice_len];
+                    for j in 0..ny {
+                        let by_own = (j / SAMPLE_BLOCK).min(blocks[1] - 1);
+                        let by_first = if j % SAMPLE_BLOCK == 0 && j > 0 {
+                            j / SAMPLE_BLOCK - 1
+                        } else {
+                            by_own
+                        };
+                        let y = grid.origin[1] + j as f64 * grid.cell;
+                        let row = &mut z_slice[j * nx..(j + 1) * nx];
+                        for (i, cell) in row.iter_mut().enumerate() {
+                            let bx_own = (i / SAMPLE_BLOCK).min(blocks[0] - 1);
+                            let own_i = b_idx(bx_own, by_own, bz_own);
+                            if !active_block[own_i] {
+                                *cell = coarse[own_i] as f32;
+                                continue;
+                            }
+                            let bx_first = if i % SAMPLE_BLOCK == 0 && i > 0 {
+                                i / SAMPLE_BLOCK - 1
+                            } else {
+                                bx_own
+                            };
+                            let mut near = false;
+                            'span: for bz in bz_first..=bz_own {
+                                for by in by_first..=by_own {
+                                    for bx in bx_first..=bx_own {
+                                        if near_block[b_idx(bx, by, bz)] {
+                                            near = true;
+                                            break 'span;
+                                        }
+                                    }
+                                }
+                            }
+                            *cell = if near {
+                                shape.sdf([grid.origin[0] + i as f64 * grid.cell, y, z]) as f32
+                            } else {
+                                coarse[own_i] as f32
+                            };
+                        }
+                    }
+                }
+            });
         }
-        if cancelled.load(Ordering::Relaxed) {
-            return;
-        }
-        // The blocks along each axis that contain this point: its own, and the previous
-        // one when the point lies on their shared face.
-        let span = |a: usize| {
-            let own = (p[a] / BLOCK).min(blocks[a] - 1);
-            let first = if p[a] % BLOCK == 0 && p[a] > 0 {
-                p[a] / BLOCK - 1
-            } else {
-                own
-            };
-            first..=own
-        };
-        let own = [0, 1, 2].map(|a| (p[a] / BLOCK).min(blocks[a] - 1));
-        let near = span(0)
-            .any(|bx| span(1).any(|by| span(2).any(|bz| block([bx, by, bz]).abs() <= reach)));
-        *value = if near {
-            shape.sdf(grid.point(p[0], p[1], p[2])) as f32
-        } else {
-            block(own) as f32
-        };
     });
     if cancelled.load(Ordering::Relaxed) {
         bail!("Cancelled");
     }
-    Ok(values)
+    Ok((values, active_block, blocks))
 }
 
 /// Meshes `shape` with surface nets on `grid`.
 pub fn mesh(shape: &Shape, grid: &Grid, cancel: &AtomicBool) -> Result<Mesh> {
-    let values = sample(shape, grid, cancel)?;
+    let (values, active_block, blocks) = sample(shape, grid, cancel)?;
     let [nx, ny, nz] = grid.dims;
     let at = |p: [usize; 3]| values[p[0] + p[1] * nx + p[2] * nx * ny];
     let cells = [nx - 1, ny - 1, nz - 1];
     let cell_index = |c: [usize; 3]| c[0] + c[1] * cells[0] + c[2] * cells[0] * cells[1];
+    let b_idx = |bx: usize, by: usize, bz: usize| bx + by * blocks[0] + bz * blocks[0] * blocks[1];
     let mut vertex = vec![u32::MAX; cells.iter().product()];
     let mut mesh = Mesh::default();
     const EDGES: [(usize, usize); 12] = [
@@ -939,82 +1016,115 @@ pub fn mesh(shape: &Shape, grid: &Grid, cancel: &AtomicBool) -> Result<Mesh> {
     ];
     let corner_offset = |c: usize| [c & 1, c >> 1 & 1, c >> 2];
     // One vertex per cell that the surface passes through, at the mean of its edge crossings.
-    for k in 0..cells[2] {
+    // Only scan coarse 4×4×4 blocks near the surface (skips ~90% of interior/exterior cells).
+    for bz in 0..blocks[2] {
         if cancel.load(Ordering::Relaxed) {
             bail!("Cancelled");
         }
-        for j in 0..cells[1] {
-            for i in 0..cells[0] {
-                let corners: [f32; 8] = std::array::from_fn(|c| {
-                    let o = corner_offset(c);
-                    at([i + o[0], j + o[1], k + o[2]])
-                });
-                let inside = corners.iter().filter(|v| **v < 0.).count();
-                if inside == 0 || inside == 8 {
+        let k0 = bz * SAMPLE_BLOCK;
+        let k1 = (k0 + SAMPLE_BLOCK).min(cells[2]);
+        for by in 0..blocks[1] {
+            let j0 = by * SAMPLE_BLOCK;
+            let j1 = (j0 + SAMPLE_BLOCK).min(cells[1]);
+            for bx in 0..blocks[0] {
+                if !active_block[b_idx(bx, by, bz)] {
                     continue;
                 }
-                let (mut sum, mut count) = ([0f64; 3], 0.);
-                for (a, b) in EDGES {
-                    let (va, vb) = (corners[a], corners[b]);
-                    if (va < 0.) == (vb < 0.) {
-                        continue;
+                let i0 = bx * SAMPLE_BLOCK;
+                let i1 = (i0 + SAMPLE_BLOCK).min(cells[0]);
+                for k in k0..k1 {
+                    for j in j0..j1 {
+                        for i in i0..i1 {
+                            let corners: [f32; 8] = std::array::from_fn(|c| {
+                                let o = corner_offset(c);
+                                at([i + o[0], j + o[1], k + o[2]])
+                            });
+                            let inside = corners.iter().filter(|v| **v < 0.).count();
+                            if inside == 0 || inside == 8 {
+                                continue;
+                            }
+                            let (mut sum, mut count) = ([0f64; 3], 0.);
+                            for (a, b) in EDGES {
+                                let (va, vb) = (corners[a], corners[b]);
+                                if (va < 0.) == (vb < 0.) {
+                                    continue;
+                                }
+                                let t = f64::from(va / (va - vb));
+                                let (pa, pb) = (corner_offset(a), corner_offset(b));
+                                for axis in 0..3 {
+                                    sum[axis] +=
+                                        pa[axis] as f64 + (pb[axis] as f64 - pa[axis] as f64) * t;
+                                }
+                                count += 1.;
+                            }
+                            let origin = grid.point(i, j, k);
+                            vertex[cell_index([i, j, k])] = mesh.positions.len() as u32;
+                            mesh.positions.push(std::array::from_fn(|axis| {
+                                (origin[axis] + sum[axis] / count * grid.cell) as f32
+                            }));
+                        }
                     }
-                    let t = f64::from(va / (va - vb));
-                    let (pa, pb) = (corner_offset(a), corner_offset(b));
-                    for axis in 0..3 {
-                        sum[axis] += pa[axis] as f64 + (pb[axis] as f64 - pa[axis] as f64) * t;
-                    }
-                    count += 1.;
                 }
-                let origin = grid.point(i, j, k);
-                vertex[cell_index([i, j, k])] = mesh.positions.len() as u32;
-                mesh.positions.push(std::array::from_fn(|axis| {
-                    (origin[axis] + sum[axis] / count * grid.cell) as f32
-                }));
             }
         }
     }
     // One quad per grid edge that crosses the surface, joining the four cells around it.
-    for k in 0..nz {
-        for j in 0..ny {
-            for i in 0..nx {
-                let base = [i, j, k];
-                let here = at(base);
-                for axis in 0..3 {
-                    let (b, c) = ((axis + 1) % 3, (axis + 2) % 3);
-                    // The four cells need indices base−1 and base along b and c.
-                    if base[axis] >= cells[axis]
-                        || base[b] == 0
-                        || base[c] == 0
-                        || base[b] >= cells[b]
-                        || base[c] >= cells[c]
-                    {
-                        continue;
+    for bz in 0..blocks[2] {
+        let k0 = bz * SAMPLE_BLOCK;
+        let k1 = (k0 + SAMPLE_BLOCK).min(cells[2]);
+        for by in 0..blocks[1] {
+            let j0 = by * SAMPLE_BLOCK;
+            let j1 = (j0 + SAMPLE_BLOCK).min(cells[1]);
+            for bx in 0..blocks[0] {
+                if !active_block[b_idx(bx, by, bz)] {
+                    continue;
+                }
+                let i0 = bx * SAMPLE_BLOCK;
+                let i1 = (i0 + SAMPLE_BLOCK).min(cells[0]);
+                for k in k0..k1 {
+                    for j in j0..j1 {
+                        for i in i0..i1 {
+                            let base = [i, j, k];
+                            let here = at(base);
+                            for axis in 0..3 {
+                                let (b, c) = ((axis + 1) % 3, (axis + 2) % 3);
+                                // The four cells need indices base−1 and base along b and c.
+                                if base[axis] >= cells[axis]
+                                    || base[b] == 0
+                                    || base[c] == 0
+                                    || base[b] >= cells[b]
+                                    || base[c] >= cells[c]
+                                {
+                                    continue;
+                                }
+                                let mut next = base;
+                                next[axis] += 1;
+                                if (here < 0.) == (at(next) < 0.) {
+                                    continue;
+                                }
+                                let cell_at = |db: usize, dc: usize| {
+                                    let mut index = base;
+                                    index[b] = index[b] + db - 1;
+                                    index[c] = index[c] + dc - 1;
+                                    vertex[cell_index(index)]
+                                };
+                                // Counter-clockwise seen from +axis, since (axis, b, c) is right-handed.
+                                let quad =
+                                    [cell_at(0, 0), cell_at(1, 0), cell_at(1, 1), cell_at(0, 1)];
+                                if quad.contains(&u32::MAX) {
+                                    continue;
+                                }
+                                // Faces point outward: along +axis when the inside is at `base`.
+                                let [q0, q1, q2, q3] = if here < 0. {
+                                    quad
+                                } else {
+                                    [quad[0], quad[3], quad[2], quad[1]]
+                                };
+                                mesh.triangles.push([q0, q1, q2]);
+                                mesh.triangles.push([q0, q2, q3]);
+                            }
+                        }
                     }
-                    let mut next = base;
-                    next[axis] += 1;
-                    if (here < 0.) == (at(next) < 0.) {
-                        continue;
-                    }
-                    let cell_at = |db: usize, dc: usize| {
-                        let mut index = base;
-                        index[b] = index[b] + db - 1;
-                        index[c] = index[c] + dc - 1;
-                        vertex[cell_index(index)]
-                    };
-                    // Counter-clockwise seen from +axis, since (axis, b, c) is right-handed.
-                    let quad = [cell_at(0, 0), cell_at(1, 0), cell_at(1, 1), cell_at(0, 1)];
-                    if quad.contains(&u32::MAX) {
-                        continue;
-                    }
-                    // Faces point outward: along +axis when the inside is at `base`.
-                    let [q0, q1, q2, q3] = if here < 0. {
-                        quad
-                    } else {
-                        [quad[0], quad[3], quad[2], quad[1]]
-                    };
-                    mesh.triangles.push([q0, q1, q2]);
-                    mesh.triangles.push([q0, q2, q3]);
                 }
             }
         }

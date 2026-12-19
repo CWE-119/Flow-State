@@ -16,6 +16,7 @@ pub enum Action {
     Explorer,
     Focus,
     Assistant,
+    Problems,
     Commands,
     Handwriting,
     Task,
@@ -103,6 +104,7 @@ const COMMANDS: &[Command] = &[
     command(Action::Page(Page::Notes), "Go to Notes", SHIFT, Key::N),
     command(Action::Page(Page::Canvas), "Go to Canvas", SHIFT, Key::B),
     command(Action::Assistant, "Toggle AI assistant", CMD, Key::J),
+    command(Action::Problems, "Toggle Problems panel", SHIFT, Key::M),
     command(Action::Theme, "Cycle workspace palette", SHIFT, Key::T),
     command(Action::Commands, "Commands and shortcuts", CMD, Key::K),
     command(Action::Help, "Help", Modifiers::ALT, Key::Num0),
@@ -257,6 +259,12 @@ impl App {
             if self.command_palette.mode.take().is_some() {
                 return;
             }
+            if self.page == Page::Notes && self.reader.circuit.is_open() {
+                if self.reader.circuit.handle_escape() && (self.dirty() || self.editor.id == 0) {
+                    self.save();
+                }
+                return;
+            }
             if self.keep_vim_focus(ctx) {
                 return;
             }
@@ -309,6 +317,9 @@ impl App {
             Action::Assistant => {
                 self.reader.focus_mode = false;
                 self.assistant.open = !self.assistant.open;
+            }
+            Action::Problems => {
+                self.toggle_problems_panel();
             }
             Action::Handwriting => self.handwriting.open = true,
             Action::Task => self.quick_add_task(),

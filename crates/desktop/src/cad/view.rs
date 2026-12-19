@@ -30,6 +30,8 @@ pub struct Prepared {
     triangles: Vec<[u32; 3]>,
     face_normals: Vec<F3>,
     corner_normals: Vec<[F3; 3]>,
+    /// True for closed outward-oriented meshes (enables backface culling).
+    closed: bool,
     pub bounds: Aabb,
 }
 
@@ -38,6 +40,14 @@ const CREASE_DEGREES: f32 = 38.;
 
 impl Prepared {
     pub fn new(mesh: &Mesh) -> Option<Prepared> {
+        Self::build(mesh, false)
+    }
+
+    pub fn new_closed(mesh: &Mesh) -> Option<Prepared> {
+        Self::build(mesh, true)
+    }
+
+    fn build(mesh: &Mesh, closed: bool) -> Option<Prepared> {
         let bounds = mesh.bounds()?;
         let positions = mesh.positions.clone();
         let triangles = mesh.triangles.clone();
@@ -98,6 +108,7 @@ impl Prepared {
             triangles,
             face_normals,
             corner_normals,
+            closed,
             bounds,
         })
     }
@@ -237,7 +248,47 @@ pub struct Style {
     pub background: Option<[u8; 3]>,
 }
 
-/// Draws the mesh into a `width × height` image.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Quality {
+    /// 1× resolution without supersampling for smooth orbiting/dragging.
+    Interactive,
+    /// 2×2 supersampled edges when idle or exporting.
+    Sharp,
+}
+
+#[derive(Clone, Copy)]
+struct RasterTri {
+    face_index: u32,
+    x0: u16,
+    x1: u16,
+    y0: u16,
+    y1: u16,
+    w0_base: f32,
+    w1_base: f32,
+    w0_dx: f32,
+    w0_dy: f32,
+    w1_dx: f32,
+    w1_dy: f32,
+    z_c: f32,
+    dz0: f32,
+    dz1: f32,
+    s_c: f32,
+    ds0: f32,
+    ds1: f32,
+}
+
+/// Reusable scratch buffers so orbiting/zooming performs zero large heap allocations.
+#[derive(Default)]
+pub struct Buffers {
+    screen: Vec<F3>,
+    depth: Vec<f32>,
+    shade: Vec<f32>,
+    face: Vec<u32>,
+    tris: Vec<RasterTri>,
+    bins: Vec<Vec<u32>>,
+}
+
+/// Draws the mesh into a `width × height` image at full quality.
 pub fn render(
     mesh: &Prepared,
     view: View,
@@ -246,13 +297,44 @@ pub fn render(
     margin: f32,
     style: &Style,
 ) -> (ColorImage, Projection) {
+    render_into(
+        mesh,
+        view,
+        width,
+        height,
+        margin,
+        style,
+        Quality::Sharp,
+        &mut Buffers::default(),
+    )
+}
+
+/// Draws the mesh using reusable scratch buffers and selectable supersampling quality.
+#[allow(clippy::too_many_arguments)]
+pub fn render_into(
+    mesh: &Prepared,
+    view: View,
+    width: usize,
+    height: usize,
+    margin: f32,
+    style: &Style,
+    quality: Quality,
+    buf: &mut Buffers,
+) -> (ColorImage, Projection) {
     let (width, height) = (width.clamp(8, 4096), height.clamp(8, 4096));
     let projection = Projection::new(view, &mesh.bounds, width as f32, height as f32, margin);
-    // Supersample small images for smooth edges.
-    let factor = if width * height <= 1_600_000 { 2 } else { 1 };
+    let factor = match quality {
+        Quality::Interactive => 1,
+        Quality::Sharp => {
+            if width * height <= 1_600_000 {
+                2
+            } else {
+                1
+            }
+        }
+    };
     let (w, h) = (width * factor, height * factor);
     let fine = projection.scaled(factor as f32);
-    let screen: Vec<F3> = mesh.positions.iter().map(|p| fine.project(*p)).collect();
     let eye = fine.eye;
     let key = normalize([
         eye[0] + 0.55 * fine.up[0] - 0.45 * fine.right[0],
@@ -261,138 +343,265 @@ pub fn render(
     ]);
     let light = |n: F3| 0.28 + 0.52 * dot(n, key).max(0.) + 0.3 * dot(n, eye).max(0.);
 
-    let mut depth = vec![f32::NEG_INFINITY; w * h];
-    let mut shade = vec![0f32; w * h];
-    let mut face = vec![u32::MAX; w * h];
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get().min(12));
+    buf.screen.resize(mesh.positions.len(), [0.; 3]);
+    if mesh.positions.len() > 8192 {
+        let per = mesh.positions.len().div_ceil(threads).max(1);
+        std::thread::scope(|scope| {
+            for (src, dst) in mesh.positions.chunks(per).zip(buf.screen.chunks_mut(per)) {
+                scope.spawn(move || {
+                    for (p, out) in src.iter().zip(dst.iter_mut()) {
+                        *out = fine.project(*p);
+                    }
+                });
+            }
+        });
+    } else {
+        for (p, out) in mesh.positions.iter().zip(buf.screen.iter_mut()) {
+            *out = fine.project(*p);
+        }
+    }
+
+    let total = w * h;
+    if buf.depth.len() != total {
+        buf.depth.resize(total, f32::NEG_INFINITY);
+        buf.shade.resize(total, 0.0);
+        buf.face.resize(total, u32::MAX);
+    }
+
     let rows_per = h.div_ceil(threads).max(1);
+    let num_bands = h.div_ceil(rows_per);
+    if buf.bins.len() < num_bands {
+        buf.bins.resize_with(num_bands, Vec::new);
+    }
+    for bin in &mut buf.bins[..num_bands] {
+        bin.clear();
+    }
+    buf.tris.clear();
+
+    let w_max = w as isize - 1;
+    let h_max = h as isize - 1;
+    for (index, t) in mesh.triangles.iter().enumerate() {
+        let ndote = dot(mesh.face_normals[index], eye);
+        if mesh.closed && ndote < -0.05 {
+            continue;
+        }
+        let a = buf.screen[t[0] as usize];
+        let b = buf.screen[t[1] as usize];
+        let c = buf.screen[t[2] as usize];
+        let y0 = a[1].min(b[1]).min(c[1]).floor().max(0.) as isize;
+        let y1 = (a[1].max(b[1]).max(c[1]).ceil() as isize).min(h_max);
+        if y1 < y0 || y0 > h_max {
+            continue;
+        }
+        let x0 = a[0].min(b[0]).min(c[0]).floor().max(0.) as isize;
+        let x1 = (a[0].max(b[0]).max(c[0]).ceil() as isize).min(w_max);
+        if x1 < x0 || x0 > w_max {
+            continue;
+        }
+        let area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+        if area.abs() < 1e-9 {
+            continue;
+        }
+        let inv_area = 1.0 / area;
+        let flip = if ndote < 0. { -1. } else { 1. };
+        let [i0, i1, i2] = mesh.corner_normals[index].map(|n| light(n.map(|v| v * flip)));
+        let px0 = x0 as f32 + 0.5;
+        let py0 = y0 as f32 + 0.5;
+        let w0_base = ((b[0] - px0) * (c[1] - py0) - (b[1] - py0) * (c[0] - px0)) * inv_area;
+        let w1_base = ((c[0] - px0) * (a[1] - py0) - (c[1] - py0) * (a[0] - px0)) * inv_area;
+        let tri_idx = buf.tris.len() as u32;
+        buf.tris.push(RasterTri {
+            face_index: index as u32,
+            x0: x0 as u16,
+            x1: x1 as u16,
+            y0: y0 as u16,
+            y1: y1 as u16,
+            w0_base,
+            w1_base,
+            w0_dx: (b[1] - c[1]) * inv_area,
+            w0_dy: (c[0] - b[0]) * inv_area,
+            w1_dx: (c[1] - a[1]) * inv_area,
+            w1_dy: (a[0] - c[0]) * inv_area,
+            z_c: c[2],
+            dz0: a[2] - c[2],
+            dz1: b[2] - c[2],
+            s_c: i2,
+            ds0: i0 - i2,
+            ds1: i1 - i2,
+        });
+        let b0 = (y0 as usize) / rows_per;
+        let b1 = (y1 as usize) / rows_per;
+        for bin in &mut buf.bins[b0..=b1] {
+            bin.push(tri_idx);
+        }
+    }
+
+    // Parallel band clear + incremental edge-stepped rasterization.
+    let tris = &buf.tris;
+    let bins = &buf.bins[..num_bands];
     std::thread::scope(|scope| {
-        let bands = depth
+        let bands = buf
+            .depth
             .chunks_mut(rows_per * w)
-            .zip(shade.chunks_mut(rows_per * w))
-            .zip(face.chunks_mut(rows_per * w))
+            .zip(buf.shade.chunks_mut(rows_per * w))
+            .zip(buf.face.chunks_mut(rows_per * w))
+            .zip(bins.iter())
             .enumerate();
-        for (band, ((depth, shade), face)) in bands {
-            let screen = &screen;
-            let light = &light;
+        for (band, (((depth, shade), face), bin)) in bands {
             scope.spawn(move || {
+                depth.fill(f32::NEG_INFINITY);
+                face.fill(u32::MAX);
                 let top = band * rows_per;
                 let bottom = (top + depth.len() / w).min(h);
-                for (index, t) in mesh.triangles.iter().enumerate() {
-                    let [a, b, c] = t.map(|i| screen[i as usize]);
-                    let y0 = a[1].min(b[1]).min(c[1]).floor().max(top as f32) as usize;
-                    let y1 = (a[1].max(b[1]).max(c[1]).ceil() as isize).min(bottom as isize - 1);
-                    if y1 < y0 as isize {
-                        continue;
-                    }
-                    let x0 = a[0].min(b[0]).min(c[0]).floor().max(0.) as usize;
-                    let x1 = (a[0].max(b[0]).max(c[0]).ceil() as isize).min(w as isize - 1);
-                    if x1 < x0 as isize {
-                        continue;
-                    }
-                    let area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-                    if area.abs() < 1e-9 {
-                        continue;
-                    }
-                    // Back faces of open or inside-out meshes still shade as front faces.
-                    let flip = if dot(mesh.face_normals[index], eye) < 0. {
-                        -1.
-                    } else {
-                        1.
-                    };
-                    let [i0, i1, i2] =
-                        mesh.corner_normals[index].map(|n| light(n.map(|c| c * flip)));
-                    for y in y0..=y1 as usize {
-                        let py = y as f32 + 0.5;
-                        for x in x0..=x1 as usize {
-                            let px = x as f32 + 0.5;
-                            let w0 = ((b[0] - px) * (c[1] - py) - (b[1] - py) * (c[0] - px)) / area;
-                            let w1 = ((c[0] - px) * (a[1] - py) - (c[1] - py) * (a[0] - px)) / area;
-                            let w2 = 1. - w0 - w1;
-                            if w0 < -1e-5 || w1 < -1e-5 || w2 < -1e-5 {
-                                continue;
+                for &tri_idx in bin {
+                    let tri = &tris[tri_idx as usize];
+                    let ty0 = (tri.y0 as usize).max(top);
+                    let ty1 = (tri.y1 as usize).min(bottom - 1);
+                    let dy_start = (ty0 - tri.y0 as usize) as f32;
+                    let mut w0_row = tri.w0_base + dy_start * tri.w0_dy;
+                    let mut w1_row = tri.w1_base + dy_start * tri.w1_dy;
+                    let x0 = tri.x0 as usize;
+                    let x1 = tri.x1 as usize;
+                    for y in ty0..=ty1 {
+                        let mut w0 = w0_row;
+                        let mut w1 = w1_row;
+                        let row_start = (y - top) * w;
+                        for slot in (row_start + x0)..=(row_start + x1) {
+                            if w0 >= -1e-5 && w1 >= -1e-5 && w0 + w1 <= 1.0 + 1e-5 {
+                                let z = tri.z_c + w0 * tri.dz0 + w1 * tri.dz1;
+                                if z > depth[slot] {
+                                    depth[slot] = z;
+                                    shade[slot] = tri.s_c + w0 * tri.ds0 + w1 * tri.ds1;
+                                    face[slot] = tri.face_index;
+                                }
                             }
-                            let z = w0 * a[2] + w1 * b[2] + w2 * c[2];
-                            let slot = (y - top) * w + x;
-                            if z > depth[slot] {
-                                depth[slot] = z;
-                                shade[slot] = w0 * i0 + w1 * i1 + w2 * i2;
-                                face[slot] = index as u32;
-                            }
+                            w0 += tri.w0_dx;
+                            w1 += tri.w1_dx;
                         }
+                        w0_row += tri.w0_dy;
+                        w1_row += tri.w1_dy;
                     }
                 }
             });
         }
     });
 
-    // Colour and outlines.
+    // Parallel outline + direct downsample directly into the output image (no intermediate buffer).
     let crease = CREASE_DEGREES.to_radians().cos();
-    let pixel_mm = 1. / fine.scale;
-    let step = 3.5 * pixel_mm;
+    let step = 3.5 / fine.scale;
     let edge = style.edge.map(f32::from);
     let body = style.body.map(f32::from);
-    let mut fine_pixels = vec![[0f32; 4]; w * h];
-    for y in 0..h {
-        for x in 0..w {
-            let slot = y * w + x;
-            let f = face[slot];
-            if f == u32::MAX {
-                if let Some(bg) = style.background {
-                    fine_pixels[slot] = [bg[0] as f32, bg[1] as f32, bg[2] as f32, 255.];
-                }
-                continue;
-            }
-            let mut outline = false;
-            for (dx, dy) in [(1i32, 0i32), (0, 1), (-1, 0), (0, -1)] {
-                let (nx, ny) = (x as i32 + dx, y as i32 + dy);
-                if nx < 0 || ny < 0 || nx >= w as i32 || ny >= h as i32 {
-                    outline = true;
-                    break;
-                }
-                let other = ny as usize * w + nx as usize;
-                let g = face[other];
+    let bg_f = style
+        .background
+        .map(|bg| [bg[0] as f32, bg[1] as f32, bg[2] as f32, 255.0]);
+    let bg_c = style
+        .background
+        .map_or(Color32::TRANSPARENT, |[r, g, b]| Color32::from_rgb(r, g, b));
+    let depth_all = &buf.depth;
+    let shade_all = &buf.shade;
+    let face_all = &buf.face;
+    let normals = &mesh.face_normals;
+
+    let sample_fine = |fx: usize, fy: usize| -> Option<[f32; 3]> {
+        let slot = fy * w + fx;
+        let f = face_all[slot];
+        if f == u32::MAX {
+            return None;
+        }
+        let d_here = depth_all[slot];
+        let n_here = normals[f as usize];
+        let mut outline = fx == 0 || fy == 0 || fx + 1 >= w || fy + 1 >= h;
+        if !outline {
+            for other in [slot + 1, slot - 1, slot + w, slot - w] {
+                let g = face_all[other];
                 if g == u32::MAX {
                     outline = true;
                     break;
                 }
                 if g != f {
-                    let near = depth[slot] - depth[other] > step;
-                    let bent =
-                        dot(mesh.face_normals[f as usize], mesh.face_normals[g as usize]) < crease;
-                    if near || (bent && depth[slot] >= depth[other] - step) {
+                    let d_other = depth_all[other];
+                    let near = d_here - d_other > step;
+                    let bent = dot(n_here, normals[g as usize]) < crease;
+                    if near || (bent && d_here >= d_other - step) {
                         outline = true;
                         break;
                     }
                 }
             }
-            let s = shade[slot].clamp(0., 1.25);
-            let mut rgb = body.map(|c| (c * s).min(255.));
-            if outline {
-                rgb = std::array::from_fn(|i| rgb[i] * 0.15 + edge[i] * 0.85);
-            }
-            fine_pixels[slot] = [rgb[0], rgb[1], rgb[2], 255.];
         }
-    }
-    // Average down to the output size (colours are opaque or fully transparent, so plain
-    // averaging gives premultiplied values).
-    let mut pixels = Vec::with_capacity(width * height);
-    let count = (factor * factor) as f32;
-    for y in 0..height {
-        for x in 0..width {
-            let mut sum = [0f32; 4];
-            for sy in 0..factor {
-                for sx in 0..factor {
-                    let p = fine_pixels[(y * factor + sy) * w + x * factor + sx];
-                    for i in 0..4 {
-                        sum[i] += p[i] * if i < 3 { p[3] / 255. } else { 1. };
+        let s = shade_all[slot].clamp(0., 1.25);
+        let mut rgb = [
+            (body[0] * s).min(255.),
+            (body[1] * s).min(255.),
+            (body[2] * s).min(255.),
+        ];
+        if outline {
+            rgb[0] = rgb[0] * 0.15 + edge[0] * 0.85;
+            rgb[1] = rgb[1] * 0.15 + edge[1] * 0.85;
+            rgb[2] = rgb[2] * 0.15 + edge[2] * 0.85;
+        }
+        Some(rgb)
+    };
+
+    let mut pixels = vec![Color32::TRANSPARENT; width * height];
+    let out_rows_per = height.div_ceil(threads).max(1);
+    std::thread::scope(|scope| {
+        for (band, out_slab) in pixels.chunks_mut(out_rows_per * width).enumerate() {
+            let sample_fine = &sample_fine;
+            scope.spawn(move || {
+                let y_start = band * out_rows_per;
+                let y_count = out_slab.len() / width;
+                if factor == 1 {
+                    for dy in 0..y_count {
+                        let y = y_start + dy;
+                        let row = &mut out_slab[dy * width..(dy + 1) * width];
+                        for (x, pixel) in row.iter_mut().enumerate() {
+                            *pixel = match sample_fine(x, y) {
+                                Some(rgb) => Color32::from_rgb(
+                                    rgb[0].round() as u8,
+                                    rgb[1].round() as u8,
+                                    rgb[2].round() as u8,
+                                ),
+                                None => bg_c,
+                            };
+                        }
+                    }
+                } else {
+                    let inv_count = 1.0 / (factor * factor) as f32;
+                    for dy in 0..y_count {
+                        let y = y_start + dy;
+                        let row = &mut out_slab[dy * width..(dy + 1) * width];
+                        for (x, pixel) in row.iter_mut().enumerate() {
+                            let mut sum = [0f32; 4];
+                            for sy in 0..factor {
+                                for sx in 0..factor {
+                                    if let Some(rgb) = sample_fine(x * factor + sx, y * factor + sy)
+                                    {
+                                        sum[0] += rgb[0];
+                                        sum[1] += rgb[1];
+                                        sum[2] += rgb[2];
+                                        sum[3] += 255.0;
+                                    } else if let Some(bg) = bg_f {
+                                        sum[0] += bg[0];
+                                        sum[1] += bg[1];
+                                        sum[2] += bg[2];
+                                        sum[3] += bg[3];
+                                    }
+                                }
+                            }
+                            *pixel = Color32::from_rgba_premultiplied(
+                                (sum[0] * inv_count).round().clamp(0., 255.) as u8,
+                                (sum[1] * inv_count).round().clamp(0., 255.) as u8,
+                                (sum[2] * inv_count).round().clamp(0., 255.) as u8,
+                                (sum[3] * inv_count).round().clamp(0., 255.) as u8,
+                            );
+                        }
                     }
                 }
-            }
-            let [r, g, b, a] = sum.map(|v| (v / count).round().clamp(0., 255.) as u8);
-            pixels.push(Color32::from_rgba_premultiplied(r, g, b, a));
+            });
         }
-    }
+    });
     let image = ColorImage::new([width, height], pixels);
     (image, projection)
 }
@@ -456,5 +665,40 @@ mod tests {
         assert_eq!(pixel.a(), 0, "the hole is see-through");
         assert!(projection.scale > 0.);
         assert!(png(&top).unwrap().starts_with(b"\x89PNG"));
+
+        // Closed-mesh backface culling and interactive 1x mode match coverage and stay hole-accurate.
+        let closed = Prepared::new_closed(&mesh).unwrap();
+        let mut scratch = Buffers::default();
+        let (fast, _) = render_into(
+            &closed,
+            View::HOME,
+            240,
+            160,
+            8.,
+            &style,
+            Quality::Interactive,
+            &mut scratch,
+        );
+        let fast_covered = fast.pixels.iter().filter(|p| p.a() == 255).count();
+        assert!(
+            (fast_covered as isize - covered as isize).abs() < 400,
+            "interactive covered {fast_covered} vs sharp {covered}"
+        );
+        let (closed_top, closed_proj) = render_into(
+            &closed,
+            View::Top,
+            200,
+            120,
+            10.,
+            &style,
+            Quality::Sharp,
+            &mut scratch,
+        );
+        let c = closed_proj.screen([0., 0., 10.]);
+        assert_eq!(
+            closed_top.pixels[c.y as usize * 200 + c.x as usize].a(),
+            0,
+            "the hole stays see-through with closed backface culling"
+        );
     }
 }

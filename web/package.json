@@ -1,5 +1,5 @@
 {
-  "name": "flowstate",
+  "name": "focus-flow-dashboard",
   "description": "Flow State is a local-first workspace for connected notes, focused study, and research",
   "author": {
     "name": "Samiul Nahiyan"
@@ -10,7 +10,6 @@
   },
   "private": true,
   "version": "1.2.1",
-  "license": "AGPL-3.0-or-later",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {

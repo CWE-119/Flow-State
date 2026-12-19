@@ -42,6 +42,21 @@ impl App {
             self.handwriting.open = true;
             ui.close();
         }
+        if ui.button("Insert CircuiTikZ diagram").clicked() {
+            self.insert_circuitikz_diagram();
+            ui.close();
+        }
+        if ui
+            .button(if self.linter.open {
+                "Hide Problems panel"
+            } else {
+                "Show Problems panel"
+            })
+            .clicked()
+        {
+            self.toggle_problems_panel();
+            ui.close();
+        }
         if ui
             .add_enabled(self.editor.id != 0, egui::Button::new("Create recall card"))
             .clicked()

@@ -1,28 +1,38 @@
 use eframe::egui::{self, Color32, FontId};
-use std::{collections::HashMap, sync::OnceLock};
+use std::{
+    collections::HashMap,
+    hash::{Hash, Hasher},
+    sync::{Arc, OnceLock},
+};
 use syntect::{
     easy::HighlightLines, highlighting::ThemeSet, parsing::SyntaxSet, util::LinesWithEndings,
 };
 
-type Cached = HashMap<(String, String, bool), egui::text::LayoutJob>;
+type Cached = HashMap<u64, Arc<egui::text::LayoutJob>>;
 
-pub fn job(ui: &egui::Ui, language: &str, source: &str) -> egui::text::LayoutJob {
+fn cache_key(language: &str, source: &str, dark: bool) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    language.hash(&mut h);
+    source.len().hash(&mut h);
+    source.hash(&mut h);
+    dark.hash(&mut h);
+    h.finish()
+}
+
+pub fn job(ui: &egui::Ui, language: &str, source: &str) -> Arc<egui::text::LayoutJob> {
     let plain = || {
-        egui::text::LayoutJob::simple(
+        Arc::new(egui::text::LayoutJob::simple(
             source.into(),
             FontId::monospace(14.),
             ui.visuals().text_color(),
             f32::INFINITY,
-        )
+        ))
     };
     if language.is_empty() || source.len() > 32 * 1024 {
         return plain();
     }
-    let key = (
-        language.to_owned(),
-        source.to_owned(),
-        ui.visuals().dark_mode,
-    );
+    let dark = ui.visuals().dark_mode;
+    let key = cache_key(language, source, dark);
     let cache_id = egui::Id::new("note-code-highlighting");
     let cached = ui.ctx().data_mut(|data| {
         data.get_temp_mut_or_default::<Cached>(cache_id)
@@ -32,10 +42,12 @@ pub fn job(ui: &egui::Ui, language: &str, source: &str) -> egui::text::LayoutJob
     if let Some(cached) = cached {
         return cached;
     }
-    let result = highlight(language, source, key.2).unwrap_or_else(plain);
+    let result = highlight(language, source, dark)
+        .map(Arc::new)
+        .unwrap_or_else(plain);
     ui.ctx().data_mut(|data| {
         let cache = data.get_temp_mut_or_default::<Cached>(cache_id);
-        if cache.len() >= 20 {
+        if cache.len() >= 32 {
             cache.clear();
         }
         cache.insert(key, result.clone());
@@ -47,7 +59,13 @@ fn highlight(language: &str, source: &str, dark: bool) -> Option<egui::text::Lay
     static SYNTAX: OnceLock<SyntaxSet> = OnceLock::new();
     static THEMES: OnceLock<ThemeSet> = OnceLock::new();
     let definitions = SYNTAX.get_or_init(SyntaxSet::load_defaults_newlines);
-    let syntax = definitions.find_syntax_by_token(language)?;
+    let token = match language.to_ascii_lowercase().as_str() {
+        "circuitikz" | "circuit" | "tikz" | "tikzpicture" => "tex",
+        "schemdraw" => "py",
+        "wavedrom" => "json",
+        _ => language,
+    };
+    let syntax = definitions.find_syntax_by_token(token)?;
     let themes = THEMES.get_or_init(ThemeSet::load_defaults);
     let mode = if dark {
         "base16-ocean.dark"

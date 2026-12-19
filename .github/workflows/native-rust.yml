@@ -26,3 +26,19 @@ jobs:
       - run: cargo test --workspace --locked
       - run: cargo build -p flowstate-desktop --locked
       - run: cargo run -p flowstate-desktop --locked -- smoke
+      - name: Verify Windows MSI packaging
+        if: runner.os == 'Windows'
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Build Windows MSI check
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          DOTNET_ROLL_FORWARD: Major
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pkg = (cargo pkgid -p flowstate-desktop --locked).Split('@')[-1].Split('-')[0]
+          dotnet tool install wix --tool-path "$env:RUNNER_TEMP/wix" --version 5.0.2
+          & "$env:RUNNER_TEMP/wix/wix.exe" build -arch x64 -d "AppVersion=$pkg" -d "BinPath=target\debug\flowstate.exe" -o "$env:RUNNER_TEMP/FlowState-check.msi" packaging/windows/FlowState.wxs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

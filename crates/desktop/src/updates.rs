@@ -30,7 +30,13 @@ static EXECUTABLE: OnceLock<Option<PathBuf>> = OnceLock::new();
 
 /// Records where FlowState runs from; call once at startup.
 pub fn remember_executable() {
-    EXECUTABLE.get_or_init(|| std::env::current_exe().ok()?.canonicalize().ok());
+    let current = EXECUTABLE.get_or_init(|| std::env::current_exe().ok()?.canonicalize().ok());
+    #[cfg(windows)]
+    if let Some(exe) = current {
+        let _ = std::fs::remove_file(exe.with_extension("old.exe"));
+    }
+    #[cfg(not(windows))]
+    let _ = current;
 }
 
 fn executable() -> anyhow::Result<PathBuf> {
@@ -218,9 +224,12 @@ fn install_release(release: &Release, report: &dyn Fn(&str)) -> anyhow::Result<O
             )))
         }
         "windows" => {
+            let log = folder.join("flowstate-install.log");
             Process::new("msiexec")
                 .arg("/i")
                 .arg(&package)
+                .arg("/l*v")
+                .arg(&log)
                 .spawn()
                 .context("Couldn't open the installer")?;
             Ok(Outcome::Quit(format!(

@@ -1,21 +1,61 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="Flow State" Manufacturer="Flow State" Version="$(var.AppVersion)" Scope="perMachine" UpgradeCode="4BE0295B-7C46-4DF1-978B-F1B0C6E4C087">
-    <MajorUpgrade DowngradeErrorMessage="A newer version of Flow State is already installed." />
+  <Package
+      Name="Flow State"
+      Manufacturer="Flow State"
+      Version="$(var.AppVersion)"
+      Scope="perUser"
+      UpgradeCode="4BE0295B-7C46-4DF1-978B-F1B0C6E4C087">
+    <SummaryInformation Description="Flow State — Local-first academic and technical workspace" />
+    <MajorUpgrade
+        AllowSameVersionUpgrades="yes"
+        DowngradeErrorMessage="A newer version of Flow State is already installed." />
     <Icon Id="FlowStateIcon" SourceFile="crates/desktop/assets/flow-state.ico" />
+    <Property Id="ARPPRODUCTICON" Value="FlowStateIcon" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/CWE-119/focus-flow-dashboard" />
+    <Property Id="ARPCOMMENTS" Value="Local-first desktop workspace for notes, focus, diagrams, and study" />
     <MediaTemplate EmbedCab="yes" />
-    <StandardDirectory Id="ProgramFiles64Folder">
-      <Directory Id="INSTALLFOLDER" Name="Flow State">
-        <Component Id="Application" Guid="*">
-          <File Id="FlowStateExe" Source="target\release\flowstate.exe" KeyPath="yes">
-            <Shortcut Id="StartFlowState" Directory="ProgramMenuFolder" Name="Flow State" Icon="FlowStateIcon" IconIndex="0" Advertise="yes" />
-          </File>
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsDir" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="Flow State">
+          <Component Id="ApplicationFiles" Guid="{A9E4C1B2-5D3E-4F7A-9B1C-2E6D8F4A0C31}">
+            <RegistryKey Root="HKCU" Key="Software\Flow State\Flow State">
+              <RegistryValue Name="Installed" Type="integer" Value="1" KeyPath="yes" />
+            </RegistryKey>
+            <File Id="FlowStateExe" Source="$(var.BinPath)" KeyPath="no" />
+            <File Id="LicenseFile" Source="LICENSE" KeyPath="no" />
+            <File Id="NoticesFile" Source="THIRD_PARTY_NOTICES.md" KeyPath="no" />
+            <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />
+            <RemoveFolder Id="RemoveProgramsDir" Directory="ProgramsDir" On="uninstall" />
+          </Component>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="FlowStateMenuDir" Name="Flow State">
+        <Component Id="ApplicationShortcut" Guid="{C4D82F90-7A1E-4B63-8E25-9F3A1D7C5B42}">
+          <RegistryKey Root="HKCU" Key="Software\Flow State\Flow State">
+            <RegistryValue Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+          </RegistryKey>
+          <Shortcut
+              Id="StartFlowState"
+              Name="Flow State"
+              Description="Local-first workspace for notes, focus, diagrams, and study"
+              Target="[INSTALLFOLDER]flowstate.exe"
+              WorkingDirectory="INSTALLFOLDER"
+              Icon="FlowStateIcon"
+              IconIndex="0"
+              Advertise="no" />
+          <RemoveFolder Id="RemoveFlowStateMenuDir" Directory="FlowStateMenuDir" On="uninstall" />
         </Component>
       </Directory>
     </StandardDirectory>
-    <StandardDirectory Id="ProgramMenuFolder" />
+
     <Feature Id="ApplicationFeature" Title="Flow State" Level="1">
-      <ComponentRef Id="Application" />
+      <ComponentRef Id="ApplicationFiles" />
+      <ComponentRef Id="ApplicationShortcut" />
     </Feature>
   </Package>
 </Wix>

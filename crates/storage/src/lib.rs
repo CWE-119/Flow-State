@@ -111,7 +111,7 @@ impl Store {
         let mut db = Connection::open(path)?;
         db.busy_timeout(StdDuration::from_secs(5))?;
         db.execute_batch(
-            "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;",
+            "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA temp_store=MEMORY; PRAGMA cache_size=-16000;",
         )?;
         // Take the write lock up front: a deferred transaction that reads first fails at
         // once with "database is locked" if another connection writes before it does.

@@ -1,4 +1,4 @@
-// FlowState Backend - SQLite Edition
+// Focus Flow Backend - SQLite Edition
 // Pure Node.js - no TypeScript compilation needed
 
 const express = require('express');

@@ -204,8 +204,11 @@ struct Running {
 struct State {
     /// Hash of the block's code.
     source: u64,
+    code_material: Option<usize>,
     parameters: Vec<scad::Parameter>,
     values: Vec<f64>,
+    program_key: u64,
+    program: String,
     /// A material picked here, overriding the code's.
     material: Option<usize>,
     view: view::View,
@@ -217,7 +220,11 @@ struct State {
     built: Option<Arc<Built>>,
     error: Option<String>,
     image: Option<(u64, egui::TextureHandle, view::Projection)>,
+    raster: view::Buffers,
+    interacting_until: Option<Instant>,
     sheets: Option<(u64, Vec<Sheet>)>,
+    sheets_running: Option<u64>,
+    sheets_ready: Option<(u64, Vec<RenderedSheet>)>,
     sliding: bool,
     /// A short message, such as where a file was saved.
     status: Option<(String, Instant)>,
@@ -225,13 +232,17 @@ struct State {
 
 /// One drawing view: its picture, how it was projected, and which view it is.
 type Sheet = (egui::TextureHandle, view::Projection, view::View);
+type RenderedSheet = (egui::ColorImage, view::Projection, view::View);
 
 impl State {
     fn new() -> State {
         State {
             source: 0,
+            code_material: None,
             parameters: Vec::new(),
             values: Vec::new(),
+            program_key: 0,
+            program: String::new(),
             material: None,
             view: view::View::HOME,
             engine: Engine::Preview,
@@ -241,10 +252,25 @@ impl State {
             built: None,
             error: None,
             image: None,
+            raster: view::Buffers::default(),
+            interacting_until: None,
             sheets: None,
+            sheets_running: None,
+            sheets_ready: None,
             sliding: false,
             status: None,
         }
+    }
+}
+
+fn view_key(view: view::View) -> (u8, u32, u32, u32) {
+    match view {
+        view::View::Orbit { yaw, pitch, zoom } => {
+            (0, yaw.to_bits(), pitch.to_bits(), zoom.to_bits())
+        }
+        view::View::Top => (1, 0, 0, 0),
+        view::View::Front => (2, 0, 0, 0),
+        view::View::Right => (3, 0, 0, 0),
     }
 }
 
@@ -266,7 +292,7 @@ fn build_preview(program: &str, resolution: usize, cancel: &AtomicBool) -> anyho
     let grid = solid::Grid::fit(&bounds, resolution, POINT_BUDGET)?;
     let mesh = solid::mesh(&model.shape, &grid, cancel)?;
     let prepared =
-        view::Prepared::new(&mesh).ok_or_else(|| anyhow::anyhow!("The model is empty"))?;
+        view::Prepared::new_closed(&mesh).ok_or_else(|| anyhow::anyhow!("The model is empty"))?;
     Ok(Built {
         volume: mesh.volume().abs(),
         bounds: prepared.bounds,
@@ -378,7 +404,8 @@ fn start(
                 state.built = Some(Arc::new(built));
                 state.error = None;
                 state.image = None;
-                state.sheets = None;
+                state.sheets_running = None;
+                state.sheets_ready = None;
             }
             Err(error) => state.error = Some(error.to_string()),
         }
@@ -425,12 +452,24 @@ pub fn show(ui: &mut egui::Ui, index: usize, code: &str) -> Option<String> {
     let source = hash(code);
     if state.source != source {
         state.source = source;
+        state.code_material = named_material(code);
         state.parameters = scad::parameters(code);
         state.values = state.parameters.iter().map(|p| p.value).collect();
+        state.program_key = 0;
         state.material = None;
         state.engine = Engine::Preview;
     }
-    let program = scad::with_values(code, &state.parameters, &state.values);
+    let mut values_hasher = std::collections::hash_map::DefaultHasher::new();
+    source.hash(&mut values_hasher);
+    for value in &state.values {
+        value.to_bits().hash(&mut values_hasher);
+    }
+    let program_key = values_hasher.finish().max(1);
+    if state.program_key != program_key {
+        state.program = scad::with_values(code, &state.parameters, &state.values);
+        state.program_key = program_key;
+    }
+    let program = state.program.clone();
     let resolution = if state.sliding {
         SLIDING_RESOLUTION
     } else {
@@ -441,12 +480,12 @@ pub fn show(ui: &mut egui::Ui, index: usize, code: &str) -> Option<String> {
     } else {
         0
     };
-    state.wanted = hash((&program, state.engine, engine_resolution));
+    state.wanted = hash((program_key, state.engine, engine_resolution));
     let running = state.running.as_ref().map(|r| r.key);
     if running != Some(state.wanted) && state.finished != state.wanted {
         start(ui.ctx(), &shared, state, program.clone(), resolution);
     }
-    let code_material = named_material(code);
+    let code_material = state.code_material;
     let mut link = None;
     egui::Frame::new()
         .inner_margin(10)
@@ -476,7 +515,7 @@ pub fn show(ui: &mut egui::Ui, index: usize, code: &str) -> Option<String> {
                 ui.add_space(6.);
                 link = panel(ui, id, state, code, &program, code_material);
             }
-            sheets(ui, id, state);
+            sheets(ui, id, &shared, state);
             messages(ui, state);
         });
     link
@@ -526,21 +565,29 @@ fn viewport(ui: &mut egui::Ui, state: &mut State, width: f32) {
         ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click_and_drag());
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 6, ui.visuals().faint_bg_color);
+    let mut interacted = false;
     if let view::View::Orbit { yaw, pitch, zoom } = &mut state.view {
         if response.dragged() {
             let delta = response.drag_delta();
-            *yaw -= delta.x * 0.45;
-            *pitch = (*pitch + delta.y * 0.45).clamp(-89., 89.);
+            if delta != egui::Vec2::ZERO {
+                *yaw -= delta.x * 0.45;
+                *pitch = (*pitch + delta.y * 0.45).clamp(-89., 89.);
+                interacted = true;
+            }
         }
         if response.hovered() {
             let factor = ui.input(|i| i.zoom_delta());
-            if factor != 1. {
+            if (factor - 1.).abs() > 1e-4 {
                 *zoom = (*zoom * factor).clamp(0.2, 12.);
+                interacted = true;
             }
         }
     }
     if response.double_clicked() {
         state.view = view::View::HOME;
+    }
+    if interacted || state.sliding {
+        state.interacting_until = Some(Instant::now() + Duration::from_millis(140));
     }
     let Some(built) = state.built.clone() else {
         let text = match (&state.error, &state.running) {
@@ -556,23 +603,55 @@ fn viewport(ui: &mut egui::Ui, state: &mut State, width: f32) {
         );
         return;
     };
+    let interactive = match state.interacting_until {
+        Some(until) => {
+            let now = Instant::now();
+            if now < until {
+                ui.ctx().request_repaint_after(
+                    until.saturating_duration_since(now) + Duration::from_millis(10),
+                );
+                true
+            } else {
+                state.interacting_until = None;
+                false
+            }
+        }
+        None => false,
+    };
     let ppp = ui.ctx().pixels_per_point();
-    let size = [(width * ppp) as usize, (height * ppp) as usize];
+    let full_size = [(width * ppp) as usize, (height * ppp) as usize];
+    let (render_size, render_margin, quality) = if interactive {
+        // Keep interactive drag/zoom responsive even on HiDPI screens, then sharpen once idle.
+        let scale = (520.0 / full_size[0].max(1) as f32).min(1.0);
+        (
+            [
+                ((full_size[0] as f32 * scale).round() as usize).max(64),
+                ((full_size[1] as f32 * scale).round() as usize).max(64),
+            ],
+            16. * ppp * scale,
+            view::Quality::Interactive,
+        )
+    } else {
+        (full_size, 16. * ppp, view::Quality::Sharp)
+    };
     let dark = ui.visuals().dark_mode;
     let key = hash((
         Arc::as_ptr(&built) as usize,
-        format!("{:?}", state.view),
-        size,
+        view_key(state.view),
+        render_size,
         dark,
+        quality,
     ));
-    if state.image.as_ref().is_none_or(|(k, ..)| *k != key) {
-        let (image, projection) = view::render(
+    if ui.is_rect_visible(rect) && state.image.as_ref().is_none_or(|(k, ..)| *k != key) {
+        let (image, projection) = view::render_into(
             &built.prepared,
             state.view,
-            size[0],
-            size[1],
-            16. * ppp,
+            render_size[0],
+            render_size[1],
+            render_margin,
             &style(dark),
+            quality,
+            &mut state.raster,
         );
         match &mut state.image {
             Some((old, texture, old_projection)) => {
@@ -955,7 +1034,7 @@ fn footprint(projection: &view::Projection, bounds: &solid::Aabb, ppp: f32) -> e
     rect
 }
 
-fn sheets(ui: &mut egui::Ui, id: egui::Id, state: &mut State) {
+fn sheets(ui: &mut egui::Ui, id: egui::Id, shared: &Shared, state: &mut State) {
     let Some(built) = state.built.clone() else {
         return;
     };
@@ -970,27 +1049,80 @@ fn sheets(ui: &mut egui::Ui, id: egui::Id, state: &mut State) {
             let size = [(width * ppp) as usize, (height * ppp) as usize];
             let dark = ui.visuals().dark_mode;
             let key = hash((Arc::as_ptr(&built) as usize, size, dark));
-            if state.sheets.as_ref().is_none_or(|(k, _)| *k != key) {
-                let views = [view::View::Top, view::View::Front, view::View::Right]
-                    .into_iter()
-                    .map(|v| {
-                        let (image, projection) = view::render(
-                            &built.prepared,
-                            v,
-                            size[0],
-                            size[1],
-                            30. * ppp,
-                            &style(dark),
-                        );
-                        let texture =
-                            ui.ctx()
-                                .load_texture("cad-sheet", image, egui::TextureOptions::LINEAR);
-                        (texture, projection, v)
-                    })
-                    .collect();
-                state.sheets = Some((key, views));
+
+            // Upload completed background orthographic renders into GPU textures without blocking.
+            if let Some((ready_key, rendered)) = state.sheets_ready.take() {
+                if let Some((old_key, existing)) = &mut state.sheets
+                    && existing.len() == rendered.len()
+                {
+                    *old_key = ready_key;
+                    for ((texture, old_proj, old_view), (image, proj, v)) in
+                        existing.iter_mut().zip(rendered)
+                    {
+                        texture.set(image, egui::TextureOptions::LINEAR);
+                        *old_proj = proj;
+                        *old_view = v;
+                    }
+                } else {
+                    let views = rendered
+                        .into_iter()
+                        .map(|(image, proj, v)| {
+                            let texture = ui.ctx().load_texture(
+                                "cad-sheet",
+                                image,
+                                egui::TextureOptions::LINEAR,
+                            );
+                            (texture, proj, v)
+                        })
+                        .collect();
+                    state.sheets = Some((ready_key, views));
+                }
             }
+
+            // Render the three orthographic sheets asynchronously in parallel so the UI stays smooth.
+            let stale = state.sheets.as_ref().is_none_or(|(k, _)| *k != key);
+            if stale && !state.sliding && state.sheets_running != Some(key) {
+                state.sheets_running = Some(key);
+                let built = built.clone();
+                let shared = shared.clone();
+                let ctx = ui.ctx().clone();
+                let margin = 30. * ppp;
+                std::thread::spawn(move || {
+                    let s = style(dark);
+                    let rendered = std::thread::scope(|scope| {
+                        let handles: Vec<_> =
+                            [view::View::Top, view::View::Front, view::View::Right]
+                                .into_iter()
+                                .map(|v| {
+                                    let prepared = &built.prepared;
+                                    let s = &s;
+                                    scope.spawn(move || {
+                                        let (img, proj) =
+                                            view::render(prepared, v, size[0], size[1], margin, s);
+                                        (img, proj, v)
+                                    })
+                                })
+                                .collect();
+                        handles
+                            .into_iter()
+                            .filter_map(|h| h.join().ok())
+                            .collect::<Vec<_>>()
+                    });
+                    if let Ok(mut guard) = shared.lock()
+                        && guard.sheets_running == Some(key)
+                    {
+                        guard.sheets_running = None;
+                        guard.sheets_ready = Some((key, rendered));
+                        ctx.request_repaint();
+                    }
+                });
+            }
+
             let Some((_, views)) = &state.sheets else {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(RichText::new("Rendering drawing views…").small().weak());
+                });
                 return;
             };
             let ink = ui.visuals().text_color();

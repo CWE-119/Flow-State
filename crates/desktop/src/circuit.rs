@@ -42,12 +42,20 @@ pub fn is_circuit(language: &str, text: &str) -> bool {
 /// Wraps bare `\begin{circuitikz} … \end{circuitikz}` environments written in Markdown in a
 /// `circuitikz` fence so they preview instead of showing as paragraph text.
 pub fn fence_environments(markdown: &str) -> Cow<'_, str> {
+    fence_environments_with_map(markdown).0
+}
+
+/// Fences bare `\begin{circuitikz}` blocks and, when modified, returns a map from each
+/// normalized 0-based line index back to its original 0-based line index in `markdown`.
+pub fn fence_environments_with_map(markdown: &str) -> (Cow<'_, str>, Option<Vec<usize>>) {
     if !markdown.contains("\\begin{circuitikz}") {
-        return Cow::Borrowed(markdown);
+        return (Cow::Borrowed(markdown), None);
     }
     let mut out = String::with_capacity(markdown.len() + 32);
+    let mut line_map = Vec::with_capacity(markdown.lines().count() + 4);
     let mut fence: Option<String> = None;
     let mut open = false;
+    let mut orig_line = 0usize;
     for line in markdown.split_inclusive('\n') {
         let trimmed = line.trim_start();
         if !open {
@@ -63,15 +71,20 @@ pub fn fence_environments(markdown: &str) -> Cow<'_, str> {
                 fence = Some(marker);
             } else if trimmed.starts_with("\\begin{circuitikz}") {
                 out.push_str("```circuitikz\n");
+                line_map.push(orig_line);
                 open = true;
             }
         }
         out.push_str(line);
+        line_map.push(orig_line);
+        let ended_with_nl = line.ends_with('\n');
+        orig_line += 1;
         if open && trimmed.trim_end().ends_with("\\end{circuitikz}") {
-            if !line.ends_with('\n') {
+            if !ended_with_nl {
                 out.push('\n');
             }
             out.push_str("```\n");
+            line_map.push(orig_line.saturating_sub(1));
             open = false;
         }
     }
@@ -80,8 +93,9 @@ pub fn fence_environments(markdown: &str) -> Cow<'_, str> {
             out.push('\n');
         }
         out.push_str("```\n");
+        line_map.push(orig_line.saturating_sub(1));
     }
-    Cow::Owned(out)
+    (Cow::Owned(out), Some(line_map))
 }
 
 /// The LaTeX for a circuit block: the source itself when it already has the environment.

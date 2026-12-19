@@ -1,10 +1,13 @@
 //! Render note diagrams and canvas exports without a browser.
+//! All SVG diagrams (CircuiTikZ, WaveDrom, Schemdraw, Mermaid, DBML, and raw SVG blocks)
+//! match the active app background & theme, with zero-allocation hash cache lookups.
 use anyhow::{Context, Result, ensure};
-use eframe::egui::{self, ColorImage};
+use eframe::egui::{self, Color32, ColorImage};
 use resvg::usvg;
 use std::{
     collections::{HashMap, HashSet},
     fmt::Write as _,
+    hash::{Hash, Hasher},
     io::Cursor,
     sync::{Arc, Mutex, OnceLock},
 };
@@ -82,6 +85,10 @@ pub fn board_png(board: &flowstate_domain::Board) -> Result<Vec<u8>> {
     Ok(raster(&board.svg()?, 4096)?.encode_png()?)
 }
 
+pub fn svg_png(svg: &str) -> Result<Vec<u8>> {
+    Ok(raster(svg, 4096)?.encode_png()?)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
     Mermaid,
@@ -101,19 +108,59 @@ pub enum Kind {
         ink: [u8; 3],
         paper: [u8; 3],
     },
-    /// SVG markup from a note or from a Python render, drawn on white like an image.
+    /// SVG markup from a note or from a Python render, blended onto the app's background.
     Svg,
     EmbeddedImage,
     RemoteImage,
 }
 
-#[derive(Default)]
-struct Cache {
-    entries: HashMap<(Kind, Arc<str>), Result<egui::TextureHandle, String>>,
-    queue: HashSet<(Kind, Arc<str>)>,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct DiagramTheme {
+    bg: [u8; 3],
+    surface: [u8; 3],
+    header: [u8; 3],
+    border: [u8; 3],
+    ink: [u8; 3],
+    muted: [u8; 3],
+    accent: [u8; 3],
 }
 
-fn render(kind: Kind, source: &str) -> Result<ColorImage> {
+impl DiagramTheme {
+    fn from_visuals(visuals: &egui::Visuals) -> Self {
+        let rgb = |c: Color32| [c.r(), c.g(), c.b()];
+        let header = crate::theme::surface(visuals.faint_bg_color, visuals.hyperlink_color, 0.14);
+        Self {
+            bg: rgb(visuals.panel_fill),
+            surface: rgb(visuals.faint_bg_color),
+            header: rgb(header),
+            border: rgb(visuals.widgets.noninteractive.bg_stroke.color),
+            ink: rgb(visuals.text_color()),
+            muted: rgb(visuals.weak_text_color()),
+            accent: rgb(visuals.hyperlink_color),
+        }
+    }
+
+    fn hex(rgb: [u8; 3]) -> String {
+        format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2])
+    }
+}
+
+#[derive(Default)]
+struct Cache {
+    entries: HashMap<u64, Result<egui::TextureHandle, String>>,
+    queue: HashSet<u64>,
+}
+
+fn cache_key(kind: Kind, source: &str, theme: Option<DiagramTheme>) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    kind.hash(&mut h);
+    source.len().hash(&mut h);
+    source.hash(&mut h);
+    theme.hash(&mut h);
+    h.finish()
+}
+
+fn render(kind: Kind, source: &str, theme: DiagramTheme) -> Result<ColorImage> {
     if kind == Kind::EmbeddedImage {
         return crate::canvas_render::decode_image(source);
     }
@@ -126,20 +173,61 @@ fn render(kind: Kind, source: &str) -> Result<ColorImage> {
         "The diagram exceeds the preview limit"
     );
     let svg = match kind {
-        Kind::Mermaid => mermaid_rs_renderer::render(source)?,
-        Kind::Dbml => dbml_svg(source)?,
+        Kind::Mermaid => mermaid_svg(source, theme)?,
+        Kind::Dbml => dbml_svg(source, theme)?,
         Kind::Circuit { ink, paper } => crate::circuit::svg(source, ink, paper)?,
         Kind::WaveDrom { ink, paper } => crate::wavedrom::svg(source, ink, paper)?,
         Kind::Schemdraw { ink, paper } => crate::schemdraw::svg(source, ink, paper)?,
         Kind::Svg => source.to_owned(),
         Kind::EmbeddedImage | Kind::RemoteImage => unreachable!(),
     };
-    let background = (kind == Kind::Svg).then_some(tiny_skia::Color::WHITE);
+    let background = (kind == Kind::Svg).then_some(tiny_skia::Color::from_rgba8(
+        theme.bg[0],
+        theme.bg[1],
+        theme.bg[2],
+        255,
+    ));
     let pixels = raster_on(&svg, 2048, background)?;
     Ok(ColorImage::from_rgba_premultiplied(
         [pixels.width() as usize, pixels.height() as usize],
         pixels.data(),
     ))
+}
+
+fn mermaid_svg(source: &str, palette: DiagramTheme) -> Result<String> {
+    let bg = DiagramTheme::hex(palette.bg);
+    let surface = DiagramTheme::hex(palette.surface);
+    let header = DiagramTheme::hex(palette.header);
+    let border = DiagramTheme::hex(palette.border);
+    let ink = DiagramTheme::hex(palette.ink);
+    let accent = DiagramTheme::hex(palette.accent);
+
+    let mut theme = mermaid_rs_renderer::Theme::modern();
+    theme.font_family = "Inter".into();
+    theme.background = bg.clone();
+    theme.edge_label_background = bg;
+    theme.primary_color = surface.clone();
+    theme.secondary_color = header.clone();
+    theme.tertiary_color = surface.clone();
+    theme.cluster_background = surface.clone();
+    theme.cluster_border = border.clone();
+    theme.primary_border_color = border.clone();
+    theme.primary_text_color = ink.clone();
+    theme.text_color = ink.clone();
+    theme.line_color = ink;
+    theme.sequence_actor_fill = surface.clone();
+    theme.sequence_actor_border = border.clone();
+    theme.sequence_actor_line = border.clone();
+    theme.sequence_note_fill = header;
+    theme.sequence_note_border = accent.clone();
+    theme.sequence_activation_fill = surface;
+    theme.sequence_activation_border = accent;
+
+    let options = mermaid_rs_renderer::RenderOptions {
+        theme,
+        layout: mermaid_rs_renderer::LayoutConfig::default(),
+    };
+    mermaid_rs_renderer::render_with_options(source, options)
 }
 
 pub fn show_remote_image(ui: &mut egui::Ui, source: &str) {
@@ -156,16 +244,31 @@ fn limit(kind: Kind) -> usize {
 }
 
 pub fn show(ui: &mut egui::Ui, kind: Kind, source: &str) {
+    let _ = show_with_sense(ui, kind, source, egui::Sense::hover());
+}
+
+pub fn show_clickable(ui: &mut egui::Ui, kind: Kind, source: &str) -> Option<egui::Response> {
+    show_with_sense(ui, kind, source, egui::Sense::click())
+}
+
+fn show_with_sense(
+    ui: &mut egui::Ui,
+    kind: Kind,
+    source: &str,
+    sense: egui::Sense,
+) -> Option<egui::Response> {
     if source.len() > limit(kind) {
         ui.label(egui::RichText::new("Preview exceeds the size limit").weak());
-        return;
+        return None;
     }
     let ctx = ui.ctx().clone();
     let cache = ctx.data_mut(|data| {
         data.get_temp_mut_or_default::<Arc<Mutex<Cache>>>(egui::Id::new("note-graphics"))
             .clone()
     });
-    let key = (kind, Arc::from(source));
+    let theme = DiagramTheme::from_visuals(ui.visuals());
+    let theme_key = matches!(kind, Kind::Mermaid | Kind::Dbml | Kind::Svg).then_some(theme);
+    let key = cache_key(kind, source, theme_key);
     let requested = if kind == Kind::RemoteImage {
         let (ready, capacity) = {
             let state = cache.lock().expect("graphics cache");
@@ -182,7 +285,7 @@ pub fn show(ui: &mut egui::Ui, kind: Kind, source: &str) {
         {
             true
         } else {
-            return;
+            return None;
         }
     } else {
         ui.clip_rect()
@@ -193,15 +296,14 @@ pub fn show(ui: &mut egui::Ui, kind: Kind, source: &str) {
     let (output, start) = {
         let mut state = cache.lock().expect("graphics cache");
         let output = state.entries.get(&key).cloned();
-        let start = output.is_none()
-            && state.queue.len() < 2
-            && requested
-            && state.queue.insert(key.clone());
+        let start =
+            output.is_none() && state.queue.len() < 2 && requested && state.queue.insert(key);
         (output, start)
     };
     if start {
+        let owned_source: Arc<str> = Arc::from(source);
         std::thread::spawn(move || {
-            let result = std::panic::catch_unwind(|| render(kind, &key.1))
+            let result = std::panic::catch_unwind(|| render(kind, &owned_source, theme))
                 .unwrap_or_else(|_| Err(anyhow::anyhow!("The preview could not be rendered")))
                 .map(|image| ctx.load_texture("note graphic", image, egui::TextureOptions::LINEAR))
                 .map_err(|error| error.to_string());
@@ -227,22 +329,30 @@ pub fn show(ui: &mut egui::Ui, kind: Kind, source: &str) {
         Some(Ok(texture)) => {
             let size = texture.size_vec2();
             let scale = (ui.available_width() / size.x).min(1.);
-            ui.image((texture.id(), size * scale));
+            let response = ui.add(egui::Image::new((texture.id(), size * scale)).sense(sense));
+            Some(response)
         }
         Some(Err(error)) => {
-            // Say what went wrong; the first line is usually enough to fix the source.
             let first = error.lines().next().unwrap_or_default();
             let short: String = first.chars().take(160).collect();
-            ui.label(egui::RichText::new(format!("Preview unavailable: {short}")).weak())
+            let response = ui
+                .add(
+                    egui::Label::new(
+                        egui::RichText::new(format!("Preview unavailable: {short}")).weak(),
+                    )
+                    .sense(sense),
+                )
                 .on_hover_text(error);
+            Some(response)
         }
         None => {
             ui.label(egui::RichText::new("Rendering preview…").weak());
+            None
         }
     }
 }
 
-fn dbml_svg(source: &str) -> Result<String> {
+fn dbml_svg(source: &str, palette: DiagramTheme) -> Result<String> {
     use dbml_rs::ast::TopLevelBlock;
     let schema = dbml_rs::parse_dbml(source).map_err(|error| anyhow::anyhow!("{error}"))?;
     let tables = schema.tables();
@@ -266,11 +376,17 @@ fn dbml_svg(source: &str) -> Result<String> {
                 .max()
                 .unwrap_or(0);
     }
+    let bg = DiagramTheme::hex(palette.bg);
+    let surface = DiagramTheme::hex(palette.surface);
+    let header = DiagramTheme::hex(palette.header);
+    let border = DiagramTheme::hex(palette.border);
+    let ink = DiagramTheme::hex(palette.ink);
+    let muted = DiagramTheme::hex(palette.muted);
+
     let escape = flowstate_domain::diagrams::escape_xml;
     let mut svg = format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\" font-family=\"sans-serif\" font-size=\"13\">",
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{y}\" font-family=\"Inter, sans-serif\" font-size=\"13\"><rect width=\"100%\" height=\"100%\" fill=\"{bg}\"/>",
         columns * 294 + 16,
-        y,
     );
     let table_index = |reference: &dbml_rs::ast::RefIdent| {
         tables.iter().position(|table| {
@@ -309,7 +425,7 @@ fn dbml_svg(source: &str) -> Result<String> {
         let target = if x1 == x2 { x2 + 256 } else { target };
         let _ = write!(
             svg,
-            "<path d=\"M {elapsed} {y1} H {mid} V {y2} H {target}\" fill=\"none\" stroke=\"#64748b\" stroke-width=\"2\"/><circle cx=\"{target}\" cy=\"{y2}\" r=\"4\" fill=\"#64748b\"/><title>{}</title>",
+            "<path d=\"M {elapsed} {y1} H {mid} V {y2} H {target}\" fill=\"none\" stroke=\"{muted}\" stroke-width=\"2\"/><circle cx=\"{target}\" cy=\"{y2}\" r=\"4\" fill=\"{muted}\"/><title>{}</title>",
             escape(label)
         );
     };
@@ -341,7 +457,7 @@ fn dbml_svg(source: &str) -> Result<String> {
             + &table.ident.name.to_string;
         let _ = write!(
             svg,
-            "<rect x=\"{x}\" y=\"{y}\" width=\"256\" height=\"{height}\" rx=\"7\" fill=\"#f8fafc\" stroke=\"#cbd5e1\"/><rect x=\"{x}\" y=\"{y}\" width=\"256\" height=\"28\" rx=\"6\" fill=\"#dbeafe\"/><text x=\"{}\" y=\"{}\" fill=\"#172554\">{}</text>",
+            "<rect x=\"{x}\" y=\"{y}\" width=\"256\" height=\"{height}\" rx=\"7\" fill=\"{surface}\" stroke=\"{border}\"/><rect x=\"{x}\" y=\"{y}\" width=\"256\" height=\"28\" rx=\"6\" fill=\"{header}\"/><text x=\"{}\" y=\"{}\" fill=\"{ink}\">{}</text>",
             x + 10,
             y + 19,
             escape(&name)
@@ -360,7 +476,7 @@ fn dbml_svg(source: &str) -> Result<String> {
             let label: String = label.chars().take(37).collect();
             let _ = write!(
                 svg,
-                "<text x=\"{}\" y=\"{}\" fill=\"#1e293b\">{}</text>",
+                "<text x=\"{}\" y=\"{}\" fill=\"{ink}\">{}</text>",
                 x + 10,
                 y + 44 + 20 * index,
                 escape(&label)
@@ -375,7 +491,7 @@ fn dbml_svg(source: &str) -> Result<String> {
 pub(crate) mod tests {
     use super::*;
 
-    /// Rasterizes `svg` on white, as an SVG block is shown.
+    /// Rasterizes `svg` on white for deterministic visual inspection in unit tests.
     pub(crate) fn render_svg(svg: &str) -> tiny_skia::Pixmap {
         raster_on(svg, 2048, Some(tiny_skia::Color::WHITE)).expect("SVG rasterizes")
     }
@@ -387,15 +503,19 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn svg_blocks_draw_on_white_without_external_files() {
+    fn svg_blocks_match_active_app_background_without_external_files() {
+        let mut visuals = egui::Visuals::light();
+        visuals.panel_fill = egui::Color32::from_rgb(232, 224, 212);
+        let theme = DiagramTheme::from_visuals(&visuals);
         let image = render(
             Kind::Svg,
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><circle cx="10" cy="10" r="8" fill="red"/><image href="/etc/hosts" width="10" height="10"/></svg>"#,
+            theme,
         )
         .unwrap();
-        // The corner is the white background, not transparency.
-        assert_eq!(image.pixels[0].to_array(), [255, 255, 255, 255]);
-        assert!(render(Kind::Svg, "<svg").is_err());
+        // The corner matches the active app background, not harsh white or transparency.
+        assert_eq!(image.pixels[0].to_array(), [232, 224, 212, 255]);
+        assert!(render(Kind::Svg, "<svg", theme).is_err());
     }
 
     /// The editor tour is the showcase: every example in it must draw without an error.
@@ -404,6 +524,7 @@ pub(crate) mod tests {
         use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
         let tour = include_str!("../assets/editor-tour.md");
         let (ink, paper) = ([20, 20, 20], [255, 255, 255]);
+        let theme = DiagramTheme::from_visuals(&egui::Visuals::light());
         let mut block: Option<(String, String)> = None;
         let mut seen = Vec::new();
         for event in Parser::new(tour) {
@@ -439,7 +560,7 @@ pub(crate) mod tests {
                         _ => None,
                     };
                     if let Some(kind) = kind {
-                        let image = render(kind, &text);
+                        let image = render(kind, &text, theme);
                         assert!(image.is_ok(), "{text}\n{:?}", image.err());
                         assert!(image.unwrap().pixels.iter().any(|pixel| pixel.a() != 0));
                     }
@@ -467,9 +588,20 @@ pub(crate) mod tests {
 
     #[test]
     fn renders_mermaid_dbml_and_board_png() {
-        let mermaid = render(Kind::Mermaid, "flowchart LR\nA[Lecture] --> B[Review]").unwrap();
+        let theme = DiagramTheme::from_visuals(&egui::Visuals::light());
+        let mermaid = render(
+            Kind::Mermaid,
+            "flowchart LR\nA[Lecture] --> B[Review]",
+            theme,
+        )
+        .unwrap();
         assert!(mermaid.pixels.iter().any(|pixel| pixel.a() != 0));
-        let dbml = render(Kind::Dbml, "Table students {\n id integer [pk]\n}\nTable labs {\n id integer [pk]\n student_id integer [ref: > students.id]\n}").unwrap();
+        let dbml = render(
+            Kind::Dbml,
+            "Table students {\n id integer [pk]\n}\nTable labs {\n id integer [pk]\n student_id integer [ref: > students.id]\n}",
+            theme,
+        )
+        .unwrap();
         assert!(dbml.pixels.iter().any(|pixel| pixel.a() != 0));
         let board = flowstate_domain::Board {
             format: "focusflow-board-v2".into(),
@@ -479,114 +611,22 @@ pub(crate) mod tests {
         let circuit = render(
             Kind::Circuit {
                 ink: [20, 20, 20],
-                paper: [255, 255, 255],
+                paper: [244, 240, 232],
             },
-            "\\draw (0,0) to[R=$R_1$, *-o] (2,0) node[ground]{};",
+            r"\begin{circuitikz}\draw (0,0) to[R=$R_1$] (3,0);\end{circuitikz}",
+            theme,
         )
         .unwrap();
         assert!(circuit.pixels.iter().any(|pixel| pixel.a() != 0));
-    }
-
-    /// Writes WaveDrom, Schemdraw and SVG previews for visual review:
-    /// `FLOWSTATE_DIAGRAM_DIR=… cargo test -p flowstate-desktop dump_diagram_previews -- --ignored`.
-    #[test]
-    #[ignore]
-    fn dump_diagram_previews() {
-        let Ok(dir) = std::env::var("FLOWSTATE_DIAGRAM_DIR") else {
-            return;
-        };
-        std::fs::create_dir_all(&dir).expect("create preview directory");
-        let (ink, paper) = ([230, 230, 230], [27, 27, 31]);
-        let samples = [
-            (
-                "wavedrom-bus",
-                Kind::WaveDrom { ink, paper },
-                "{ signal: [\n  { name: 'clk', wave: 'P.......' },\n  { name: 'dat', wave: 'x.345x|=.x', data: ['head', 'body', 'tail', 'data'] },\n  { name: 'req', wave: '0.1..0|1.0' },\n  {},\n  ['Bus', { name: 'ack', wave: '1.....|01.' }, { name: 'oe', wave: 'z..1..|0.z' }]\n], head: { text: 'Read cycle', tick: 0 }, foot: { tock: 1 } }",
-            ),
-            (
-                "wavedrom-reg",
-                Kind::WaveDrom { ink, paper },
-                "{reg: [{bits: 7, name: 'opcode', attr: 'OP-IMM'}, {bits: 5, name: 'rd', attr: 'dest', type: 4}, {bits: 3, name: 'funct3', type: 5}, {bits: 5, name: 'rs1', type: 3}, {bits: 12, name: 'imm[11:0]', type: 6}]}",
-            ),
-            (
-                "schemdraw-rc",
-                Kind::Schemdraw { ink, paper },
-                "import schemdraw\nimport schemdraw.elements as elm\n\nwith schemdraw.Drawing() as d:\n    elm.SourceV().up().label('5 V')\n    elm.Resistor().right().label('$R_1$').label('1 kΩ', loc='bottom').dot()\n    elm.Capacitor().down().label('$C_1$').label(['+', '$v_C$', '-'], loc='bottom')\n    elm.Line().left()\n",
-            ),
-            (
-                "schemdraw-opamp",
-                Kind::Schemdraw { ink, paper },
-                "import schemdraw\nimport schemdraw.elements as elm\nwith schemdraw.Drawing() as d:\n    op = elm.Opamp(leads=True)\n    elm.Line().down(d.unit/4).at(op.in2)\n    elm.Ground(lead=False)\n    Rin = elm.Resistor().at(op.in1).left().idot().label('$R_{in}$', loc='bot').label('$v_{in}$', loc='left')\n    elm.Line().up(d.unit/2).at(op.in1)\n    elm.Resistor().tox(op.out).label('$R_f$')\n    elm.Line().toy(op.out).dot()\n    elm.Line().right(d.unit/4).at(op.out).label('$v_{o}$', loc='right')\n",
-            ),
-            (
-                "schemdraw-ladder",
-                Kind::Schemdraw { ink, paper },
-                "import schemdraw\nfrom schemdraw import elements as elm\nwith schemdraw.Drawing() as d:\n    elm.SourceSin().up().label('$v_s$')\n    for i in range(3):\n        elm.Resistor().right().label(f'$R_{i+1}$')\n        d.push()\n        elm.Capacitor().down().label(f'$C_{i+1}$')\n        elm.Ground()\n        d.pop()\n    elm.Line().right(1).dot(open=True)\n    R = elm.Resistor().at((0, 0)).right().tox(9).label('return', loc='bottom')\n    elm.CurrentLabelInline(direction='in').at(R).label('$i$')\n",
-            ),
-            (
-                "svg-block",
-                Kind::Svg,
-                "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"80\"><rect x=\"10\" y=\"10\" width=\"180\" height=\"60\" rx=\"10\" fill=\"#dbeafe\" stroke=\"#2563eb\"/><text x=\"100\" y=\"45\" text-anchor=\"middle\">Label</text></svg>",
-            ),
-        ];
-        for (name, kind, source) in samples {
-            let image = render(kind, source).unwrap_or_else(|e| panic!("{name}: {e}"));
-            let mut rgba = image::RgbaImage::new(image.size[0] as u32, image.size[1] as u32);
-            for (i, p) in image.pixels.iter().enumerate() {
-                let [r, g, b, a] = p.to_srgba_unmultiplied();
-                let blend = |c: u8, bg: u8| {
-                    ((c as u32 * a as u32 + bg as u32 * (255 - a as u32)) / 255) as u8
-                };
-                rgba.put_pixel(
-                    (i % image.size[0]) as u32,
-                    (i / image.size[0]) as u32,
-                    image::Rgba([blend(r, 27), blend(g, 27), blend(b, 31), 255]),
-                );
-            }
-            rgba.save(std::path::Path::new(&dir).join(format!("{name}.png")))
-                .unwrap();
-        }
-    }
-
-    /// Writes circuit previews for visual review: `FLOWSTATE_CIRCUIT_DIR=… cargo test -- --ignored`.
-    #[test]
-    #[ignore]
-    fn dump_circuit_previews() {
-        let Ok(dir) = std::env::var("FLOWSTATE_CIRCUIT_DIR") else {
-            return;
-        };
-        std::fs::create_dir_all(&dir).expect("create preview directory");
-        let mut sources: Vec<(String, String)> = crate::circuit::TEMPLATES
-            .iter()
-            .map(|(name, source)| (name.to_string(), source.to_string()))
-            .collect();
-        if let Ok(extra) = std::env::var("FLOWSTATE_CIRCUIT_FILE") {
-            sources.push(("extra".into(), std::fs::read_to_string(extra).unwrap()));
-        }
-        for (name, source) in sources {
-            let image = render(
-                Kind::Circuit {
-                    ink: [230, 230, 230],
-                    paper: [27, 27, 31],
-                },
-                &source,
-            )
-            .unwrap_or_else(|e| panic!("{name}: {e}"));
-            let mut rgba = image::RgbaImage::new(image.size[0] as u32, image.size[1] as u32);
-            for (i, p) in image.pixels.iter().enumerate() {
-                let [r, g, b, a] = p.to_srgba_unmultiplied();
-                // Composite on the dark paper so the preview reads like the app.
-                let blend = |c: u8, bg: u8| {
-                    ((c as u32 * a as u32 + bg as u32 * (255 - a as u32)) / 255) as u8
-                };
-                rgba.put_pixel(
-                    (i % image.size[0]) as u32,
-                    (i / image.size[0]) as u32,
-                    image::Rgba([blend(r, 27), blend(g, 27), blend(b, 31), 255]),
-                );
-            }
-            rgba.save(format!("{dir}/{}.png", name.replace(' ', "-")))
-                .unwrap();
-        }
+        let wavedrom = render(
+            Kind::WaveDrom {
+                ink: [20, 20, 20],
+                paper: [244, 240, 232],
+            },
+            "{ signal: [{ name: 'clk', wave: 'p...' }] }",
+            theme,
+        )
+        .unwrap();
+        assert!(wavedrom.pixels.iter().any(|pixel| pixel.a() != 0));
     }
 }
