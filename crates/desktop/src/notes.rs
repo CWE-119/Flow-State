@@ -8,6 +8,30 @@ impl App {
         changed |= ui
             .checkbox(&mut self.editor.important, "Mark important")
             .changed();
+        ui.menu_button(format!("Lifecycle: {}", self.editor.stage.label()), |ui| {
+            for stage in KnowledgeStage::ALL {
+                if ui
+                    .selectable_value(&mut self.editor.stage, stage, stage.label())
+                    .on_hover_text(stage.description())
+                    .changed()
+                {
+                    changed = true;
+                    ui.close();
+                }
+            }
+        });
+        ui.menu_button(format!("Lifecycle: {}", self.editor.stage.label()), |ui| {
+            for stage in KnowledgeStage::ALL {
+                if ui
+                    .selectable_value(&mut self.editor.stage, stage, stage.label())
+                    .on_hover_text(stage.description())
+                    .changed()
+                {
+                    changed = true;
+                    ui.close();
+                }
+            }
+        });
         changed |= ui
             .add(
                 crate::widgets::field(&mut self.editor.tags)
@@ -38,28 +62,34 @@ impl App {
             self.reader.templates = true;
             ui.close();
         }
-        if ui.button("Capture handwriting").clicked() {
+        if self.plugin_enabled(FeaturePlugin::AiAssistant)
+            && ui.button("Capture handwriting").clicked()
+        {
             self.handwriting.open = true;
             ui.close();
         }
-        if ui.button("Insert CircuiTikZ diagram").clicked() {
+        if self.plugin_enabled(FeaturePlugin::TechnicalDiagrams)
+            && ui.button("Insert CircuiTikZ diagram").clicked()
+        {
             self.insert_circuitikz_diagram();
             ui.close();
         }
-        if ui
-            .button(if self.linter.open {
-                "Hide Problems panel"
-            } else {
-                "Show Problems panel"
-            })
-            .clicked()
+        if self.plugin_enabled(FeaturePlugin::AcademicLinter)
+            && ui
+                .button(if self.linter.open {
+                    "Hide Problems panel"
+                } else {
+                    "Show Problems panel"
+                })
+                .clicked()
         {
             self.toggle_problems_panel();
             ui.close();
         }
-        if ui
-            .add_enabled(self.editor.id != 0, egui::Button::new("Create recall card"))
-            .clicked()
+        if self.plugin_enabled(FeaturePlugin::LearningIntelligence)
+            && ui
+                .add_enabled(self.editor.id != 0, egui::Button::new("Create recall card"))
+                .clicked()
         {
             if self.answer.is_empty() && self.assistant.selection.len() <= 12_000 {
                 self.answer = self.assistant.selection.clone();
@@ -132,13 +162,14 @@ impl App {
             ui.close();
         }
         let selected = !self.assistant.selection.is_empty();
-        if ui
-            .button(if selected {
-                "Ask AI about selection"
-            } else {
-                "Ask AI about note"
-            })
-            .clicked()
+        if self.plugin_enabled(FeaturePlugin::AiAssistant)
+            && ui
+                .button(if selected {
+                    "Ask AI about selection"
+                } else {
+                    "Ask AI about note"
+                })
+                .clicked()
         {
             self.assistant.scope = if selected {
                 crate::assistant::Scope::Selection

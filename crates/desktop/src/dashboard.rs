@@ -7,7 +7,7 @@ use crate::{
 use chrono::{Datelike, Duration as Days, Local, NaiveDate, Utc};
 use eframe::egui::{self, Color32, RichText};
 use flowstate_application::{Command, Form, FormKind};
-use flowstate_domain::Reminder;
+use flowstate_domain::{FeaturePlugin, Reminder};
 use std::{
     collections::HashMap,
     time::{Duration, Instant},
@@ -78,16 +78,28 @@ impl App {
                             self.go_forward();
                         }
                     }
-                    for (page, label, selected) in [
-                        (Page::Home, "Focus", self.page == Page::Home),
-                        (Page::Notes, "Notes", notes),
+                    let show_study = self.plugin_enabled(FeaturePlugin::LearningIntelligence)
+                        || self.plugin_enabled(FeaturePlugin::AcademicPlanner);
+                    let show_canvas = self.plugin_enabled(FeaturePlugin::DrawingCanvas);
+                    for (page, label, selected, visible) in [
+                        (Page::Home, "Focus", self.page == Page::Home, true),
+                        (Page::Notes, "Notes", notes, true),
                         (
                             Page::Learning,
                             "Study",
                             matches!(self.page, Page::Learning | Page::Study),
+                            show_study,
                         ),
-                        (Page::Canvas, "Canvas", self.page == Page::Canvas),
+                        (
+                            Page::Canvas,
+                            "Canvas",
+                            self.page == Page::Canvas,
+                            show_canvas,
+                        ),
                     ] {
+                        if !visible {
+                            continue;
+                        }
                         if ui
                             .add(egui::Button::new(label).selected(selected).frame(selected))
                             .clicked()
@@ -124,7 +136,9 @@ impl App {
                             self.theme_menu(ui);
                             if compact {
                                 ui.separator();
-                                if ui.button("Assistant").clicked() {
+                                if self.plugin_enabled(FeaturePlugin::AiAssistant)
+                                    && ui.button("Assistant").clicked()
+                                {
                                     self.assistant.open = !self.assistant.open;
                                     ui.close();
                                 }
@@ -147,13 +161,14 @@ impl App {
                                 self.page = Page::Settings;
                             }
                         }
-                        if ui
-                            .add(
-                                egui::Button::new("AI")
-                                    .selected(self.assistant.open)
-                                    .frame(self.assistant.open),
-                            )
-                            .clicked()
+                        if self.plugin_enabled(FeaturePlugin::AiAssistant)
+                            && ui
+                                .add(
+                                    egui::Button::new("AI")
+                                        .selected(self.assistant.open)
+                                        .frame(self.assistant.open),
+                                )
+                                .clicked()
                         {
                             self.assistant.open = !self.assistant.open;
                         }
@@ -189,16 +204,23 @@ impl App {
             });
     }
     fn tools_menu(&mut self, ui: &mut egui::Ui) {
-        for (label, page) in [
-            ("Features", Page::Features),
-            ("Study & research", Page::Learning),
-            ("Active recall", Page::Study),
-            ("Canvas", Page::Canvas),
-            ("ASCII diagrams", Page::Diagrams),
-            ("Tasks", Page::Tasks),
-            ("Share & backups", Page::Sharing),
-            ("Plugins", Page::Plugins),
+        let show_study = self.plugin_enabled(FeaturePlugin::AcademicPlanner);
+        let show_recall = self.plugin_enabled(FeaturePlugin::LearningIntelligence);
+        let show_canvas = self.plugin_enabled(FeaturePlugin::DrawingCanvas);
+        let show_diagrams = self.plugin_enabled(FeaturePlugin::TechnicalDiagrams);
+        for (label, page, visible) in [
+            ("Features", Page::Features, true),
+            ("Study & research", Page::Learning, show_study),
+            ("Active recall", Page::Study, show_recall),
+            ("Canvas", Page::Canvas, show_canvas),
+            ("ASCII diagrams", Page::Diagrams, show_diagrams),
+            ("Tasks", Page::Tasks, true),
+            ("Share & backups", Page::Sharing, true),
+            ("Plugins", Page::Plugins, true),
         ] {
+            if !visible {
+                continue;
+            }
             if ui.button(label).clicked() {
                 self.page = page;
                 ui.close();

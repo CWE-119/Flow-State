@@ -38,6 +38,7 @@ struct NoteMeta {
     folder: Option<i64>,
     pinned: bool,
     important: bool,
+    stage: flowstate_domain::KnowledgeStage,
     tags: Vec<String>,
 }
 
@@ -120,6 +121,7 @@ impl Tree {
                     folder: parent,
                     pinned: note.pinned,
                     important: note.important,
+                    stage: note.stage,
                     tags: note_tags,
                 },
             );
@@ -153,6 +155,22 @@ impl Tree {
             })
             .map(|(id, _)| *id)
             .collect()
+    }
+
+    /// Notes in a given knowledge lifecycle stage.
+    fn in_stage(&self, stage: flowstate_domain::KnowledgeStage) -> HashSet<i64> {
+        self.notes
+            .iter()
+            .filter(|(_, note)| note.stage == stage)
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    fn stage_count(&self, stage: flowstate_domain::KnowledgeStage) -> usize {
+        self.notes
+            .values()
+            .filter(|note| note.stage == stage)
+            .count()
     }
 
     fn ancestors(&self, folder: Option<i64>) -> impl Iterator<Item = &Folder> {
@@ -238,6 +256,7 @@ pub struct Explorer {
     /// A note waiting for the delete confirmation.
     pub(crate) delete_note: Option<i64>,
     tag: Option<String>,
+    stage_filter: Option<flowstate_domain::KnowledgeStage>,
     all_tags: bool,
 }
 impl Default for Explorer {
@@ -258,6 +277,7 @@ impl Default for Explorer {
             remove_folder: None,
             delete_note: None,
             tag: None,
+            stage_filter: None,
             all_tags: false,
         }
     }
@@ -671,6 +691,37 @@ impl App {
                     self.explorer.closed = self.explorer.tree.folders.keys().copied().collect();
                     self.explorer.invalidate_rows();
                 }
+                let stage_label = match self.explorer.stage_filter {
+                    Some(stage) => format!("● {}", stage.label()),
+                    None => "Stage".to_owned(),
+                };
+                let mut picked_stage = None;
+                ui.menu_button(RichText::new(stage_label).small(), |ui| {
+                    if ui
+                        .selectable_label(self.explorer.stage_filter.is_none(), "All stages")
+                        .clicked()
+                    {
+                        picked_stage = Some(None);
+                        ui.close();
+                    }
+                    ui.separator();
+                    for stage in flowstate_domain::KnowledgeStage::ALL {
+                        let count = self.explorer.tree.stage_count(stage);
+                        let selected = self.explorer.stage_filter == Some(stage);
+                        if ui
+                            .selectable_label(selected, format!("{} ({count})", stage.label()))
+                            .on_hover_text(stage.description())
+                            .clicked()
+                        {
+                            picked_stage = Some(Some(stage));
+                            ui.close();
+                        }
+                    }
+                });
+                if let Some(stage) = picked_stage {
+                    self.explorer.stage_filter = stage;
+                    self.explorer.invalidate_rows();
+                }
             });
         });
         self.explorer_tree(ui);
@@ -814,7 +865,9 @@ impl App {
             ui.label(RichText::new("Searching…").weak());
             return;
         }
-        let searching = !query.is_empty() || self.explorer.tag.is_some();
+        let searching = !query.is_empty()
+            || self.explorer.tag.is_some()
+            || self.explorer.stage_filter.is_some();
         let explorer = &mut self.explorer;
         let tree = &explorer.tree;
         let results = &self.results;
@@ -831,6 +884,9 @@ impl App {
             }
             if let Some(tag) = &explorer.tag {
                 narrow(tree.tagged(tag, false));
+            }
+            if let Some(stage) = explorer.stage_filter {
+                narrow(tree.in_stage(stage));
             }
             tree.visible(&explorer.closed, matches.as_ref())
         });
@@ -947,8 +1003,11 @@ impl App {
                     ],
                     Entry::Note(id) => {
                         let note = &tree.notes[&id];
+                        let has_stage_dot =
+                            note.stage != flowstate_domain::KnowledgeStage::Captured;
                         [
-                            f32::from(u8::from(note.pinned) + u8::from(note.important)) * 16.,
+                            f32::from(u8::from(note.pinned) + u8::from(note.important)) * 16.
+                                + if has_stage_dot { 14. } else { 0. },
                             3. * ACTION + 4.,
                         ]
                     }
@@ -1048,6 +1107,14 @@ impl App {
                         Entry::Note(note) => {
                             let meta = &tree.notes[&note];
                             let mut x = rect.right() - 12.;
+                            if meta.stage != flowstate_domain::KnowledgeStage::Captured {
+                                ui.painter().circle_filled(
+                                    Pos2::new(x, rect.center().y),
+                                    3.2,
+                                    theme::stage_color(meta.stage),
+                                );
+                                x -= 14.;
+                            }
                             for (on, icon, color) in [
                                 (meta.important, Icon::Star, theme::IMPORTANT),
                                 (meta.pinned, Icon::Pin, muted),

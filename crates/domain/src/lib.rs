@@ -5,9 +5,11 @@ pub mod citations;
 pub mod coach;
 pub mod diagrams;
 pub mod linter;
+pub mod plugins;
 pub mod study;
 use anyhow::{Result, ensure};
 use chrono::{DateTime, Duration, Utc};
+pub use plugins::{FeaturePlugin, PluginConfig, PluginPreset, PluginWeight};
 use serde::{Deserialize, Serialize};
 
 pub const MAX_TEXT: usize = 2 * 1024 * 1024;
@@ -18,6 +20,99 @@ pub fn validate_title(title: &str) -> Result<()> {
     );
     Ok(())
 }
+/// Five-stage knowledge lifecycle (Academic OS Blueprint §4.1):
+/// Captured → Processing → Structured → Validated → Mastered.
+#[derive(
+    Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum KnowledgeStage {
+    #[default]
+    Captured,
+    Processing,
+    Structured,
+    Validated,
+    Mastered,
+}
+
+impl KnowledgeStage {
+    pub const ALL: [Self; 5] = [
+        Self::Captured,
+        Self::Processing,
+        Self::Structured,
+        Self::Validated,
+        Self::Mastered,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Captured => "captured",
+            Self::Processing => "processing",
+            Self::Structured => "structured",
+            Self::Validated => "validated",
+            Self::Mastered => "mastered",
+        }
+    }
+
+    pub fn from_str_lossy(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "processing" => Self::Processing,
+            "structured" => Self::Structured,
+            "validated" => Self::Validated,
+            "mastered" => Self::Mastered,
+            _ => Self::Captured,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Captured => "Captured",
+            Self::Processing => "Processing",
+            Self::Structured => "Structured",
+            Self::Validated => "Validated",
+            Self::Mastered => "Mastered",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Captured => "Raw lecture notes, references, or unfinished ideas",
+            Self::Processing => "Actively studying, solving examples, and clarifying concepts",
+            Self::Structured => "Reconstructed in your own words with equations and diagrams",
+            Self::Validated => "Verified through practice problems or active recall",
+            Self::Mastered => "Long-term understanding (return to review if recall decays)",
+        }
+    }
+
+    pub fn step_index(self) -> u8 {
+        match self {
+            Self::Captured => 1,
+            Self::Processing => 2,
+            Self::Structured => 3,
+            Self::Validated => 4,
+            Self::Mastered => 5,
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Captured => Self::Processing,
+            Self::Processing => Self::Structured,
+            Self::Structured => Self::Validated,
+            Self::Validated | Self::Mastered => Self::Mastered,
+        }
+    }
+
+    pub fn prev(self) -> Self {
+        match self {
+            Self::Captured | Self::Processing => Self::Captured,
+            Self::Structured => Self::Processing,
+            Self::Validated => Self::Structured,
+            Self::Mastered => Self::Validated,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Note {
     pub id: i64,
@@ -28,6 +123,8 @@ pub struct Note {
     pub pinned: bool,
     #[serde(default)]
     pub important: bool,
+    #[serde(default)]
+    pub stage: KnowledgeStage,
     #[serde(default)]
     pub last_viewed_at: String,
     pub tags: String,
@@ -280,6 +377,8 @@ pub struct SharedNote {
     pub title: String,
     pub content: String,
     pub tags: String,
+    #[serde(default)]
+    pub stage: KnowledgeStage,
     pub annotations: Option<serde_json::Value>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -326,6 +425,23 @@ mod tests {
         assert_eq!(review(&first, Grade::Good, now).interval, 6.);
         assert_eq!(review(&first, Grade::Again, now).repetitions, 0);
         assert_eq!(review(&card, Grade::Easy, now).interval, 4.);
+    }
+    #[test]
+    fn knowledge_stage_transitions_and_parses_losslessly() {
+        let mut stage = KnowledgeStage::default();
+        assert_eq!(stage, KnowledgeStage::Captured);
+        for expected in KnowledgeStage::ALL {
+            assert_eq!(KnowledgeStage::from_str_lossy(expected.as_str()), expected);
+            assert_eq!(stage, expected);
+            stage = stage.next();
+        }
+        assert_eq!(KnowledgeStage::Mastered.next(), KnowledgeStage::Mastered);
+        assert_eq!(KnowledgeStage::Mastered.prev(), KnowledgeStage::Validated);
+        assert_eq!(KnowledgeStage::Captured.prev(), KnowledgeStage::Captured);
+        assert_eq!(
+            KnowledgeStage::from_str_lossy("unknown"),
+            KnowledgeStage::Captured
+        );
     }
 }
 

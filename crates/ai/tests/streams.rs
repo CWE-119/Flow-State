@@ -24,6 +24,7 @@ fn server(body: &str) -> (String, mpsc::Receiver<String>, thread::JoinHandle<()>
                 Err(e) => panic!("No request: {e}"),
             }
         };
+        socket.set_nonblocking(false).unwrap();
         socket
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();

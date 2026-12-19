@@ -34,6 +34,7 @@
       revision INTEGER DEFAULT 1,
       pinned INTEGER DEFAULT 0,
       important INTEGER DEFAULT 0,
+      knowledgeStage TEXT DEFAULT 'captured',
       tags TEXT,
       lastViewedAt DATETIME,
       createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,

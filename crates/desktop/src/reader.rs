@@ -612,9 +612,13 @@ impl App {
                                 &mut self.reader.collapsed
                             };
                             let plain = self.reader.plain_headings;
+                            let caps =
+                                document::RenderCapabilities::from_plugins(&self.feature_plugins);
                             if live {
                                 let (l, layout) = document::layout_positions(|| {
-                                    doc.show(ui, collapsed, jump, true, !plain)
+                                    doc.show_with_circuit(
+                                        ui, collapsed, jump, true, !plain, caps, None,
+                                    )
                                 });
                                 link = l;
                                 tops = layout.headings;
@@ -637,6 +641,7 @@ impl App {
                                         jump,
                                         true,
                                         !plain,
+                                        caps,
                                         Some(&mut host),
                                     )
                                 });
@@ -797,7 +802,9 @@ impl App {
                 {
                     self.toggle_reading_focus();
                 }
-                if !self.reader.focus_mode {
+                if !self.reader.focus_mode
+                    && self.plugin_enabled(flowstate_domain::FeaturePlugin::AcademicLinter)
+                {
                     self.problems_badge(ui);
                 }
                 if !self.reader.editing
@@ -1002,6 +1009,7 @@ impl App {
                 self.editor.important = !important;
                 changed = true;
             }
+            changed |= self.stage_chip_menu(ui);
             for tag in self.editor.tag_list() {
                 match tag_chip(ui, tag, "Show notes with this tag") {
                     TagClick::Clicked => filter = Some(tag.to_owned()),
@@ -1043,6 +1051,85 @@ impl App {
         }
         if changed {
             self.changed();
+        }
+    }
+
+    /// Knowledge lifecycle chip (`Captured → Processing → Structured → Validated → Mastered`).
+    fn stage_chip_menu(&mut self, ui: &mut egui::Ui) -> bool {
+        use flowstate_domain::KnowledgeStage;
+        let current = self.editor.stage;
+        let color = theme::stage_color(current);
+        let id = pane_id().with("stage-menu");
+        let label = format!("● {} · {}/5", current.label(), current.step_index());
+        let active = current != KnowledgeStage::Captured;
+        let button = crate::widgets::chip(ui, &label, Some(color), active, egui::Sense::click())
+            .on_hover_text(format!(
+                "Knowledge lifecycle ({}): {} · Click to update stage",
+                current.label(),
+                current.description()
+            ));
+        let mut next_stage = None;
+        egui::Popup::menu(&button)
+            .id(id)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .width(270.)
+            .show(|ui| {
+                ui.set_min_width(270.);
+                ui.label(RichText::new("Knowledge lifecycle").small().strong().weak());
+                ui.add_space(4.);
+                for stage in KnowledgeStage::ALL {
+                    let selected = stage == current;
+                    let stage_color = theme::stage_color(stage);
+                    let row = ui
+                        .horizontal(|ui| {
+                            let (dot, _) =
+                                ui.allocate_exact_size(egui::vec2(8., 14.), egui::Sense::hover());
+                            ui.painter().circle_filled(dot.center(), 3.5, stage_color);
+                            let text = format!(
+                                "{}. {}{}",
+                                stage.step_index(),
+                                stage.label(),
+                                if selected { "  ✓" } else { "" }
+                            );
+                            ui.selectable_label(selected, text)
+                                .on_hover_text(stage.description())
+                        })
+                        .inner;
+                    if row.clicked() {
+                        next_stage = Some(stage);
+                        ui.close();
+                    }
+                }
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if current != KnowledgeStage::Mastered {
+                        let target = current.next();
+                        if ui.button(format!("Advance → {}", target.label())).clicked() {
+                            next_stage = Some(target);
+                            ui.close();
+                        }
+                    }
+                    if current != KnowledgeStage::Captured {
+                        let target = current.prev();
+                        let label = if current == KnowledgeStage::Mastered {
+                            "Return to review ←".to_owned()
+                        } else {
+                            format!("← {}", target.label())
+                        };
+                        if ui.button(label).clicked() {
+                            next_stage = Some(target);
+                            ui.close();
+                        }
+                    }
+                });
+            });
+        if let Some(stage) = next_stage
+            && stage != self.editor.stage
+        {
+            self.editor.stage = stage;
+            true
+        } else {
+            false
         }
     }
 

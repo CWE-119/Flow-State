@@ -315,13 +315,27 @@ impl App {
             Action::Explorer => {}
             Action::Focus => self.toggle_reading_focus(),
             Action::Assistant => {
-                self.reader.focus_mode = false;
-                self.assistant.open = !self.assistant.open;
+                if self.plugin_enabled(flowstate_domain::FeaturePlugin::AiAssistant) {
+                    self.reader.focus_mode = false;
+                    self.assistant.open = !self.assistant.open;
+                } else {
+                    self.info("Enable AI Assistant plugin in More → Plugins");
+                }
             }
             Action::Problems => {
-                self.toggle_problems_panel();
+                if self.plugin_enabled(flowstate_domain::FeaturePlugin::AcademicLinter) {
+                    self.toggle_problems_panel();
+                } else {
+                    self.info("Enable Academic Linter plugin in More → Plugins");
+                }
             }
-            Action::Handwriting => self.handwriting.open = true,
+            Action::Handwriting => {
+                if self.plugin_enabled(flowstate_domain::FeaturePlugin::AiAssistant) {
+                    self.handwriting.open = true;
+                } else {
+                    self.info("Enable AI Assistant plugin in More → Plugins");
+                }
+            }
             Action::Task => self.quick_add_task(),
             Action::Reminder => self.open_new_reminder(),
             Action::Timer => self.toggle_timer(),

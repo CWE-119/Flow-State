@@ -127,7 +127,7 @@ Inline `$…$` and display `$$…$$` math render using RaTeX. The reader also su
 
 ### Note header, tags and highlights
 
-Below the title, **Pin** and **Important** toggle the note's flags. Each tag appears as a colored chip. Click a chip to filter Explorer by that tag, or its × to remove it. **+ Tag** adds a tag by typing it or by picking one already used in the workspace. The icons beside the title move the note to Trash, open version history, enter reading focus, and toggle **Highlight headings & bullet points**. That setting is on by default and is remembered. It gives sections colored bands and gives bullets and numbers circled markers. **Note** also holds it.
+Below the title, **Pin** and **Important** toggle the note's flags, and the **Knowledge lifecycle** chip tracks progress from **Captured → Processing → Structured → Validated → Mastered** (with one-click stage advancement, return-to-review on decay, Explorer **Stage** filtering, and linter readiness check `KNOW004`). Each tag appears as a colored chip. Click a chip to filter Explorer by that tag, or its × to remove it. **+ Tag** adds a tag by typing it or by picking one already used in the workspace. The icons beside the title move the note to Trash, open version history, enter reading focus, and toggle **Highlight headings & bullet points**. That setting is on by default and is remembered. It gives sections colored bands and gives bullets and numbers circled markers. **Note** also holds it.
 
 ### Step checker
 
@@ -314,7 +314,7 @@ For private GitHub sync, enter an owner, repository, token and backup passphrase
 
 ## Native packages and updates
 
-The **Native desktop packages** workflow builds Linux x64, Windows x64 and Apple Silicon packages. Workflow dispatch produces artifacts for testing. A stable `native-v` tag matching the Cargo workspace version produces release downloads with a SHA-256 checksum file. **Settings → Updates** checks the native release channel and links to the matching package. Open the downloaded package to install it. Windows installer and macOS bundle checks need their host platforms. [Native packaging workflow](../.github/workflows/native-release.yml)
+The **Native desktop packages** workflow builds Linux x64, Windows x64 and Apple Silicon packages. Workflow dispatch produces artifacts for testing. A stable `native-v` tag matching the Cargo workspace version produces release downloads with a SHA-256 checksum file. The Windows MSI installs per-user into `%LOCALAPPDATA%\Programs\Flow State` (no administrator UAC required), embeds PE version info, icon, and an `asInvoker` Win10/11 manifest, and automatically Authenticode-signs both `flowstate.exe` and the `.msi` when `WINDOWS_CERT_PFX_BASE64` and `WINDOWS_CERT_PASSWORD` repository secrets are configured. **Settings → Updates** checks the native release channel and links to the matching package. Open the downloaded package to install it. Windows installer and macOS bundle checks need their host platforms. [Native packaging workflow](../.github/workflows/native-release.yml)
 
 ## Reliability update
 

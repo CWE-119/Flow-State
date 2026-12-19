@@ -78,6 +78,7 @@ fn sharing_remaps_ids_and_is_atomic_on_conflicts() {
             title: "New".into(),
             content: "must roll back".into(),
             tags: String::new(),
+            stage: KnowledgeStage::Captured,
             annotations: None,
         },
     );
@@ -276,4 +277,40 @@ fn card_review_schedules_once_and_rejects_stale_or_unknown_cards() {
         .review_card("no-such-card", 1, Grade::Good)
         .unwrap_err();
     assert!(missing.to_string().contains("Card not found"), "{missing}");
+}
+
+#[test]
+fn knowledge_lifecycle_stage_persists_across_saves_reopen_and_sharing() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("lifecycle.db");
+    let mut store = Store::open(&db).unwrap();
+    let saved = store
+        .save_note(&Note {
+            title: "Laplace Transform".into(),
+            content: "# Laplace Transform\n\nReconstructed in own words.".into(),
+            stage: KnowledgeStage::Structured,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(saved.stage, KnowledgeStage::Structured);
+
+    let mut updated = saved.clone();
+    updated.stage = KnowledgeStage::Mastered;
+    let mastered = store.save_note(&updated).unwrap();
+    assert_eq!(mastered.stage, KnowledgeStage::Mastered);
+
+    let bundle = store.bundle(&[mastered.id]).unwrap();
+    assert_eq!(bundle.notes[0].stage, KnowledgeStage::Mastered);
+    drop(store);
+
+    let reopened = Store::open(&db).unwrap();
+    assert_eq!(
+        reopened.note(mastered.id).unwrap().stage,
+        KnowledgeStage::Mastered
+    );
+
+    let db2 = dir.path().join("imported.db");
+    let mut store2 = Store::open(&db2).unwrap();
+    let ids = store2.import_bundle(&bundle).unwrap();
+    assert_eq!(store2.note(ids[0]).unwrap().stage, KnowledgeStage::Mastered);
 }

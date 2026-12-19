@@ -20,6 +20,8 @@ struct Entry {
     tags: String,
     pinned: bool,
     important: bool,
+    #[serde(default)]
+    stage: KnowledgeStage,
     folders: Vec<String>,
 }
 
@@ -80,6 +82,7 @@ impl Store {
                 tags: entry.tags,
                 pinned: entry.pinned,
                 important: entry.important,
+                stage: entry.stage,
                 ..Note::default()
             };
             note.validate()?;
@@ -152,8 +155,16 @@ impl Store {
                 suffix += 1;
             }
             tx.execute(
-                "INSERT INTO notes(title,content,tags,folderId,pinned,important) VALUES(?1,?2,?3,?4,?5,?6)",
-                params![title, note.content, note.tags, parent, note.pinned, note.important],
+                "INSERT INTO notes(title,content,tags,folderId,pinned,important,knowledgeStage) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+                params![
+                    title,
+                    note.content,
+                    note.tags,
+                    parent,
+                    note.pinned,
+                    note.important,
+                    note.stage.as_str()
+                ],
             )?;
             let id = tx.last_insert_rowid();
             if let Some(mut annotation) = annotation {
@@ -256,6 +267,7 @@ impl Store {
                 tags: note.tags,
                 pinned: note.pinned,
                 important: note.important,
+                stage: note.stage,
                 folders: ancestors
                     .iter()
                     .rev()

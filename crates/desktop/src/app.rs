@@ -116,6 +116,7 @@ pub struct App {
     pub changes: Vec<Change>,
     pub plugin_paths: Vec<PathBuf>,
     pub plugins: Vec<flowstate_plugins::Plugin>,
+    pub feature_plugins: PluginConfig,
     pub plugin_output: String,
     pub plugin_busy: bool,
     pub background_tx: mpsc::Sender<Background>,
@@ -233,6 +234,7 @@ impl App {
             changes: vec![],
             plugin_paths: vec![],
             plugins: vec![],
+            feature_plugins: PluginConfig::default(),
             plugin_output: String::new(),
             plugin_busy: false,
             background_tx,
@@ -260,10 +262,20 @@ impl App {
         app.send(Command::GetSetting(crate::vim::SETTING.into()));
         app.send(Command::GetSetting("ui.updates.auto".into()));
         app.send(Command::GetSetting("ui.linter.disabled".into()));
+        app.send(Command::GetSetting(PluginConfig::SETTING_KEY.into()));
         app
     }
     pub fn send(&self, command: Command) {
         let _ = self.worker.commands.send(command);
+    }
+    pub fn plugin_enabled(&self, plugin: FeaturePlugin) -> bool {
+        self.feature_plugins.is_enabled(plugin)
+    }
+    pub fn save_feature_plugins(&self) {
+        self.send(Command::SetSetting {
+            key: PluginConfig::SETTING_KEY.into(),
+            value: self.feature_plugins.serialize_disabled(),
+        });
     }
     pub fn dirty(&self) -> bool {
         self.has_editor && self.editor != self.baseline
@@ -422,7 +434,9 @@ impl App {
                     {
                         let changed = existing.folder_id != note.folder_id
                             || existing.title != note.title
-                            || existing.pinned != note.pinned;
+                            || existing.pinned != note.pinned
+                            || existing.important != note.important
+                            || existing.stage != note.stage;
                         *existing = note.clone();
                         changed
                     } else {
@@ -444,7 +458,8 @@ impl App {
                         && self.editor.tags == note.tags
                         && self.editor.folder_id == note.folder_id
                         && self.editor.pinned == note.pinned
-                        && self.editor.important == note.important;
+                        && self.editor.important == note.important
+                        && self.editor.stage == note.stage;
                     self.editor.id = note.id;
                     self.editor.revision = note.revision;
                     self.editor.updated_at = note.updated_at.clone();
@@ -639,6 +654,9 @@ impl App {
                         }
                         if key == "ui.linter.disabled" {
                             self.linter.restore_disabled(&value);
+                        }
+                        if key == PluginConfig::SETTING_KEY {
+                            self.feature_plugins.restore_disabled(&value);
                         }
                         if key == "ai.providers" {
                             match serde_json::from_str(&value) {
@@ -934,12 +952,15 @@ impl eframe::App for App {
         let reading_focus = self.page == Page::Notes && self.has_editor && self.reader.focus_mode;
         if !reading_focus {
             self.workspace_header(ctx);
-            self.problems_panel(ctx);
+            if self.plugin_enabled(FeaturePlugin::AcademicLinter) {
+                self.problems_panel(ctx);
+            }
         }
         self.poll_connections(ctx);
         self.poll_updates(ctx);
         self.help_window(ctx);
-        if !reading_focus && self.assistant.open {
+        if !reading_focus && self.assistant.open && self.plugin_enabled(FeaturePlugin::AiAssistant)
+        {
             self.assistant_panel(ctx);
         }
         if !reading_focus && matches!(self.page, Page::Notes | Page::Graph) {
@@ -975,7 +996,9 @@ impl eframe::App for App {
             });
         self.note_windows(ctx);
         self.local_ai.poll(ctx);
-        self.handwriting_window(ctx);
+        if self.plugin_enabled(FeaturePlugin::AiAssistant) {
+            self.handwriting_window(ctx);
+        }
         self.dialogs(ctx);
         self.dashboard_dialogs(ctx);
         self.task_dialogs(ctx);

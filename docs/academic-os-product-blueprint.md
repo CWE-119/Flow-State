@@ -214,24 +214,42 @@ Build and optimize directly on top of the existing native Rust workspace in `cra
 | Layer | Current Native Implementation | Next Optimization / Addition |
 |---|---|---|
 | Desktop UI | Rust + `eframe` / `egui` (`crates/desktop`) | Keep zero-WebView, single-binary, low-RAM footprint |
-| Core & Domain | Rust (`focusflow-domain`, `focusflow-application`, `focusflow-domain::linter`) | Add mastery and mistake journal engines |
-| Text editor | Native `egui::TextEdit` + `syntect` syntax highlighting | Add inline diagnostics and ghost-text completion |
+| Core & Domain | Rust (`flowstate-domain`, `flowstate-application`, `flowstate-domain::linter`, `flowstate-domain::plugins`) | Add mastery and mistake journal engines as opt-in plugins |
+| Text editor | Native `egui::TextEdit` + `syntect` syntax highlighting + block-anchor bidirectional sync scroll | Add inline diagnostics and ghost-text completion |
 | Canvas | Native `egui::Painter` vector boards (`canvas.rs`) + inline CircuiTikZ/TikZ canvas (`circuit_canvas.rs`) | Expand geometry, plots, and network modes |
 | Markdown | `pulldown-cmark` 0.13 (cached AST per note revision) | Incremental block reparsing and linter hooks |
 | Math rendering | Native `RaTeX` (`ratex-parser`/`layout`/`render`, embedded fonts) | Keep offline zero-JS rendering |
-| Diagrams | Native CircuiTikZ/TikZ engine (`circuitikz.rs`), `mermaid-rs-renderer`, `dbml-rs`, ASCII diagrams | Optional sandboxed TeX worker for full PDF/arbitrary TikZ |
+| Diagrams | Native CircuiTikZ/TikZ engine (`circuit.rs`, `circuitikz.rs`), `mermaid-rs-renderer`, `dbml-rs`, WaveDrom, Schemdraw, ASCII diagrams | Optional sandboxed TeX worker for full PDF/arbitrary TikZ |
 | Local database | SQLite (`rusqlite`, WAL, FTS5 `native_notes_fts`, encrypted backups) | Add concept mastery, mistake, and accountability tables |
 | Full-text search | SQLite FTS5 (`native_notes_fts`) | Concept-level and diagnostic indexing |
-| Scheduling | `focusflow-domain::study` weekday limits, overrides & deadline planner | Upgrade to full constraint-based scheduler |
-| Spaced repetition | SM-2 recall scheduler (`focusflow-domain::review`) | Upgrade to FSRS + concept mastery decay |
-| Local AI | `crates/ai` streaming adapters (Ollama + vision OCR, OpenAI-compatible, Anthropic) | Add Tier 0/1 inline Tab/Esc completion + local embeddings |
-| Plugins | Sandboxed WebAssembly (`crates/plugins`) | Extend for custom linters and exporters |
+| Scheduling | `flowstate-domain::study` weekday limits, overrides & deadline planner | Upgrade to full constraint-based scheduler (plugin) |
+| Spaced repetition | SM-2 recall scheduler (`flowstate-domain::review`) | Upgrade to FSRS + concept mastery decay (plugin) |
+| Local AI | `crates/ai` streaming adapters (Ollama + vision OCR, OpenAI-compatible, Anthropic) | Add Tier 0/1 inline Tab/Esc completion + local embeddings (plugin) |
+| Plugins | Built-in toggleable feature plugins (`flowstate-domain::plugins`) + sandboxed WebAssembly (`crates/plugins`) | Gate every heavy & specialized roadmap phase as modular plugins |
 | Sync & continuity | Encrypted local backups + private GitHub sync (`continuity.rs`) | Optional cross-device sync for mobile companion |
 | Mobile | Not yet started | Lightweight native companion consuming shared domain/sync |
 
 Native alarms likely require platform-specific Kotlin and Swift integrations. Sandbox TeX compilation and code execution. Keep academic metadata separate from portable Markdown notes.
 
-### 10.2 Core domain entities
+### 10.2 Modular plugin architecture (Core vs Built-in Plugins)
+
+Not every user needs every heavy or specialized Academic OS subsystem. Core stays lean and always on; specialized and heavy modules are implemented as toggleable built-in plugins (`flowstate-domain::plugins::FeaturePlugin`) managed under **More → Plugins** (with presets: *Core notes only*, *Engineering*, *Research & study*, *Full workspace*).
+
+| Module | Tier | Weight | Scope (Current + Planned) |
+|---|---|---|---|
+| Markdown, LaTeX, Explorer, Lifecycle States, FTS5, Tasks, Backups | **Core** | Light | Always enabled |
+| `technical-diagrams` | **Plugin** | Medium | CircuiTikZ/TikZ visual canvas, Mermaid, DBML, WaveDrom, Schemdraw, ASCII diagrams |
+| `cad-openscad` | **Plugin** | Heavy | Parametric OpenSCAD 3D solid engine, viewport, orthographic sheets, STL/SVG export |
+| `interactive-plots` | **Plugin** | Medium | 2D calculus sliders, vector fields, polar curves, 3D surface plots |
+| `code-runner` | **Plugin** | Light | Local Python/JS/Bash/R/Julia fenced code execution |
+| `academic-linter` | **Plugin** | Medium | 8-category deterministic linter + Problems panel (`Ctrl/Cmd+Shift+M`) |
+| `ai-assistant` | **Plugin** | Heavy | AI sidebar (Ollama/OpenAI/Anthropic), handwriting OCR, future inline completion |
+| `drawing-canvas` | **Plugin** | Medium | Freehand whiteboard canvas + PNG/SVG export |
+| `learning-intelligence` | **Plugin** | Light | Active recall, Exam Coach, future Question Bank, Concept Mastery, Mistake Journal, Prerequisite Graph (Phase 3) |
+| `academic-planner` | **Plugin** | Light | Study workspaces, Calendar/Canvas sync, future Fixed Commitments, Constraint Scheduler, Adaptive Routines, Debt (Phase 4) |
+| `strict-accountability` *(planned)* | **Plugin (opt-in)** | Medium | Future Morning Protocol, Timed Challenges, Discipline Levels, Recall Pulse (Phase 6) |
+
+### 10.3 Core domain entities
 
 ```text
 Workspace
@@ -271,7 +289,7 @@ Workspace
 - [x] Subject and topic organization (nested Explorer folders, Study workspaces, tags, wikilinks, backlinks, note graph)
 - [x] Local storage and asset management (SQLite WAL, revisions, drafts, Trash, embedded images, BibTeX/RIS & Crossref DOI citations, encrypted backups)
 - [x] Full-text search (SQLite FTS5 `native_notes_fts` + quick-open palette)
-- [ ] Knowledge lifecycle states *(Captured → Processing → Structured → Validated → Mastered not yet modeled)*
+- [x] Knowledge lifecycle states (`KnowledgeStage`: Captured → Processing → Structured → Validated → Mastered, persisted in SQLite/vault/share bundles/encrypted backups, editable in note header & menu, filterable in Explorer, and checked by linter `KNOW004`)
 
 ### Phase 2 — Technical workspace
 - [ ] Unified engineering canvas *(Partial: freehand drawing boards + inline CircuiTikZ/TikZ canvas + ASCII diagrams done; geometry, function plots, and network topologies remain)*

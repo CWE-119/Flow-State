@@ -41,9 +41,10 @@ fn note(row: &rusqlite::Row<'_>) -> rusqlite::Result<Note> {
         updated_at: row.get(7)?,
         important: row.get(8)?,
         last_viewed_at: row.get(9)?,
+        stage: KnowledgeStage::from_str_lossy(&row.get::<_, String>(10)?),
     })
 }
-const NOTE_COLUMNS: &str = "id, title, COALESCE(content,''), folderId, COALESCE(revision,1), COALESCE(pinned,0), COALESCE(tags,''), COALESCE(updatedAt,''), COALESCE(important,0), COALESCE(lastViewedAt,'')";
+const NOTE_COLUMNS: &str = "id, title, COALESCE(content,''), folderId, COALESCE(revision,1), COALESCE(pinned,0), COALESCE(tags,''), COALESCE(updatedAt,''), COALESCE(important,0), COALESCE(lastViewedAt,''), COALESCE(knowledgeStage,'captured')";
 const CARD_COLUMNS: &str = "id, question, answer, noteId, dueAt, interval, ease, repetitions, revision, workspaceId, glossaryId";
 fn card(r: &rusqlite::Row<'_>) -> rusqlite::Result<Card> {
     Ok(Card {
@@ -124,6 +125,7 @@ impl Store {
             ("notes", "revision INTEGER DEFAULT 1"),
             ("notes", "pinned INTEGER DEFAULT 0"),
             ("notes", "important INTEGER DEFAULT 0"),
+            ("notes", "knowledgeStage TEXT DEFAULT 'captured'"),
             ("notes", "tags TEXT"),
             ("notes", "lastViewedAt TEXT"),
             ("todos", "dueDate TEXT"),
@@ -262,7 +264,19 @@ impl Store {
         }
         let now = Utc::now().to_rfc3339();
         let id = if value.id == 0 {
-            tx.execute("INSERT INTO notes(title,content,folderId,pinned,tags,revision,updatedAt,important) VALUES(?1,?2,?3,?4,?5,1,?6,?7)",params![value.title,value.content,value.folder_id,value.pinned,value.tags,now,value.important])?;
+            tx.execute(
+                "INSERT INTO notes(title,content,folderId,pinned,tags,revision,updatedAt,important,knowledgeStage) VALUES(?1,?2,?3,?4,?5,1,?6,?7,?8)",
+                params![
+                    value.title,
+                    value.content,
+                    value.folder_id,
+                    value.pinned,
+                    value.tags,
+                    now,
+                    value.important,
+                    value.stage.as_str()
+                ],
+            )?;
             tx.last_insert_rowid()
         } else {
             let current: i64 =
@@ -274,7 +288,20 @@ impl Store {
                 "This note changed elsewhere. Reload or save your draft as a new note."
             );
             tx.execute("INSERT INTO note_versions(noteId,title,content,folderId,revision) SELECT id,title,content,folderId,revision FROM notes WHERE id=?1", [value.id])?;
-            tx.execute("UPDATE notes SET title=?1,content=?2,folderId=?3,pinned=?4,tags=?5,revision=revision+1,updatedAt=?6,important=?7 WHERE id=?8",params![value.title,value.content,value.folder_id,value.pinned,value.tags,now,value.important,value.id])?;
+            tx.execute(
+                "UPDATE notes SET title=?1,content=?2,folderId=?3,pinned=?4,tags=?5,revision=revision+1,updatedAt=?6,important=?7,knowledgeStage=?8 WHERE id=?9",
+                params![
+                    value.title,
+                    value.content,
+                    value.folder_id,
+                    value.pinned,
+                    value.tags,
+                    now,
+                    value.important,
+                    value.stage.as_str(),
+                    value.id
+                ],
+            )?;
             value.id
         };
         tx.execute("DELETE FROM native_drafts WHERE note_id=?1", [value.id])?;
@@ -283,7 +310,7 @@ impl Store {
         self.note(id)
     }
     pub fn versions(&self, id: i64) -> Result<Vec<Note>> {
-        let mut stmt = self.db.prepare("SELECT noteId,title,COALESCE(content,''),folderId,COALESCE(revision,1),0,'',COALESCE(savedAt,''),0,'' FROM note_versions WHERE noteId=?1 ORDER BY id DESC LIMIT 100")?;
+        let mut stmt = self.db.prepare("SELECT noteId,title,COALESCE(content,''),folderId,COALESCE(revision,1),0,'',COALESCE(savedAt,''),0,'','captured' FROM note_versions WHERE noteId=?1 ORDER BY id DESC LIMIT 100")?;
         Ok(stmt
             .query_map([id], note)?
             .collect::<rusqlite::Result<_>>()?)

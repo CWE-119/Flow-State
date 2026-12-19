@@ -217,6 +217,7 @@ pub fn lint_note(engine: &LintEngine, workspace: &Workspace, note: &Note) -> Vec
     let ctx = LintContext {
         note_id: note.id,
         note_title: &note.title,
+        note_stage: note.stage,
         content: &note.content,
         known_notes: &index.known_notes,
         known_folders: &index.known_folders,
@@ -246,6 +247,7 @@ pub fn lint_workspace(
         let ctx = LintContext {
             note_id: target.id,
             note_title: &target.title,
+            note_stage: target.stage,
             content: &target.content,
             known_notes: &index.known_notes,
             known_folders: &index.known_folders,
@@ -265,6 +267,7 @@ pub fn lint_workspace(
         let ctx = LintContext {
             note_id: 0,
             note_title: &unsaved.title,
+            note_stage: unsaved.stage,
             content: &unsaved.content,
             known_notes: &index.known_notes,
             known_folders: &index.known_folders,

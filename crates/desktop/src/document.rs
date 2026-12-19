@@ -26,6 +26,37 @@ pub fn heading_positions<R>(draw: impl FnOnce() -> R) -> (R, Vec<(usize, f32)>) 
     (result, tops)
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct RenderCapabilities {
+    pub cad: bool,
+    pub plots: bool,
+    pub diagrams: bool,
+    pub code_runner: bool,
+}
+
+impl Default for RenderCapabilities {
+    fn default() -> Self {
+        Self {
+            cad: true,
+            plots: true,
+            diagrams: true,
+            code_runner: true,
+        }
+    }
+}
+
+impl RenderCapabilities {
+    pub fn from_plugins(plugins: &flowstate_domain::PluginConfig) -> Self {
+        use flowstate_domain::FeaturePlugin;
+        Self {
+            cad: plugins.is_enabled(FeaturePlugin::CadOpenScad),
+            plots: plugins.is_enabled(FeaturePlugin::InteractivePlots),
+            diagrams: plugins.is_enabled(FeaturePlugin::TechnicalDiagrams),
+            code_runner: plugins.is_enabled(FeaturePlugin::CodeRunner),
+        }
+    }
+}
+
 pub struct LayoutPositions {
     pub headings: Vec<(usize, f32)>,
     pub blocks: Vec<(usize, f32)>,
@@ -810,8 +841,17 @@ impl Document {
         reader: bool,
         highlight: bool,
     ) -> Option<String> {
-        self.show_with_circuit(ui, collapsed, jump, reader, highlight, None)
+        self.show_with_circuit(
+            ui,
+            collapsed,
+            jump,
+            reader,
+            highlight,
+            RenderCapabilities::default(),
+            None,
+        )
     }
+    #[allow(clippy::too_many_arguments)]
     pub fn show_with_circuit(
         &self,
         ui: &mut egui::Ui,
@@ -819,6 +859,7 @@ impl Document {
         jump: Option<usize>,
         reader: bool,
         highlight: bool,
+        caps: RenderCapabilities,
         mut circuit_host: Option<&mut crate::circuit_canvas::InlineHost<'_>>,
     ) -> Option<String> {
         let (_showing, outermost) = Showing::start();
@@ -995,10 +1036,10 @@ impl Document {
                 Block::Video(source) => {
                     ui.hyperlink_to("Play video in browser", source);
                 }
-                Block::Code { language, text } if language == "plot" => {
+                Block::Code { language, text } if language == "plot" && caps.plots => {
                     crate::plots::show(ui, index, text);
                 }
-                Block::Code { language, text } if crate::cad::is_cad(language) => {
+                Block::Code { language, text } if crate::cad::is_cad(language) && caps.cad => {
                     if let Some(link) = crate::cad::show(ui, index, text) {
                         target = Some(link);
                     }
@@ -1032,8 +1073,9 @@ impl Document {
                 }
                 Block::Code { language, text } => {
                     use crate::graphics::Kind;
-                    let is_circuit = crate::circuit::is_circuit(language, text);
-                    let is_tikz = matches!(language.as_str(), "tikz" | "tikzpicture");
+                    let is_circuit = caps.diagrams && crate::circuit::is_circuit(language, text);
+                    let is_tikz =
+                        caps.diagrams && matches!(language.as_str(), "tikz" | "tikzpicture");
                     let is_circuit_editable = is_circuit || is_tikz;
                     let diagram_kind = if is_tikz {
                         flowstate_domain::circuitikz::DiagramKind::Tikz
@@ -1058,12 +1100,13 @@ impl Document {
                         let [r, g, b, _] = ui.visuals().text_color().to_array();
                         let [pr, pg, pb, _] = ui.visuals().panel_fill.to_array();
                         let (ink, paper) = ([r, g, b], [pr, pg, pb]);
-                        let schemdraw = crate::schemdraw::is_schemdraw(language, text);
+                        let schemdraw =
+                            caps.diagrams && crate::schemdraw::is_schemdraw(language, text);
                         let kind = match language.as_str() {
-                            "mermaid" => Some(Kind::Mermaid),
-                            "dbml" => Some(Kind::Dbml),
+                            "mermaid" if caps.diagrams => Some(Kind::Mermaid),
+                            "dbml" if caps.diagrams => Some(Kind::Dbml),
                             "svg" => Some(Kind::Svg),
-                            _ if crate::wavedrom::is_wavedrom(language) => {
+                            _ if caps.diagrams && crate::wavedrom::is_wavedrom(language) => {
                                 Some(Kind::WaveDrom { ink, paper })
                             }
                             _ if schemdraw => Some(Kind::Schemdraw { ink, paper }),
@@ -1148,10 +1191,27 @@ impl Document {
                                         ui.ctx().copy_text(text.clone());
                                     }
                                     if reader {
-                                        crate::cells::controls(ui, language, text);
+                                        if caps.code_runner {
+                                            crate::cells::controls(ui, language, text);
+                                        }
                                         if schemdraw {
                                             crate::schemdraw::controls(ui, text);
                                         }
+                                    }
+                                    if !caps.cad && crate::cad::is_cad(language) {
+                                        ui.label(
+                                            RichText::new("3D CAD plugin disabled (More → Plugins)")
+                                                .small()
+                                                .weak(),
+                                        );
+                                    } else if !caps.plots && language == "plot" {
+                                        ui.label(
+                                            RichText::new(
+                                                "Interactive Plots plugin disabled (More → Plugins)",
+                                            )
+                                            .small()
+                                            .weak(),
+                                        );
                                     }
                                 });
                                 egui::ScrollArea::horizontal()
@@ -1179,7 +1239,7 @@ impl Document {
                         {
                             host.outcome.open_block = Some((index, diagram_kind, text.clone()));
                         }
-                        if reader {
+                        if reader && caps.code_runner {
                             crate::cells::output(ui, language, text);
                         }
                     }

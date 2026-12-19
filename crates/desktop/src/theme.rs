@@ -26,6 +26,18 @@ pub struct Palette {
 pub const DANGER: Color32 = Color32::from_rgb(220, 38, 38);
 /// The amber star the web app uses for important notes; readable on light and dark paper.
 pub const IMPORTANT: Color32 = Color32::from_rgb(217, 152, 24);
+
+/// Distinct, calm color for each knowledge lifecycle stage, legible on light and dark paper.
+pub fn stage_color(stage: flowstate_domain::KnowledgeStage) -> Color32 {
+    use flowstate_domain::KnowledgeStage;
+    match stage {
+        KnowledgeStage::Captured => Color32::from_rgb(138, 146, 158),
+        KnowledgeStage::Processing => Color32::from_rgb(217, 146, 36),
+        KnowledgeStage::Structured => Color32::from_rgb(66, 135, 214),
+        KnowledgeStage::Validated => Color32::from_rgb(138, 102, 208),
+        KnowledgeStage::Mastered => Color32::from_rgb(46, 160, 96),
+    }
+}
 pub fn themes() -> &'static [Theme] {
     static THEMES: OnceLock<Vec<Theme>> = OnceLock::new();
     THEMES.get_or_init(|| {

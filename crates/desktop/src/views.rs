@@ -323,93 +323,187 @@ impl App {
     pub fn plugin_view(&mut self, ui: &mut egui::Ui) {
         ui.heading("Plugins");
         ui.label(
-            RichText::new("Small extensions. Explicit input. Reviewable output.")
-                .color(ui.visuals().weak_text_color()),
+            RichText::new(
+                "Enable only the heavy modules you use, or load sandboxed WebAssembly extensions.",
+            )
+            .color(ui.visuals().weak_text_color()),
         );
-        ui.label("Text-transform plugins run in a WebAssembly sandbox. They receive only the text you select below, with no disk, network, or credential access.");
-        if ui.button("Add plugin manifest").clicked()
-            && let Some(path) = rfd::FileDialog::new()
-                .add_filter("Plugin manifest", &["json"])
-                .pick_file()
-        {
-            match flowstate_plugins::Plugin::load(&path) {
-                Ok(plugin) => {
-                    if !self.plugin_paths.contains(&path) {
-                        self.plugin_paths.push(path);
-                        self.plugins.push(plugin);
-                        self.save_plugin_paths();
+        ui.add_space(6.);
+
+        egui::ScrollArea::vertical()
+            .id_salt("plugins-scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.strong(format!(
+                        "Built-in Feature Plugins ({}/{})",
+                        self.feature_plugins.enabled_count(),
+                        FeaturePlugin::ALL.len()
+                    ));
+                    ui.separator();
+                    ui.label(RichText::new("Presets:").small().weak());
+                    for preset in PluginPreset::ALL {
+                        if ui
+                            .small_button(preset.label())
+                            .on_hover_text(preset.description())
+                            .clicked()
+                        {
+                            self.feature_plugins.apply_preset(preset);
+                            self.save_feature_plugins();
+                            self.info(format!("Applied plugin preset: {}", preset.label()));
+                        }
                     }
-                }
-                Err(e) => self.fail(e.to_string()),
-            }
-        }
-        for (i, p) in self.plugins.clone().iter().enumerate() {
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                ui.heading(&p.manifest.name);
-                ui.label(&p.manifest.description);
+                });
                 ui.label(
-                    RichText::new(format!(
-                        "v{} · API {} · selected-text",
-                        p.manifest.version, p.manifest.api_version
-                    ))
+                    RichText::new(
+                        "Core Markdown, LaTeX, Explorer, lifecycle states, tasks, and local storage \
+                         stay lightweight and always on. Disabling heavy modules stops their \
+                         renderers, background indexing, and toolbar clutter.",
+                    )
                     .small()
                     .color(ui.visuals().weak_text_color()),
                 );
-                ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(
-                            !self.plugin_busy && self.has_editor,
-                            egui::Button::new("Run on current note → preview"),
-                        )
-                        .clicked()
-                    {
-                        let plugin = p.clone();
-                        let input = self.editor.content.clone();
-                        let tx = self.background_tx.clone();
-                        let ctx = ui.ctx().clone();
-                        self.plugin_busy = true;
-                        self.plugin_output.clear();
-                        thread::spawn(move || {
-                            let result = plugin.transform(&input).map_err(|e| e.to_string());
-                            let _ = tx.send(Background::Plugin(result));
-                            ctx.request_repaint();
+                ui.add_space(6.);
+
+                let mut changed = false;
+                for plugin in FeaturePlugin::ALL {
+                    let mut enabled = self.feature_plugins.is_enabled(plugin);
+                    egui::Frame::group(ui.style())
+                        .inner_margin(egui::Margin::symmetric(12, 8))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal(|ui| {
+                                if ui.checkbox(&mut enabled, "").changed() {
+                                    self.feature_plugins.set_enabled(plugin, enabled);
+                                    changed = true;
+                                }
+                                ui.vertical(|ui| {
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.strong(plugin.name());
+                                        ui.label(RichText::new(plugin.phase()).small().weak());
+                                        let weight_color = match plugin.weight() {
+                                            PluginWeight::Heavy => ui.visuals().warn_fg_color,
+                                            PluginWeight::Medium => ui.visuals().hyperlink_color,
+                                            PluginWeight::Light => ui.visuals().weak_text_color(),
+                                        };
+                                        ui.label(
+                                            RichText::new(format!("[{}]", plugin.weight().label()))
+                                                .small()
+                                                .color(weight_color),
+                                        );
+                                    });
+                                    ui.label(
+                                        RichText::new(plugin.description())
+                                            .small()
+                                            .color(ui.visuals().weak_text_color()),
+                                    );
+                                });
+                            });
                         });
-                    }
-                    if ui.button("Remove").clicked() {
-                        self.plugin_paths.remove(i);
-                        self.reload_plugins();
-                        self.save_plugin_paths();
-                    }
-                });
-            });
-        }
-        if self.plugin_busy {
-            ui.spinner();
-        }
-        if !self.plugin_output.is_empty() {
-            ui.separator();
-            ui.heading("Preview output");
-            ui.horizontal(|ui| {
-                if ui.button("Copy output").clicked() {
-                    ui.ctx().copy_text(self.plugin_output.clone());
+                    ui.add_space(4.);
                 }
-                if ui
-                    .add_enabled(
-                        self.can_replace_editor() && !self.saving,
-                        egui::Button::new("Create note from output"),
+                if changed {
+                    self.save_feature_plugins();
+                }
+
+                ui.add_space(10.);
+                ui.separator();
+                ui.add_space(6.);
+                ui.strong("Sandboxed WebAssembly Text Plugins");
+                ui.label(
+                    RichText::new(
+                        "External text-transform plugins run in a WebAssembly sandbox. They \
+                         receive only the text you select below, with no disk, network, or \
+                         credential access.",
                     )
-                    .clicked()
+                    .small()
+                    .color(ui.visuals().weak_text_color()),
+                );
+                if ui.button("Add plugin manifest").clicked()
+                    && let Some(path) = rfd::FileDialog::new()
+                        .add_filter("Plugin manifest", &["json"])
+                        .pick_file()
                 {
-                    self.open_note(0);
-                    self.editor.title = "Plugin output".into();
-                    self.editor.content = self.plugin_output.clone();
-                    self.changed();
+                    match flowstate_plugins::Plugin::load(&path) {
+                        Ok(plugin) => {
+                            if !self.plugin_paths.contains(&path) {
+                                self.plugin_paths.push(path);
+                                self.plugins.push(plugin);
+                                self.save_plugin_paths();
+                            }
+                        }
+                        Err(e) => self.fail(e.to_string()),
+                    }
+                }
+                for (i, p) in self.plugins.clone().iter().enumerate() {
+                    egui::Frame::group(ui.style()).show(ui, |ui| {
+                        ui.heading(&p.manifest.name);
+                        ui.label(&p.manifest.description);
+                        ui.label(
+                            RichText::new(format!(
+                                "v{} · API {} · selected-text",
+                                p.manifest.version, p.manifest.api_version
+                            ))
+                            .small()
+                            .color(ui.visuals().weak_text_color()),
+                        );
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add_enabled(
+                                    !self.plugin_busy && self.has_editor,
+                                    egui::Button::new("Run on current note → preview"),
+                                )
+                                .clicked()
+                            {
+                                let plugin = p.clone();
+                                let input = self.editor.content.clone();
+                                let tx = self.background_tx.clone();
+                                let ctx = ui.ctx().clone();
+                                self.plugin_busy = true;
+                                self.plugin_output.clear();
+                                thread::spawn(move || {
+                                    let result =
+                                        plugin.transform(&input).map_err(|e| e.to_string());
+                                    let _ = tx.send(Background::Plugin(result));
+                                    ctx.request_repaint();
+                                });
+                            }
+                            if ui.button("Remove").clicked() {
+                                self.plugin_paths.remove(i);
+                                self.reload_plugins();
+                                self.save_plugin_paths();
+                            }
+                        });
+                    });
+                }
+                if self.plugin_busy {
+                    ui.spinner();
+                }
+                if !self.plugin_output.is_empty() {
+                    ui.separator();
+                    ui.heading("Preview output");
+                    ui.horizontal(|ui| {
+                        if ui.button("Copy output").clicked() {
+                            ui.ctx().copy_text(self.plugin_output.clone());
+                        }
+                        if ui
+                            .add_enabled(
+                                self.can_replace_editor() && !self.saving,
+                                egui::Button::new("Create note from output"),
+                            )
+                            .clicked()
+                        {
+                            self.open_note(0);
+                            self.editor.title = "Plugin output".into();
+                            self.editor.content = self.plugin_output.clone();
+                            self.changed();
+                        }
+                    });
+                    egui::ScrollArea::both().show(ui, |ui| {
+                        ui.monospace(&self.plugin_output);
+                    });
                 }
             });
-            egui::ScrollArea::both().show(ui, |ui| {
-                ui.monospace(&self.plugin_output);
-            });
-        }
     }
     fn save_plugin_paths(&self) {
         if let Ok(value) = serde_json::to_string(&self.plugin_paths) {

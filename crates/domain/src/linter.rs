@@ -90,6 +90,7 @@ pub struct ExternalValidators<'a> {
 pub struct LintContext<'a> {
     pub note_id: i64,
     pub note_title: &'a str,
+    pub note_stage: crate::KnowledgeStage,
     pub content: &'a str,
     /// Known lowercase note titles and `folder/title` paths for wikilink validation.
     pub known_notes: &'a HashSet<String>,
@@ -1118,6 +1119,7 @@ impl LintRule for KnowledgeRule {
         // Track acronyms used repeatedly without definition in note or glossary.
         let mut acronym_counts: HashMap<String, (usize, usize, usize)> = HashMap::new();
         let mut defined_acronyms: HashSet<String> = HashSet::new();
+        let mut has_unresolved_marker = false;
         for key in ctx.glossary_terms.keys() {
             defined_acronyms.insert(key.to_ascii_uppercase());
         }
@@ -1132,6 +1134,7 @@ impl LintRule for KnowledgeRule {
             // KNOW001: Unresolved TODO / FIXME / TBD placeholders
             for marker in ["TODO", "FIXME", "TBD"] {
                 if let Some(col) = find_whole_word(masked, marker) {
+                    has_unresolved_marker = true;
                     ctx.emit(
                         out,
                         line_no,
@@ -1223,6 +1226,45 @@ impl LintRule for KnowledgeRule {
                         .into(),
                 ),
             );
+        }
+
+        // KNOW004: Lifecycle readiness check for Validated / Mastered notes
+        if ctx.note_stage >= crate::KnowledgeStage::Validated {
+            if has_unresolved_marker {
+                ctx.emit(
+                    out,
+                    1,
+                    1,
+                    Severity::Warning,
+                    LinterCategory::Knowledge,
+                    "KNOW004",
+                    format!(
+                        "Note is marked {} but still contains unresolved TODO/FIXME/TBD markers",
+                        ctx.note_stage.label()
+                    ),
+                    Some(
+                        "Resolve open markers or move the note back to Processing/Structured."
+                            .into(),
+                    ),
+                );
+            } else if ctx.content.trim().len() < 40 {
+                ctx.emit(
+                    out,
+                    1,
+                    1,
+                    Severity::Warning,
+                    LinterCategory::Knowledge,
+                    "KNOW004",
+                    format!(
+                        "Note is marked {} with minimal content",
+                        ctx.note_stage.label()
+                    ),
+                    Some(
+                        "Expand your reconstruction or move the note to Captured/Processing."
+                            .into(),
+                    ),
+                );
+            }
         }
     }
 }
@@ -2102,6 +2144,7 @@ We use sqlite and TODO check FSRS, FSRS, FSRS soon.
         let ctx = LintContext {
             note_id: 42,
             note_title: "Main Title",
+            note_stage: crate::KnowledgeStage::Captured,
             content: md,
             known_notes: &notes,
             known_folders: &folders,
@@ -2160,6 +2203,7 @@ The Metal-Oxide-Semiconductor Field-Effect Transistor (MOSFET) buffers the stage
         let ctx = LintContext {
             note_id: 1,
             note_title: "RC Filter Lab",
+            note_stage: crate::KnowledgeStage::Mastered,
             content: md,
             known_notes: &notes,
             known_folders: &folders,
@@ -2179,6 +2223,7 @@ The Metal-Oxide-Semiconductor Field-Effect Transistor (MOSFET) buffers the stage
         let ctx = LintContext {
             note_id: 1,
             note_title: "Test",
+            note_stage: crate::KnowledgeStage::Captured,
             content: "Line α\n![](https://example.com/a.png)\n",
             known_notes: &n,
             known_folders: &f,
@@ -2188,5 +2233,24 @@ The Metal-Oxide-Semiconductor Field-Effect Transistor (MOSFET) buffers the stage
         };
         assert!(engine.lint(&ctx).is_empty());
         assert_eq!(line_col_to_char_offset("Line α\nNext", 2, 3), 9);
+    }
+
+    #[test]
+    fn lifecycle_linter_warns_when_validated_note_has_todos() {
+        let (n, f, c, g) = empty_sets();
+        let engine = LintEngine::with_builtin_rules();
+        let ctx = LintContext {
+            note_id: 1,
+            note_title: "Eigenvalues",
+            note_stage: crate::KnowledgeStage::Validated,
+            content: "# Eigenvalues\n\nTODO finish proof.\n",
+            known_notes: &n,
+            known_folders: &f,
+            known_citations: &c,
+            glossary_terms: &g,
+            validators: ExternalValidators::default(),
+        };
+        let diags = engine.lint(&ctx);
+        assert!(diags.iter().any(|d| d.code == "KNOW004"));
     }
 }

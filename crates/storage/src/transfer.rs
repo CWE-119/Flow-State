@@ -137,6 +137,7 @@ impl Store {
                 title: n.title,
                 content: n.content,
                 tags: n.tags,
+                stage: n.stage,
                 annotations: annotation.map(|v| serde_json::from_str(&v)).transpose()?,
             });
         }
@@ -181,8 +182,8 @@ impl Store {
                 n.title
             );
             tx.execute(
-                "INSERT INTO notes(title,content,tags) VALUES(?1,?2,?3)",
-                params![n.title, n.content, n.tags],
+                "INSERT INTO notes(title,content,tags,knowledgeStage) VALUES(?1,?2,?3,?4)",
+                params![n.title, n.content, n.tags, n.stage.as_str()],
             )?;
             let id = tx.last_insert_rowid();
             if let Some(annotation) = &n.annotations {
