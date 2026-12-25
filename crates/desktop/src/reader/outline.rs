@@ -11,6 +11,8 @@ pub(super) struct Outline<'a> {
     pub title: &'a str,
     /// List the other open notes and "New tab…".
     pub tabs: bool,
+    /// The colour of the paper the rail lies on, if it isn't the app's own background.
+    pub paper: Option<[u8; 3]>,
 }
 
 /// What the reader picked in the outline.
@@ -56,6 +58,7 @@ impl App {
             view,
             title,
             tabs,
+            paper,
         } = place;
         let headings: Vec<(usize, u8, &str)> = doc.headings().collect();
         if headings.len() < 2 || view.width() < 420. || view.height() < 160. {
@@ -74,8 +77,14 @@ impl App {
             .fixed_pos(corner)
             .show(ctx, |ui| {
                 let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-                let ink = ui.visuals().text_color();
-                let faint = ui.visuals().weak_text_color().gamma_multiply(0.7);
+                let (ink, weak) = match paper {
+                    Some(paper) => {
+                        let colors = crate::paper::palette(ui.visuals(), crate::paper::rgb(paper));
+                        (colors.foreground, colors.muted_text)
+                    }
+                    None => (ui.visuals().text_color(), ui.visuals().weak_text_color()),
+                };
+                let faint = weak.gamma_multiply(0.7);
                 for (row, (index, level, _)) in headings.iter().enumerate() {
                     let y = rect.top() + 6. + (row as f32 + 0.5) * step;
                     let width = dash_width(*level);

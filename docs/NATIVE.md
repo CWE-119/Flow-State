@@ -53,17 +53,14 @@ cargo run -p flowstate-desktop -- --db /path/to/native-copy.db
 
 Migration uses SQLite backup, validates table counts and database integrity, and refuses overwrites. Native startup refuses an original legacy database; migrate a copy first. Keep the original and a separate backup until you have verified your own content.
 
-## Available in the native build
+## Available in the native build (Phases 1–4 · `v2.4.0`)
 
-- Familiar FOCUS dashboard and theme palette, stopwatch, task/reminder entry, activity grid.
-- Task categories, due dates, yearly and weekly recurrence options, and editing or removing reminders from the dashboard. Quick Add follows the active category filter. Imported ISO timestamps retain their local calendar date.
-- Markdown notes with a nested Explorer, SQLite full-text search, autosave, recovered drafts, revisions, and native text clipboard.
-- Study workspaces, readings, next-action suggestions, workload-bounded plans, weekly review, spaced recall, and workspace-attributed focus time.
-- Canvas LMS and Google Calendar import; optional alerts while running. A failed partial fetch does not replace existing deadlines.
-- Configurable OpenAI-compatible, Ollama and Anthropic streaming adapters. Context is explicitly chosen and output can be copied or saved for review.
-- Drawing boards with ink, erasing, text, images, multi-object transforms, undo and redo, and PNG/SVG/JSON export. ASCII diagrams have templates, lossless text/SVG export and in-app catalog search.
-- Selected-note bundles, Markdown export, verified SQLite backup and copy migration.
-- Explicit WebAssembly text-transform plugins with output preview and bounded execution.
+- **Core workspace (always on)**: FOCUS dashboard, theme palettes (including System & Omarchy), stopwatch/focus sessions, activity grid, tasks with categories/recurrence, reminders, nested Markdown Notes Explorer, 5-stage **Knowledge lifecycle** (`Captured → Processing → Structured → Validated → Mastered`), SQLite FTS5 full-text search, autosave, recovered drafts, revisions, recoverable Trash, native `RaTeX` math + derivation step checker, BibTeX/RIS & Crossref DOI citations, selected-note bundles, Markdown/LaTeX/PDF export, verified SQLite backup, and AES-256-GCM encrypted backups + optional private GitHub sync.
+- **Technical Diagrams & Engineering Studio (`technical-diagrams`, `cad-openscad`, `interactive-plots`, `code-runner`, `drawing-canvas`)**: inline double-click visual editor for CircuiTikZ, TikZ, Geometry, and Network Topology blocks directly inside notes (with theme-matched SVG backgrounds and lossless raw-line preservation), WaveDrom timing/register diagrams, Schemdraw Python schematics, Mermaid, DBML, raw SVG, ASCII diagrams, slider-driven 2D/3D math plots, built-in parametric OpenSCAD 3D CAD engine with orthographic views and STL/SVG export, executable local code cells, and infinite freehand drawing boards.
+- **Diagnostics & Inline Completion (`academic-linter`, `ai-assistant`)**: deterministic 8-category linter & Problems panel (`Ctrl/Cmd+Shift+M`) + `flowstate lint` CLI; offline Tier-0 `Tab`/`Esc` completion (`[[wiki links]]`, `[@citations]`, glossary, LaTeX, fenced blocks, CircuiTikZ/TikZ/Geometry/Network) + explicit `Ctrl+Space` Tier-1 AI continuation; configurable OpenAI-compatible, Ollama, and Anthropic streaming adapters + offline handwriting OCR.
+- **Learning Intelligence (`learning-intelligence`)**: Active Recall flashcards, weak-card practice exams, structured Question Bank (Multiple Choice, Numeric with unit/tolerance, Short Answer, Proof/Derivation) with deterministic grader, FSRS-decayed Concept Mastery tracker, automatic Mistake Journal (5 categories, repetition counters, retry & auto-resolve), cycle-safe Knowledge Dependency Graph with recursive prerequisite gap diagnosis, and Exam Coach.
+- **Academic Planning (`academic-planner`)**: Course & research workspaces, Canvas LMS & Google Calendar sync, Fixed Commitments & Protected Sleep schedule, automatic Syllabus/Mastery Workload Estimator, Constraint-Based Adaptive Routine Generator (7/14-day clock-slotted blocks, >80% overload warnings, one-click Apply to Study Plan & Sync Availability), and Knowledge Debt recovery tracking.
+- **Modular Plugins**: Built-in Feature Plugins + one-click presets (*Core notes only*, *Engineering*, *Research & study*, *Full workspace*) under **More → Plugins**, alongside sandboxed WebAssembly text-transform extensions.
 
 ## Plan and review a study week
 
@@ -116,7 +113,7 @@ When no note is open, **Notes** shows the editor tour. With a note open, use **F
 
 ### Edit and live preview
 
-Saved notes open in Preview. Choose **Edit** or press Ctrl/Cmd+E to write. With at least 960 points available for the note, Markdown appears on the left and a live preview on the right. Both panes share a single draft, title and undo history. The note area stays centered up to 1920 points wide. **Sync scroll** follows the relative position of the source. Turn it off to keep a figure in view as you type elsewhere.
+Saved notes open in Preview. Choose **Edit** or press Ctrl/Cmd+E to write. With at least 960 points available for the note, Markdown appears on the left and a live preview on the right. Both panes share a single draft, title and undo history. The note area stays centered up to 1920 points wide. **Sync scroll** keeps both sides on the same text, block by block, down to the last line. Scroll either side and the other follows. Preview also follows the text cursor when you type or click, even if the source itself doesn't move. Turn it off to keep a figure in view as you type elsewhere.
 
 Use **Split** or Ctrl/Cmd+Shift+E while editing to switch between side-by-side and full-width editing. The device remembers this choice. Narrowing the window, opening a reference note, or expanding a sidebar can reduce the space to a single pane. Ctrl/Cmd+E still switches between Edit and Preview. Widen the note area again to resume the preferred layout.
 
@@ -130,11 +127,93 @@ Write inline math as `$x^2$` or `\(x^2\)`, and display math as a `$$` or `\[ …
 
 In single-pane Edit, a rendered preview appears beside the equation under the cursor and shows any LaTeX error. In split mode, the right pane displays the result. **Outline** jumps to sections. Use `[[Note title]]` for a link, `[[Folder/Note title|label]]` to disambiguate titles, and **Backlinks** to see notes that link to the page. **Note** holds properties, history, recall card creation, capture, copying, and Trash. **Note → Reading focus** hides the workspace chrome. Press Escape or use **Exit focus** to return.
 
-Inline `$…$` and display `$$…$$` math render using RaTeX. The reader also supports highlighted code, Markdown callouts, Mermaid and DBML diagrams. Use **Note → Paper** to choose lined, grid or dot paper. Embedded PNG/JPEG images render locally. HTTPS images have a **Load preview** control, and video links open in the browser. [RaTeX documentation](https://github.com/erweixin/RaTeX)
+Inline `$…$` and display `$$…$$` math render using RaTeX. The reader also supports highlighted code, Markdown callouts, Mermaid and DBML diagrams. Use the page menu (Ctrl/Cmd+G) to choose the paper and pattern. Embedded PNG/JPEG images render locally. HTTPS images have a **Load preview** control, and video links open in the browser. [RaTeX documentation](https://github.com/erweixin/RaTeX)
 
 ### Note header, tags and highlights
 
 Below the title, **Pin** and **Important** toggle the note's flags, and the **Knowledge lifecycle** chip tracks progress from **Captured → Processing → Structured → Validated → Mastered** (with one-click stage advancement, return-to-review on decay, Explorer **Stage** filtering, and linter readiness check `KNOW004`). Each tag appears as a colored chip. Click a chip to filter Explorer by that tag, or its × to remove it. **+ Tag** adds a tag by typing it or by picking one already used in the workspace. The icons beside the title move the note to Trash, open version history, enter reading focus, and toggle **Highlight headings & bullet points**. That setting is on by default and is remembered. It gives sections colored bands and gives bullets and numbers circled markers. **Note** also holds it.
+
+### Page design
+
+![A note in the Manuscript preset with the page menu open](screenshots/note-design.png)
+
+Press **Ctrl/Cmd+G** in a note, or select the grid button above it, to drop down the presets, papers and patterns. **All page settings** leads to **Settings → Notes**, which has every control. A change shows on the open note at once and applies to all notes on this device. The Markdown itself never changes.
+
+Paper covers the whole Preview, from edge to edge. Edit stays plain.
+
+| Control | Choices |
+| --- | --- |
+| Presets | Flow, Manuscript, Exercise book, Lab book, Cornell, Blueprint, Chalkboard, Terminal |
+| Type | Inter, EB Garamond, Space Grotesk or monospace; 13–26 pt; line width |
+| Headings | Coloured bands, Roman numerals in the margin, one size for every level |
+| Paper | 20 colours from white to black, or your own; text, links, ink and graphs adapt to it; grain and its size |
+| Pattern | Plain, lined, grid, dots, Seyès, Cornell, crosses, graph, millimetre, semi-log, isometric, iso dots, hexagons, staves; red margin line |
+| Tables | Grid, lines or gradient |
+
+### Annotate a note
+
+![Handwriting, an arrow, a circle and a sticky note on a page](screenshots/annotations.webp)
+
+Select the pen above a note, or press **Ctrl/Cmd+Shift+A**, to draw on the Preview. The tools appear in a bar above the page. You can draw anywhere on the sheet, including the margins and the space below the text. Ink belongs to the paragraph under it and moves along when you edit the note. It saves on its own, and **Done** or Esc leaves drawing.
+
+| Key | Tool or action |
+| --- | --- |
+| P or D | Pen |
+| H | Highlighter |
+| E | Eraser; the right mouse button also erases |
+| T / N | Text on the page / sticky note |
+| L, A, R, O | Line, arrow, rectangle, ellipse; hold Shift to constrain |
+| V | Select with a loop or a box |
+| `[` and `]` | Thinner and thicker |
+| Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z | Undo, redo |
+| Ctrl/Cmd+C, X, V, D, A | Copy, cut, paste, duplicate, select all |
+| Arrows, Delete | Nudge the selection (Shift for ten times as far), remove it |
+
+Hold the pen still at the end of a stroke to turn it into a straight line, arrow or shape. Select a tool a second time for its options. A selection can be recoloured, resized, locked, moved to the front or back, copied to another note, or read as text by the offline AI.
+
+### Properties, embeds, margin notes and queries
+
+These work in any note and stay readable as plain text elsewhere:
+
+| Write | Result |
+| --- | --- |
+| `key: value` lines between two `---` lines at the top | A table of properties. Lists and `[[links]]` work as values |
+| `==text==` | Highlighted text |
+| `#tag` or `#tag/part` | A tag that filters the Explorer |
+| `> [!tip]- Title` | A callout that starts folded; `+` starts it open |
+| `> [!side] Title` | A margin note on wide pages, above the text on narrow ones |
+| `![[Note]]` or `![[Note#Heading]]` on its own line | That note or section, kept up to date. A note can't embed itself |
+
+Hover a note link to preview the note. A `notes` block lists notes:
+
+```notes
+table status, tags, updated
+from #circuits
+where status != done
+sort updated desc
+limit 20
+```
+
+- The first line is `table`, `list` or `board by field show fields`.
+- `from` takes a folder path or a `#tag`, or several separated by commas.
+- `where` compares with `=`, `!=`, `<`, `>` or `contains`. Repeat the line to add conditions.
+- Fields are `title`, `tags`, `folder`, `stage`, `updated`, `viewed`, `pinned`, `important`, `words` and any property. A block shows up to 200 notes.
+
+LaTeX export turns properties into the author, date and a table. Highlights become underlines and embeds become references. Query blocks are left out.
+
+### Practice questions and Ask
+
+A `question` block is checked on this device. Numeric answers accept SI prefixes, so `1.2 kohm` and `1200 ohm` match. The tolerance is 1% unless you set one. Use `- [x]` and `- [ ]` lines for a multiple-choice question. A wrong answer never reveals the right one.
+
+```question
+What is $2\,k\Omega$ in parallel with $3\,k\Omega$?
+answer: 1.2 kohm
+tolerance: 1%
+hint: Product over sum.
+why: $\frac{2 \cdot 3}{2 + 3} = 1.2$
+```
+
+With the AI plugin on, point at a paragraph, list item, callout or equation and select **?** beside it to open the tutor with that part quoted. Nothing is sent until you press send.
 
 ### Step checker
 
@@ -143,6 +222,14 @@ Each run of display equations is checked as a derivation. A line such as `= 4x` 
 ### Code cells, plots and export
 
 A fenced code block in Python, JavaScript, Bash, Ruby, Lua, Perl, R or Julia gets a **Run** button in Preview. The code runs on this computer with that language's interpreter. Output and errors appear under the block, and a run stops after 20 seconds. Nothing runs until you press **Run**.
+
+#### Graph an equation or a table
+
+![A charging curve opened from its equation](screenshots/equation-graph.webp)
+
+Select **Visualize** under a display equation. Flow State works out what can be drawn, gives each remaining letter a slider, and takes values from the note when it defines them, such as `$R = 4.7\,\mathrm{k\Omega}$`. Choose what runs up, what runs across, and optionally a third letter as depth for a 3D surface. **Keep in note** writes the graph below the equation as a `plot` block with the sliders where they are now. **Copy** puts the same block on the clipboard.
+
+A table with numbers in its columns offers **Plot & fit**, which plots them and picks the best fit.
 
 #### Interactive plots
 
@@ -157,9 +244,26 @@ integral of x^3/3 - x from 0 to c
 x from -2.5 to 2.5
 ```
 
-Press ▶ to animate a slider. Hover over a curve to read values, drag to pan, use Ctrl+scroll or pinch to zoom, and double-click to reset the view. Derivatives and integrals are numerical approximations.
+Press ▶ to animate a slider. Hover over a curve to read values, drag to pan, use Ctrl+scroll or pinch to zoom, and double-click to reset the view. Points that depend on a slider can be dragged. Item colours are chosen to stay apart for colour-blind readers and adapt to light and dark paper.
 
-Write one expression per line. Try `y < x^2` for a shaded region, `(2, 1) A` for a labeled point, or `r = cos(4*theta)` for a polar curve. Combine `field (-y, x)` and `(cos(t), sin(t))` to draw a vector field and a circular path. For a 3D surface, put `z = sin(x)*cos(y)` in its own plot block and drag to rotate.
+Write one expression per line. Try `y < x^2` for a shaded region, `(2, 1) A` for a labeled point, or `r = cos(4*theta)` for a polar curve. Combine `field (-y, x)` and `(cos(t), sin(t))` to draw a vector field and a circular path. Any other relation between x and y also draws: `x^2 + y^2 <= 9`, `x*y = 1` or `|z - 1 + 2i| < 2` in the complex plane. Write `3i + 4j` or `vector (2, -1) v from (1, 1)` for an arrow with its length. For a 3D surface, put `z = sin(x)*cos(y)` in its own plot block and drag to rotate.
+
+More lines a plot understands:
+
+| Write | To draw |
+| --- | --- |
+| `y = {x < 0: -x, x >= 0: x^2}` | A function in pieces |
+| `y' = x - y` and `y(0) = 1` | A differential equation with its slope field and a solution |
+| `points (0, 1), (1, 3), (2, 7)` and `fit exponential` | Measurements with a best fit |
+| `limit of sin(x)/x at 0` | A limit |
+| `area between x and x^2 from 0 to 1` | An area between two curves |
+| `a(n) = 1/n` | A sequence |
+| `matrix [2, 1; 0, 1]` | What a matrix does to the plane |
+| `contours of x^2 - y^2` | Lines of equal height |
+| `flow from (1, 0)` | Where a field carries a point |
+| `(cos(t), sin(t), t/4)` | A curve in space |
+| `x^2 + y^2 + z^2 = 9` | A solid |
+| `log x`, `equal axes`, `axes V, P` | Logarithmic axes, equal units, other letters |
 
 #### Export
 
@@ -207,7 +311,26 @@ Open the templates from the Notes landing page or **Note → New from template**
 
 Write a diagram in a ```` ```circuitikz ````, ```` ```tikz ````, ```` ```geometry ````, or ```` ```network ```` block, or paste a bare `\begin{circuitikz} … \end{circuitikz}` environment into a note. Flow State draws it natively on the active app background, without a TeX installation. Double-click the rendered diagram or its code block in Preview to turn that diagram area into an interactive inline visual canvas (drag/place passive parts, sources, logic gates, nodes, geometry shapes — triangles, right angles, angle arcs, points, vectors, dimension/dashed lines — and network topology icons — client, router, switch, server, database, cloud — inspect labels, undo/redo, and export SVG/PNG/LaTeX without leaving the note). Component labels such as `$R_1$` render as LaTeX. The **∑** LaTeX dropdown has a **Circuits (CircuiTikZ)** submenu with nine starting circuits: a voltage divider, RC low-pass, RLC series, inverting amplifier, LED with resistor, switch and lamp, NPN common emitter, meters, and a logic gate. Search in the dropdown also finds them.
 
-The renderer understands the common `to[…]` bipoles (resistors, capacitors, inductors, sources, diodes, LEDs, switches, lamps, fuses, meters), `node[…]` shapes (grounds, supply rails, op amps, BJTs, MOSFETs, logic gates) and their anchors, poles such as `*-o`, `coordinate`, `($(a)!0.5!(b)$)` calculations, `-|` and `|-` paths, and `l=`, `a=`, `v=` and `i=` annotations with units. A part it does not know is drawn as a labelled box. **Note → Export → LaTeX** keeps each circuit as a real `circuitikz` environment and adds `\usepackage{circuitikz}` only when a note has circuits. [CircuiTikZ manual](https://ctan.org/pkg/circuitikz)
+#### Wire and edit a schematic
+
+[Desktop layout](screenshots/circuit-editor.png) · [Narrow layout](screenshots/circuit-editor-narrow.png)
+
+1. In Preview, double-click a circuit, press **W**, and click a highlighted pin. Move the pointer to preview the route. Click the destination or drag directly between pins. Hold **Shift** when finishing to continue from that endpoint.
+2. Press **Space** to cycle horizontal-first, vertical-first and straight wires. An endpoint on a wire makes a branch with a dot. Wires that simply cross remain separate. The route controls apply to wires. Devices and arrows connect their two endpoints directly.
+3. Press **V** and drag a device to move it with its wires. Drag a selected segment’s end handle to reconnect it. **Snap** controls pin and wire attraction, grid snapping, connected movement and wire routing. **View** lets you hide the grid or choose square, 45°, triangular or isometric layouts with a step in centimeters.
+4. Use **Position** to enter coordinates for a node or move a component by its start point. Arrow keys move one step, **Shift** moves five, **R** rotates a selection and **Ctrl/Cmd+D** duplicates it. Double-click a part to change its label. **Ctrl/Cmd+Z** undoes a change and **Ctrl/Cmd+Shift+Z** redoes it.
+5. Drag across empty space to select everything inside the box. **Shift**-click adds or removes a part and **Ctrl/Cmd+A** selects all. A group moves, rotates, duplicates and deletes together. **Ctrl/Cmd+C**, **X** and **V** use TikZ text, so parts can go to another diagram or come from a `.tex` file.
+6. Use **H** or middle-drag to pan, Ctrl+scroll or pinch to zoom and **F** to fit. **Esc** cancels a gesture before leaving the tool or closing the canvas. **Done** returns to the note.
+
+Turn on **Check** to find loose ends, missing grounds, shorted parts and conflicting sources. Select a message to center it. When every part has a value, the canvas shows the DC voltage of each net and a table lists the voltage, current and power of each part. Diodes, Zeners and LEDs use fixed drops and op amps are ideal; the panel states each assumption. It is a DC check, not a transient or AC simulation. Transistors aren't solved. **Export → Copy SPICE netlist** continues in ngspice, LTspice or KiCad.
+
+For dense logic circuits, the overview hides repeated gate and pin captions. Zoom in or use **View → Show all pin labels** to see them. **View → Compact symbols** gives the diagram more space. A count next to **LaTeX** marks commands that appear only in the source.
+
+**Templates** includes electrical examples and editable TikZ drawings for decision trees, state machines, commutative squares, a Bell pair, timing, a wireframe cube, benzene and an XOR Karnaugh map. These use basic drawing elements. For interactive data and 3D surfaces, use the separate `plot` note block. For signal descriptions, use `wavedrom`.
+
+**Import** under Templates replaces this diagram with UTF-8 `.tex`, `.tikz` or `.circuitikz` source. Undo restores the original. The canvas reads a subset of TikZ, up to 64 KiB and 512 editable elements. Some custom commands are retained only in source and visual edits can normalize styling. Keep an original copy of complex TeX. **Export** copies source or an image, saves SVG, PNG or standalone TeX and offers PDF with a local `rsvg-convert` installation. With only a TeX engine available, PDF typesets the document instead. Only typeset trusted source.
+
+The renderer understands the common `to[…]` bipoles (resistors, capacitors, inductors, sources, diodes, LEDs, switches, lamps, fuses, meters), `node[…]` shapes (grounds, supply rails, op amps, BJTs, MOSFETs, logic gates) and their anchors, poles such as `*-o`, `coordinate`, `($(a)!0.5!(b)$)` calculations, `-|` and `|-` paths, and `l=`, `a=`, `v=` and `i=` annotations with units. It also draws filled shapes (`\fill`, `\filldraw`, `fill=gray!20`), `cycle`, arcs, curves, grids, `scope` shifts, `\foreach` loops, simple `\def` and `\newcommand` macros, gates with `number inputs=3`, and text in several lines with `align`, `font` and `\hspace*`. A whole document from `\documentclass` on works; the preview skips its preamble. Slips such as `circutikz` in the name of the block are understood. A part it does not know is drawn as a labelled box. **Note → Export → LaTeX** keeps each circuit as a real `circuitikz` environment and adds `\usepackage{circuitikz}` only when a note has circuits. [CircuiTikZ manual](https://ctan.org/pkg/circuitikz)
 
 ### Timing diagrams, Schemdraw and SVG
 
@@ -267,7 +390,13 @@ Open **More → Commands & shortcuts**, press F1, or press Ctrl/Cmd+K. Search by
 | Ctrl/Cmd+Shift+D / N / B | Open Focus, Notes, or Canvas |
 | Ctrl/Cmd+B | Toggle the Explorer in Notes or the note graph |
 | Ctrl/Cmd+E | Switch an open note between Edit and Preview |
+| Ctrl/Cmd+G | Open the page menu: presets, paper and pattern |
+| Ctrl/Cmd+Shift+A | Draw on the note |
 | Ctrl/Cmd+Shift+E | Toggle live split preview while editing a wide note |
+| Tab / Esc | Accept or dismiss offline Tier-0 inline completion while editing |
+| Ctrl+Space | Request Tier-1 AI inline continuation while editing (requires AI plugin) |
+| Ctrl/Cmd+Shift+M | Toggle the 8-category Problems linter panel |
+| Double-click diagram | Open inline visual CircuiTikZ / TikZ / Geometry / Network canvas in Preview |
 | Ctrl/Cmd+/ | Search for a block to insert while editing a note |
 | Alt+Up / Alt+Down | Move the current Markdown block up or down in Edit |
 | Alt+Shift+Down | Duplicate the current block in Edit |
@@ -306,10 +435,33 @@ Each top-level list, table, callout, or fenced code block moves as a unit. A hea
 
 **Settings** (More → Settings) is split into sections listed on the left: **Appearance**, **Notes**, **Editor**, **AI**, **Calendars**, **Audio**, and **Updates & data**. The search box at the top of the list finds a setting by name, such as "vim", "font" or "model". On narrow windows the list becomes a dropdown.
 
-- **Appearance**: theme swatches, the paper style, and **Highlight headings & bullet points**.
+- **Appearance**: theme swatches and colours.
+- **Notes**: presets, paper, pattern, type, headings and tables, with a sample page beside them.
 - **Editor**: the editor font size and Vim mode.
 - **AI**: the status of offline AI and its vision and chat models. Each can stay on **Automatic** or use a specific installed model. **Download** fetches the suggested vision model when you click it. Below that are your other connections. **Add connection** offers presets for OpenAI, Anthropic, OpenRouter, LM Studio and Ollama, and checks the address as you type. Removing a connection asks first.
 - **Updates & data** shows the installed version and the path to the workspace database. Use **More → Check for updates** to check for a new release. When the original source checkout is available, **Update from source** pulls the current branch with `git pull --ff-only`, builds a release and installs it. Choose **Restart now** to use the new version.
+
+### Notes as files
+
+The workspace is one SQLite database. **Settings → Updates & data → Notes folder** also keeps every note as a Markdown file in a folder you choose, in the same folders as the Explorer. It works both ways: Flow State looks for changes every three seconds, so you can edit the files in another editor, move them, rename them, or keep them in Git or a synced folder.
+
+- Markdown files already in the folder become notes.
+- When a note changes on both sides at once, both versions are kept.
+- A file you delete moves its note to Trash. If more than five files and over half of the folder disappear together, Flow State writes them again instead.
+- A folder that is missing, such as an unplugged drive, is left alone until it returns.
+- **Stop using** ends the connection. The files stay.
+
+### Storage and history
+
+Version history keeps one version for each five minutes of writing, plus one whenever a large part of the text is removed. Earlier releases stored a full copy every two seconds. **Storage** shows how much the workspace, the notes and their history take up. **Clean up history…** removes the surplus copies and shrinks the file. It asks first, because removed versions cannot be brought back.
+
+### Speed
+
+Only the notes that changed are read again after a save. Blocks far outside the view are not drawn. Graphs are worked out again only when a slider or the view changes, and code is coloured on another thread. To measure a workspace with 2,000 notes and a 100 KB note:
+
+```sh
+cargo test --release -p flowstate-desktop --locked measure_speed -- --ignored --nocapture
+```
 
 ## Drawing canvas
 

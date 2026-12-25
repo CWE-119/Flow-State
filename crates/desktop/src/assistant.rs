@@ -97,46 +97,7 @@ impl App {
         }
     }
 
-    pub fn assistant_panel(&mut self, ctx: &egui::Context) {
-        let width = ctx.content_rect().width();
-        if width < 1180. {
-            let mut open = self.assistant.open;
-            egui::Window::new("Assistant")
-                .open(&mut open)
-                .default_width(340.)
-                .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-14., 56.))
-                .show(ctx, |ui| self.assistant_contents(ui));
-            self.assistant.open &= open;
-        } else {
-            let fill = crate::theme::surface(
-                ctx.style().visuals.panel_fill,
-                ctx.style().visuals.text_color(),
-                0.028,
-            );
-            egui::SidePanel::right("assistant")
-                .default_width(345.)
-                .width_range(290. ..=(width * 0.32).clamp(325., 480.))
-                .frame(egui::Frame::new().inner_margin(14).fill(fill))
-                .show(ctx, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.strong("Assistant");
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if crate::widgets::icon_button(
-                                ui,
-                                crate::widgets::Icon::Close,
-                                "Close assistant",
-                            )
-                            .clicked()
-                            {
-                                self.assistant.open = false;
-                            }
-                        });
-                    });
-                    self.assistant_contents(ui);
-                });
-        }
-    }
-    fn assistant_contents(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn assistant_contents(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         ui.label(
             RichText::new("You choose what leaves your workspace.")
@@ -225,7 +186,7 @@ impl App {
                     ui.label(&context);
                 });
         });
-        ui.horizontal_wrapped(|ui|{for (label,prompt) in [("Explain","Explain the selected material clearly."),("Summarize","Summarize the material, citing note IDs where present."),("Recall cards","Create question and answer pairs to help me recall this material."),("Diagram","Create a clear ASCII diagram of this material. Preserve alignment and output plain text."),("Improve","Suggest a clearer version of the selected writing."),("Hint",TUTOR_HINT),("Practice exam",PRACTICE_EXAM)]{if ui.small_button(label).clicked(){self.assistant.prompt=prompt.into();}}});
+        ui.horizontal_wrapped(|ui|{for (label,prompt) in [("Explain","Explain the selected material clearly."),("Summarize","Summarize the material, citing note IDs where present."),("Recall cards","Create question and answer pairs to help me recall this material."),("Diagram","Create a clear ASCII diagram of this material. Preserve alignment and output plain text."),("Improve","Suggest a clearer version of the selected writing."),("Hint",TUTOR_HINT),("Practice exam",PRACTICE_EXAM)]{if crate::widgets::small_button(ui, label).clicked(){self.assistant.prompt=prompt.into();}}});
         ui.add(
             egui::TextEdit::multiline(&mut self.assistant.prompt)
                 .desired_rows(4)

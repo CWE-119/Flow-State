@@ -43,8 +43,7 @@ impl App {
         let mut monday = week.monday.unwrap_or(current).min(current);
         ui.heading("Weekly review");
         ui.horizontal_wrapped(|ui| {
-            if ui
-                .small_button("‹")
+            if crate::widgets::small_button(ui, "‹")
                 .on_hover_text("Previous week")
                 .clicked()
                 && let Some(previous) = monday.checked_sub_days(Days::new(7))
@@ -64,7 +63,7 @@ impl App {
                 monday.format("%b %-d"),
                 sunday.format("%b %-d, %Y")
             ));
-            if monday < current && ui.small_button("This week").clicked() {
+            if monday < current && crate::widgets::small_button(ui, "This week").clicked() {
                 monday = current;
             }
         });

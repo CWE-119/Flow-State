@@ -301,7 +301,9 @@ impl LintEngine {
     }
 
     pub fn lint(&self, ctx: &LintContext<'_>) -> Vec<Diagnostic> {
-        let parsed = ParsedNote::scan(ctx.content);
+        // Properties aren't prose; blank lines keep every position the same.
+        let content = crate::note_query::blank_front_matter(ctx.content);
+        let parsed = ParsedNote::scan(&content);
         let mut diagnostics = Vec::new();
         for rule in &self.rules {
             if !self.disabled.contains(&rule.category()) {

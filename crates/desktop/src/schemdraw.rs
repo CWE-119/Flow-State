@@ -2092,14 +2092,13 @@ pub fn controls(ui: &mut egui::Ui, code: &str) {
     match state {
         Some(Render::Running(stop)) => {
             ui.spinner();
-            if ui.small_button("Stop").clicked() {
+            if crate::widgets::small_button(ui, "Stop").clicked() {
                 stop.store(true, Ordering::Relaxed);
             }
             ui.ctx().request_repaint_after(Duration::from_millis(150));
         }
         Some(Render::Done(_)) => {
-            if ui
-                .small_button("Built-in preview")
+            if crate::widgets::small_button(ui, "Built-in preview")
                 .on_hover_text("Show the preview drawn by Flow State again")
                 .clicked()
                 && let Ok(mut map) = renders.lock()
@@ -2108,8 +2107,7 @@ pub fn controls(ui: &mut egui::Ui, code: &str) {
             }
         }
         None => {
-            if ui
-                .small_button("Render with Python")
+            if crate::widgets::small_button(ui, "Render with Python")
                 .on_hover_text(
                     "Runs this block on this computer with python3 and the schemdraw package \
                      (stops after 20 s)",

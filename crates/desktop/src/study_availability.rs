@@ -161,7 +161,7 @@ fn date_overrides(
                             ui.horizontal_wrapped(|ui| {
                                 ui.label(day.format("%a, %b %-d, %Y").to_string());
                                 ui.add(egui::DragValue::new(minutes).range(0..=480).suffix(" min"));
-                                if ui.small_button("Remove").clicked() {
+                                if crate::widgets::small_button(ui, "Remove").clicked() {
                                     remove = Some(*day);
                                 }
                             });

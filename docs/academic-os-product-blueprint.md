@@ -26,11 +26,11 @@ Desktop is the creation and deep-learning environment; mobile is the consumption
 ### 3.1 Engineering canvas
 
 - [x] Integrate hybrid inspired by [CircuiTikZ Designer](https://github.com/Circuit2TikZ/CircuiTikZ-Designer) & [TikZMaker](https://tikzmaker.com/editor): preview renders diagrams directly on the app's background with the source block underneath; double-clicking a `circuitikz`/`tikz` diagram or block turns that area into a sleek inline visual canvas right inside the note without switching tabs, while Markdown Edit mode shows raw code cleanly.
-- [ ] Provide unified, extensible editing modes for circuits, mathematical diagrams, geometry, flowcharts, network topologies, freehand annotations, function plots and scientific illustrations. *(Circuits, TikZ blocks/arrows, freehand boards, and note preview annotations are implemented; geometry, network topologies, and function plots remain.)*
+- [x] Provide unified, extensible editing modes for circuits, mathematical diagrams, geometry, flowcharts, network topologies, freehand annotations, function plots and scientific illustrations. *(Circuits, TikZ blocks/arrows, Geometry, Network Topologies, Mermaid/DBML/WaveDrom/Schemdraw, 2D/3D function plots, 3D OpenSCAD CAD, freehand boards, and note preview annotations are all implemented.)*
 - [x] Generate TikZ/CircuitTikZ source from graphical designs; support copying and pasting source into notes.
-- [x] Render diagrams directly in Markdown (`circuitikz`, `tikz`, `mermaid`, `dbml`, and `RaTeX` math).
+- [x] Render diagrams directly in Markdown (`circuitikz`, `tikz`, `geometry`, `network`, `mermaid`, `dbml`, `wavedrom`, `schemdraw`, `svg`, `plot`, `openscad`, and `RaTeX` math).
 - [x] Reopen diagrams for editing; synchronize supported source constructs bidirectionally with the visual editor while preserving unsupported raw TikZ lines.
-- [ ] Export SVG, PNG, PDF and LaTeX. *(SVG, PNG, and standalone `.tex` export are implemented; PDF export remains.)*
+- [x] Export SVG, PNG, PDF and LaTeX. *(Diagrams export SVG, PNG, and standalone `.tex`; full notes export Markdown, standalone LaTeX articles, and typeset PDFs via `tectonic`/`latexmk`/`xelatex`/`pdflatex`.)*
 
 Store a structured diagram model alongside generated source. Arbitrary TikZ cannot reliably be reconstructed as editable graphical objects; initially restrict bidirectional editing to supported constructs. Verify both projects' licensing and integration feasibility before implementation.
 
@@ -214,17 +214,17 @@ Build and optimize directly on top of the existing native Rust workspace in `cra
 | Layer | Current Native Implementation | Next Optimization / Addition |
 |---|---|---|
 | Desktop UI | Rust + `eframe` / `egui` (`crates/desktop`) | Keep zero-WebView, single-binary, low-RAM footprint |
-| Core & Domain | Rust (`flowstate-domain`, `flowstate-application`, `flowstate-domain::linter`, `flowstate-domain::plugins`) | Add mastery and mistake journal engines as opt-in plugins |
-| Text editor | Native `egui::TextEdit` + `syntect` syntax highlighting + block-anchor bidirectional sync scroll | Add inline diagnostics and ghost-text completion |
-| Canvas | Native `egui::Painter` vector boards (`canvas.rs`) + inline CircuiTikZ/TikZ canvas (`circuit_canvas.rs`) | Expand geometry, plots, and network modes |
-| Markdown | `pulldown-cmark` 0.13 (cached AST per note revision) | Incremental block reparsing and linter hooks |
-| Math rendering | Native `RaTeX` (`ratex-parser`/`layout`/`render`, embedded fonts) | Keep offline zero-JS rendering |
-| Diagrams | Native CircuiTikZ/TikZ engine (`circuit.rs`, `circuitikz.rs`), `mermaid-rs-renderer`, `dbml-rs`, WaveDrom, Schemdraw, ASCII diagrams | Optional sandboxed TeX worker for full PDF/arbitrary TikZ |
-| Local database | SQLite (`rusqlite`, WAL, FTS5 `native_notes_fts`, encrypted backups) | Add concept mastery, mistake, and accountability tables |
+| Core & Domain | Rust (`flowstate-domain`, `flowstate-application`, `linter`, `completion`, `intelligence`, `planner`, `plugins`) | Add mobile sync & optional accountability/advanced intelligence plugins |
+| Text editor | Native `egui::TextEdit` + `syntect` syntax highlighting + block-anchor bidirectional sync scroll + Tier-0/1 inline completion | Optional inline diagnostic squiggles |
+| Canvas | Native `egui::Painter` vector boards (`canvas.rs`) + inline CircuiTikZ/TikZ/Geometry/Network canvas (`circuit_canvas.rs`) | Expand scientific illustration primitives |
+| Markdown | `pulldown-cmark` 0.13 (cached AST per note revision) | Incremental block reparsing |
+| Math rendering | Native `RaTeX` (`ratex-parser`/`layout`/`render`, embedded fonts) + derivation step checker | Keep offline zero-JS rendering |
+| Diagrams | Native CircuiTikZ/TikZ/Geometry/Network engine (`circuit.rs`, `circuitikz.rs`), `mermaid-rs-renderer`, `dbml-rs`, WaveDrom, Schemdraw, ASCII diagrams, 2D/3D plots, OpenSCAD CAD | Optional sandboxed TeX worker for arbitrary LaTeX packages |
+| Local database | SQLite (`rusqlite`, WAL, FTS5 `native_notes_fts`, encrypted backups, persisted JSON plugin stores in `native_settings`) | Optional cross-device sync for mobile companion |
 | Full-text search | SQLite FTS5 (`native_notes_fts`) | Concept-level and diagnostic indexing |
-| Scheduling | `flowstate-domain::study` weekday limits, overrides & deadline planner | Upgrade to full constraint-based scheduler (plugin) |
-| Spaced repetition | SM-2 recall scheduler (`flowstate-domain::review`) | Upgrade to FSRS + concept mastery decay (plugin) |
-| Local AI | `crates/ai` streaming adapters (Ollama + vision OCR, OpenAI-compatible, Anthropic) | Add Tier 0/1 inline Tab/Esc completion + local embeddings (plugin) |
+| Scheduling | `flowstate-domain::study` + Phase 4 `planner` plugin (protected sleep, fixed commitments, workload estimation, constraint routine solver, knowledge debt) | Behaviour-based adaptation (Phase 7 plugin) |
+| Spaced repetition | SM-2 flashcards + Phase 3 `intelligence` plugin (FSRS stability/decay, Question Bank, Grader, Concept Mastery, Mistake Journal, Prerequisite DAG) | Exam preparation countdown mode (Phase 7 plugin) |
+| Local AI | `crates/ai` streaming adapters (Ollama + vision OCR, OpenAI-compatible, Anthropic) + Tier-0/1 inline Tab/Esc/Ctrl+Space completion | Optional local embeddings (Tier 2) |
 | Plugins | Built-in toggleable feature plugins (`flowstate-domain::plugins`) + sandboxed WebAssembly (`crates/plugins`) | Gate every heavy & specialized roadmap phase as modular plugins |
 | Sync & continuity | Encrypted local backups + private GitHub sync (`continuity.rs`) | Optional cross-device sync for mobile companion |
 | Mobile | Not yet started | Lightweight native companion consuming shared domain/sync |
@@ -290,6 +290,10 @@ Workspace
 - [x] Local storage and asset management (SQLite WAL, revisions, drafts, Trash, embedded images, BibTeX/RIS & Crossref DOI citations, encrypted backups)
 - [x] Full-text search (SQLite FTS5 `native_notes_fts` + quick-open palette)
 - [x] Knowledge lifecycle states (`KnowledgeStage`: Captured → Processing → Structured → Validated → Mastered, persisted in SQLite/vault/share bundles/encrypted backups, editable in note header & menu, filterable in Explorer, and checked by linter `KNOW004`)
+- [x] Page design and connected pages (`note_style.rs`, `note_query.rs`: typeface, paper, tint, grain, numbered headings, margin notes; properties, embeds, link previews, `notes` tables, lists and boards)
+- [x] Practice questions inside notes (`quiz.rs`) and Ask beside a paragraph
+- [x] Two-way Markdown notes folder (`crates/storage/src/mirror.rs`) and compact version history (`crates/storage/src/upkeep.rs`)
+- [x] Graphs from equations and tables (`crates/desktop/src/plots/`) and page annotations (`crates/desktop/src/annotations/`)
 
 ### Phase 2 — Technical workspace
 - [x] Unified engineering canvas (`technical-diagrams`, `interactive-plots`, `cad-openscad`, `drawing-canvas` plugins: freehand boards, interactive 2D/3D math plots, 3D OpenSCAD CAD, ASCII diagrams, and inline CircuiTikZ/TikZ/Geometry/Network visual editor with double-click activation)
@@ -298,6 +302,7 @@ Workspace
 - [x] Diagram source synchronization (exact fenced-block byte-range replacement preserving surrounding Markdown and raw TikZ lines)
 - [x] Extensible linter engine (`academic-linter` plugin: deterministic `LintEngine` + `LintRule` trait covering Markdown, LaTeX via `RaTeX`, TikZ, CircuiTikZ, Code/JSON/DBML/Mermaid, References, Knowledge, and Accessibility; Problems panel with `Ctrl/Cmd+Shift+M`, jump-to-line, and `flowstate lint` CLI)
 - [x] Lightweight AI completion (`completion.rs` + `ai-assistant` plugin: instant offline Tier-0 completion for LaTeX, CircuiTikZ/TikZ/Geometry/Network, `[[wiki links]]`, `[@citations]`, glossary terms, and fenced blocks with `Tab`/`Esc`, plus explicit `Ctrl+Space` Tier-1 AI continuation)
+- [x] Circuit canvas group editing, clipboard, wiring checks, DC operating point and SPICE netlist (`circuit_canvas.rs`, `circuit_check.rs`)
 
 ### Phase 3 — Learning intelligence
 - [x] Question bank (`learning-intelligence` plugin, `crates/domain/src/intelligence.rs`, `crates/desktop/src/intelligence.rs`: Multiple Choice, Numeric with unit/tolerance, Short Answer, and Proof/Derivation prompts linked to concepts, workspaces, and notes)

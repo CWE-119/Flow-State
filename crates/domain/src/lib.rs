@@ -1,5 +1,6 @@
 //! UI-independent workspace models and invariants.
 pub mod canvas;
+pub mod circuit_check;
 pub mod circuitikz;
 pub mod citations;
 pub mod coach;
@@ -7,6 +8,7 @@ pub mod completion;
 pub mod diagrams;
 pub mod intelligence;
 pub mod linter;
+pub mod note_query;
 pub mod planner;
 pub mod plugins;
 pub mod study;
@@ -368,6 +370,74 @@ pub struct Workspace {
     pub readings: Vec<study::Reading>,
     pub project_minutes: std::collections::BTreeMap<String, i64>,
 }
+/// The languages of fenced blocks that draw something, with other names people use for them.
+const DRAWN: [(&str, &[&str]); 16] = [
+    (
+        "circuitikz",
+        &["circuit", "circuits", "circuit-tikz", "ckt"],
+    ),
+    ("tikz", &["tikzpicture", "pgf"]),
+    ("geometry", &[]),
+    ("network", &[]),
+    ("plot", &["graph-plot", "function-plot"]),
+    ("openscad", &["scad"]),
+    ("mermaid", &["mermaidjs"]),
+    ("dbml", &[]),
+    ("svg", &[]),
+    ("wavedrom", &["wavejson", "wave"]),
+    ("schemdraw", &[]),
+    ("glossary", &[]),
+    ("question", &[]),
+    ("notes", &[]),
+    ("latex", &[]),
+    ("tex", &[]),
+];
+
+/// The language a fence means: its first word, in lower case, without a slip such as `circutikz`
+/// in the long names nothing else resembles. Languages that draw nothing stay as they are.
+pub fn fence_language(info: &str) -> &str {
+    let word = info
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .trim_matches(['{', '}', '.']);
+    let lower = word.to_ascii_lowercase();
+    for (name, others) in DRAWN {
+        if lower == name || others.contains(&lower.as_str()) {
+            return name;
+        }
+    }
+    if lower.len() >= 6 {
+        for name in ["circuitikz", "openscad", "schemdraw", "wavedrom", "mermaid"] {
+            let slips = if name.len() >= 9 { 2 } else { 1 };
+            if edits(&lower, name) <= slips {
+                return name;
+            }
+        }
+    }
+    info
+}
+
+/// How many letters to add, drop, change or swap with their neighbour to turn `a` into `b`.
+fn edits(a: &str, b: &str) -> usize {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    let mut rows = vec![(0..=b.len()).collect::<Vec<usize>>()];
+    for i in 1..=a.len() {
+        let mut row = vec![i];
+        for j in 1..=b.len() {
+            let mut best = (rows[i - 1][j] + 1)
+                .min(row[j - 1] + 1)
+                .min(rows[i - 1][j - 1] + usize::from(a[i - 1] != b[j - 1]));
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                best = best.min(rows[i - 2][j - 2] + 1);
+            }
+            row.push(best);
+        }
+        rows.push(row);
+    }
+    rows[a.len()][b.len()]
+}
+
 /// Explicitly selected content only. No provider credentials or arbitrary paths.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ShareBundle {
@@ -396,6 +466,24 @@ pub struct Change {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fence_languages_forgive_slips() {
+        for info in [
+            "circuitikz",
+            "circutikz",
+            "CircuiTikZ",
+            "circuittikz",
+            "circuit",
+        ] {
+            assert_eq!(super::fence_language(info), "circuitikz", "{info}");
+        }
+        assert_eq!(super::fence_language("mermiad"), "mermaid");
+        assert_eq!(super::fence_language("scad"), "openscad");
+        for info in ["python", "text", "hdl", "", "rust ignore", "scheme"] {
+            assert_eq!(super::fence_language(info), info);
+        }
+    }
+
     #[test]
     fn web_tag_arrays_become_native_tag_lists() {
         assert_eq!(normalize_tags(r#"["circuits","exam"]"#), "circuits, exam");

@@ -44,6 +44,15 @@ pub fn themes() -> &'static [Theme] {
         serde_json::from_str(include_str!("../assets/themes.json")).expect("bundled theme tokens")
     })
 }
+impl Palette {
+    fn mode(&self) -> egui::Theme {
+        if self.dark {
+            egui::Theme::Dark
+        } else {
+            egui::Theme::Light
+        }
+    }
+}
 impl Theme {
     pub fn palette(&self) -> Palette {
         let background = self.color("background");
@@ -85,6 +94,31 @@ impl Theme {
         Color32::from_rgb(channel(0.), channel(8.), channel(4.))
     }
 }
+/// Mathematical signs, raised letters such as ᵀ and newer emoji, which the text fonts lack.
+/// `assets/fonts/symbols.py` makes these files.
+pub const SYMBOL_FONTS: [(&str, &[u8]); 5] = [
+    (
+        "Symbols-Math",
+        include_bytes!("../assets/fonts/Symbols-Math.ttf"),
+    ),
+    (
+        "Symbols-Letters",
+        include_bytes!("../assets/fonts/Symbols-Letters.ttf"),
+    ),
+    (
+        "Symbols-Shapes",
+        include_bytes!("../assets/fonts/Symbols-Shapes.ttf"),
+    ),
+    (
+        "Symbols-Signs",
+        include_bytes!("../assets/fonts/Symbols-Signs.ttf"),
+    ),
+    (
+        "Symbols-Emoji",
+        include_bytes!("../assets/fonts/Symbols-Emoji.ttf"),
+    ),
+];
+
 pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
     for (name, bytes) in [
@@ -99,6 +133,18 @@ pub fn install_fonts(ctx: &egui::Context) {
         (
             "Accent",
             include_bytes!("../assets/fonts/PlayfairDisplay-Italic.ttf").as_slice(),
+        ),
+        (
+            "Serif",
+            include_bytes!("../assets/fonts/EBGaramond.ttf").as_slice(),
+        ),
+        (
+            "SerifBold",
+            include_bytes!("../assets/fonts/EBGaramond-Bold.ttf").as_slice(),
+        ),
+        (
+            "SerifItalic",
+            include_bytes!("../assets/fonts/EBGaramond-Italic.ttf").as_slice(),
         ),
     ] {
         fonts
@@ -116,42 +162,56 @@ pub fn install_fonts(ctx: &egui::Context) {
                 .insert(FontFamily::Name(name.into()), vec![name.into()]);
         }
     }
+    // Code borrows ticks and raised letters from the body font.
+    fonts
+        .families
+        .entry(FontFamily::Monospace)
+        .or_default()
+        .push("Inter".into());
+    for (name, bytes) in SYMBOL_FONTS {
+        fonts
+            .font_data
+            .insert(name.into(), egui::FontData::from_static(bytes).into());
+        for family in [FontFamily::Proportional, FontFamily::Monospace] {
+            fonts.families.entry(family).or_default().push(name.into());
+        }
+    }
+    // Symbols a text face lacks, such as arrows, come from the same fallbacks as body text.
+    let fallbacks = fonts.families[&FontFamily::Proportional].clone();
+    for (family, faces) in &mut fonts.families {
+        if matches!(family, FontFamily::Name(_)) {
+            faces.extend(fallbacks.iter().cloned());
+        }
+    }
     ctx.set_fonts(fonts);
 }
-pub fn apply(ctx: &egui::Context, theme: Palette) {
+/// Colours for every widget drawn on `theme`'s background.
+pub fn visuals(theme: Palette) -> egui::Visuals {
     let bg = theme.background;
     let fg = theme.foreground;
     let border = theme.border;
-    let mode = if theme.dark {
-        egui::Theme::Dark
-    } else {
-        egui::Theme::Light
-    };
-    let mut style = egui::Style {
-        visuals: mode.default_visuals(),
-        ..Default::default()
-    };
-    style.visuals.panel_fill = bg;
-    style.visuals.window_fill = bg;
-    style.visuals.extreme_bg_color = bg;
-    style.visuals.faint_bg_color = theme.muted;
+    let mut visuals = theme.mode().default_visuals();
+    visuals.panel_fill = bg;
+    visuals.window_fill = bg;
+    visuals.extreme_bg_color = bg;
+    visuals.faint_bg_color = theme.muted;
     // Widget strokes below carry the foreground color. A global override would
     // also repaint placeholder text and `strong()` text in that color.
-    style.visuals.weak_text_color = Some(theme.muted_text);
-    style.visuals.hyperlink_color = theme.accent;
-    style.visuals.error_fg_color = theme.danger;
-    style.visuals.selection.bg_fill = theme.selection;
-    style.visuals.selection.stroke = egui::Stroke::new(1.0f32, fg);
-    style.visuals.window_corner_radius = egui::CornerRadius::same(9);
-    style.visuals.menu_corner_radius = egui::CornerRadius::same(7);
-    style.visuals.window_stroke = egui::Stroke::new(1.0f32, border);
-    style.visuals.window_shadow = egui::epaint::Shadow::NONE;
+    visuals.weak_text_color = Some(theme.muted_text);
+    visuals.hyperlink_color = theme.accent;
+    visuals.error_fg_color = theme.danger;
+    visuals.selection.bg_fill = theme.selection;
+    visuals.selection.stroke = egui::Stroke::new(1.0f32, fg);
+    visuals.window_corner_radius = egui::CornerRadius::same(9);
+    visuals.menu_corner_radius = egui::CornerRadius::same(7);
+    visuals.window_stroke = egui::Stroke::new(1.0f32, border);
+    visuals.window_shadow = egui::epaint::Shadow::NONE;
     for widget in [
-        &mut style.visuals.widgets.noninteractive,
-        &mut style.visuals.widgets.inactive,
-        &mut style.visuals.widgets.hovered,
-        &mut style.visuals.widgets.active,
-        &mut style.visuals.widgets.open,
+        &mut visuals.widgets.noninteractive,
+        &mut visuals.widgets.inactive,
+        &mut visuals.widgets.hovered,
+        &mut visuals.widgets.active,
+        &mut visuals.widgets.open,
     ] {
         widget.corner_radius = egui::CornerRadius::same(5);
         widget.bg_fill = bg;
@@ -159,9 +219,16 @@ pub fn apply(ctx: &egui::Context, theme: Palette) {
         widget.bg_stroke = egui::Stroke::new(1.0f32, border);
         widget.fg_stroke = egui::Stroke::new(1.4f32, fg);
     }
-    style.visuals.widgets.hovered.bg_fill = theme.muted;
-    style.visuals.widgets.hovered.weak_bg_fill = theme.muted;
-    style.visuals.widgets.active.bg_fill = theme.muted;
+    visuals.widgets.hovered.bg_fill = theme.muted;
+    visuals.widgets.hovered.weak_bg_fill = theme.muted;
+    visuals.widgets.active.bg_fill = theme.muted;
+    visuals
+}
+pub fn apply(ctx: &egui::Context, theme: Palette) {
+    let mut style = egui::Style {
+        visuals: visuals(theme),
+        ..Default::default()
+    };
     style.spacing.item_spacing = egui::vec2(8., 8.);
     style.spacing.button_padding = egui::vec2(11., 6.);
     style.spacing.interact_size = egui::vec2(30., 30.);
@@ -178,8 +245,8 @@ pub fn apply(ctx: &egui::Context, theme: Palette) {
         egui::TextStyle::Heading,
         FontId::new(28., FontFamily::Name("Display".into())),
     );
-    ctx.set_style_of(mode, style);
-    ctx.set_theme(mode);
+    ctx.set_style_of(theme.mode(), style);
+    ctx.set_theme(theme.mode());
 }
 pub fn display(text: impl Into<String>, size: f32) -> RichText {
     RichText::new(text).font(FontId::new(size, FontFamily::Name("Display".into())))
@@ -220,4 +287,36 @@ pub fn surface(base: Color32, foreground: Color32, mix: f32) -> Color32 {
         channel(base.g(), foreground.g()),
         channel(base.b(), foreground.b()),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_font_shows_the_symbols_of_study_notes() {
+        let ctx = egui::Context::default();
+        install_fonts(&ctx);
+        let _ = ctx.run(Default::default(), |_| {});
+        let own = [
+            include_str!("../assets/editor-tour.md"),
+            include_str!("../assets/note-showcase.md"),
+            include_str!("../assets/page-sample.md"),
+        ];
+        let symbols = "?¿‽ᵀᵃⁿ⁻¹₀ₙ⟨⟩⌈⌉∈∉⊂⊆∪∩∇∀∃∧∨¬⊕⊗ℝℕℤℚℂℏ∠⊥∥∝≡≅≈≠≤≥∴∵∫∮∑∏√∞∂±×÷·•→⇒↔⇌↦Ωµ°″′✓✔✗✘★☆☐☑①②🧠🧪🟢🟡🔴🤔🚀📌💡⚡⚠𝑥𝐀𝔽α∆Δ";
+        let families = ["Display", "Accent", "Serif", "SerifBold", "SerifItalic"]
+            .map(|name| FontFamily::Name(name.into()))
+            .into_iter()
+            .chain([FontFamily::Proportional, FontFamily::Monospace]);
+        for family in families {
+            let font = egui::FontId::new(16., family);
+            let missing: String = symbols
+                .chars()
+                .chain(own.iter().flat_map(|text| text.chars()))
+                .filter(|c| !c.is_whitespace())
+                .filter(|c| !ctx.fonts_mut(|fonts| fonts.has_glyph(&font, *c)))
+                .collect();
+            assert!(missing.is_empty(), "{:?} lacks {missing}", font.family);
+        }
+    }
 }

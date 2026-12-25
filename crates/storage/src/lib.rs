@@ -6,16 +6,19 @@ mod device_settings;
 mod folders;
 mod glossary;
 mod learning;
+mod mirror;
 mod recovery;
 mod study_review;
 mod tasks;
 mod transfer;
+mod upkeep;
 mod vault;
 use anyhow::{Context, Result, bail, ensure};
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 pub use continuity::{MAX_ENCRYPTED_BYTES, Snapshot};
 pub use device_settings::CalendarSettings;
 use flowstate_domain::*;
+pub use mirror::FolderReport;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::Value;
 use std::{
@@ -23,11 +26,13 @@ use std::{
     time::Duration as StdDuration,
 };
 pub use transfer::{MigrationReport, migrate_copy, write_new_file};
+pub use upkeep::{Refresh, Usage};
 use uuid::Uuid;
 
 pub struct Store {
     pub(crate) db: Connection,
     pub path: PathBuf,
+    touched: upkeep::Touched,
 }
 fn note(row: &rusqlite::Row<'_>) -> rusqlite::Result<Note> {
     Ok(Note {
@@ -159,12 +164,16 @@ impl Store {
             CREATE TABLE IF NOT EXISTS native_study_sources(step_id TEXT PRIMARY KEY REFERENCES study_steps(id) ON DELETE CASCADE, deadline_id TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS native_reading_citations(reading_id TEXT PRIMARY KEY REFERENCES readings(id) ON DELETE CASCADE, data TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS idx_readings_workspace ON readings(workspaceId);
+            CREATE INDEX IF NOT EXISTS idx_note_versions_note ON note_versions(noteId, id);
             CREATE VIRTUAL TABLE IF NOT EXISTS native_notes_fts USING fts5(title, content, tags, content='notes', content_rowid='id');
             CREATE TRIGGER IF NOT EXISTS native_notes_ai AFTER INSERT ON notes BEGIN INSERT INTO native_notes_fts(rowid,title,content,tags) VALUES(new.id,new.title,new.content,new.tags); END;
             CREATE TRIGGER IF NOT EXISTS native_notes_ad AFTER DELETE ON notes BEGIN INSERT INTO native_notes_fts(native_notes_fts,rowid,title,content,tags) VALUES('delete',old.id,old.title,old.content,old.tags); END;
-            CREATE TRIGGER IF NOT EXISTS native_notes_au AFTER UPDATE ON notes BEGIN
+            DROP TRIGGER IF EXISTS native_notes_au;
+            CREATE TRIGGER IF NOT EXISTS native_notes_text AFTER UPDATE OF title,content,tags ON notes
+              WHEN old.title IS NOT new.title OR old.content IS NOT new.content OR old.tags IS NOT new.tags BEGIN
               INSERT INTO native_notes_fts(native_notes_fts,rowid,title,content,tags) VALUES('delete',old.id,old.title,old.content,old.tags);
               INSERT INTO native_notes_fts(rowid,title,content,tags) VALUES(new.id,new.title,new.content,new.tags); END;")?;
+        Self::initialize_mirror(&tx)?;
         let indexed: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM native_settings WHERE key='fts_ready')",
             [],
@@ -182,9 +191,11 @@ impl Store {
             [],
         )?;
         tx.commit()?;
+        let touched = upkeep::Touched::watch(&mut db)?;
         Ok(Self {
             db,
             path: path.to_owned(),
+            touched,
         })
     }
     pub fn note(&self, id: i64) -> Result<Note> {
@@ -250,6 +261,11 @@ impl Store {
         Ok(mentions)
     }
     pub fn save_note(&mut self, value: &Note) -> Result<Note> {
+        self.save_note_keeping(value, false)
+    }
+    /// Saves a note. The text it replaces goes to the note's history when it starts a burst of
+    /// edits or a large part of it is about to disappear, and always with `keep`.
+    pub(crate) fn save_note_keeping(&mut self, value: &Note, keep: bool) -> Result<Note> {
         value.validate()?;
         let tx = self.db.transaction()?;
         if let Some(folder) = value.folder_id {
@@ -287,7 +303,10 @@ impl Store {
                 current == value.revision,
                 "This note changed elsewhere. Reload or save your draft as a new note."
             );
-            tx.execute("INSERT INTO note_versions(noteId,title,content,folderId,revision) SELECT id,title,content,folderId,revision FROM notes WHERE id=?1", [value.id])?;
+            tx.execute(
+                upkeep::KEEP_VERSION,
+                params![value.id, value.title, value.content, keep],
+            )?;
             tx.execute(
                 "UPDATE notes SET title=?1,content=?2,folderId=?3,pinned=?4,tags=?5,revision=revision+1,updatedAt=?6,important=?7,knowledgeStage=?8 WHERE id=?9",
                 params![
@@ -501,7 +520,12 @@ impl Store {
         Ok(())
     }
     pub fn workspace(&self) -> Result<Workspace> {
-        let notes = self.notes("")?;
+        Ok(Workspace {
+            notes: self.notes("")?,
+            ..self.workspace_without_notes()?
+        })
+    }
+    pub(crate) fn workspace_without_notes(&self) -> Result<Workspace> {
         let cards = self
             .db
             .prepare(&format!(
@@ -529,7 +553,7 @@ impl Store {
         let activity = self.activity()?;
         let (projects, study_steps, readings) = self.learning()?;
         Ok(Workspace {
-            notes,
+            notes: Vec::new(),
             folders: self.folders()?,
             glossary: self.glossary()?,
             tasks: self.task_list()?,

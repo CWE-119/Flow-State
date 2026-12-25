@@ -348,6 +348,9 @@ fn replace_tables(tx: &Transaction<'_>, snapshot: &Snapshot) -> Result<()> {
         };
         tx.execute(&format!("DELETE FROM {}{filter}", quoted(table)), [])?;
     }
+    // The notes get other ids and texts now. Following the notes folder with what was known
+    // about the old ones could overwrite its files, so it has to be chosen again.
+    super::mirror::disconnect(tx)?;
     for table in REACT.iter().chain(NATIVE).copied().chain([CITATIONS]) {
         let Some(rows) = snapshot.tables.get(table) else {
             continue;

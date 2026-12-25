@@ -24,6 +24,10 @@ pub struct CitationLookup {
 }
 
 impl CitationLookup {
+    pub fn open(&self) -> bool {
+        self.workspace.is_some()
+    }
+
     pub fn saved(&mut self, reading: &Reading) {
         if self.submitted.as_ref() == Some(reading) {
             *self = Self::default();
@@ -255,7 +259,9 @@ impl App {
         });
     }
 
-    pub fn citation_lookup_window(&mut self, ctx: &egui::Context) {
+    /// Finds a reading by DOI, in the pane beside the study workspace.
+    pub fn citation_lookup(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
         let lookup = &mut self.learning.citation_lookup;
         let Some(workspace) = lookup.workspace.as_ref() else {
             return;
@@ -278,81 +284,72 @@ impl App {
                 Err(mpsc::TryRecvError::Empty) => {}
             }
         }
-        let mut open = true;
         let mut submitted = None;
         let form_pending = self.pending_forms.contains(&FormKind::Reading);
-        egui::Window::new("Look up DOI")
-            .open(&mut open)
-            .default_width(475.)
-            .show(ctx, |ui| {
-                if let Some(project) = project {
-                    ui.label(format!("Add to {}", project.name));
-                }
-                ui.horizontal_wrapped(|ui| {
-                    let response = ui.add_enabled(
-                        lookup.pending.is_none() && !form_pending,
-                        crate::widgets::field(&mut lookup.input)
-                            .hint_text("DOI or doi.org link")
-                            .desired_width(275.),
-                    );
-                    if response.changed() {
-                        lookup.result = None;
-                    }
-                    let can_search = lookup.pending.is_none()
-                        && !form_pending
-                        && !lookup.input.trim().is_empty();
-                    if ui
-                        .add_enabled(can_search, egui::Button::new("Look up in Crossref"))
-                        .clicked()
-                        || (can_search
-                            && response.lost_focus()
-                            && ui.input(|input| input.key_pressed(egui::Key::Enter)))
-                    {
-                        let (send, receive) = mpsc::channel();
-                        let value = lookup.input.clone();
-                        let wake = ctx.clone();
-                        lookup.result = None;
-                        lookup.pending = Some(receive);
-                        std::thread::spawn(move || {
-                            let result = flowstate_integrations::crossref::lookup(&value)
-                                .map_err(|error| format!("{error:#}"));
-                            let _ = send.send(result);
-                            wake.request_repaint();
-                        });
-                    }
+        if let Some(project) = project {
+            ui.label(format!("Add to {}", project.name));
+        }
+        ui.horizontal_wrapped(|ui| {
+            let response = ui.add_enabled(
+                lookup.pending.is_none() && !form_pending,
+                crate::widgets::field(&mut lookup.input)
+                    .hint_text("DOI or doi.org link")
+                    .desired_width(275.),
+            );
+            if response.changed() {
+                lookup.result = None;
+            }
+            let can_search =
+                lookup.pending.is_none() && !form_pending && !lookup.input.trim().is_empty();
+            if ui
+                .add_enabled(can_search, egui::Button::new("Look up in Crossref"))
+                .clicked()
+                || (can_search
+                    && response.lost_focus()
+                    && ui.input(|input| input.key_pressed(egui::Key::Enter)))
+            {
+                let (send, receive) = mpsc::channel();
+                let value = lookup.input.clone();
+                let wake = ctx.clone();
+                lookup.result = None;
+                lookup.pending = Some(receive);
+                std::thread::spawn(move || {
+                    let result = flowstate_integrations::crossref::lookup(&value)
+                        .map_err(|error| format!("{error:#}"));
+                    let _ = send.send(result);
+                    wake.request_repaint();
                 });
-                if lookup.pending.is_some() {
-                    ui.spinner();
+            }
+        });
+        if lookup.pending.is_some() {
+            ui.spinner();
+        }
+        match &lookup.result {
+            Some(Ok(source)) => {
+                ui.separator();
+                ui.label(source.citation.reference(&source.title));
+                if ui
+                    .add_enabled(
+                        project.is_some() && !form_pending,
+                        egui::Button::new("Add reading"),
+                    )
+                    .clicked()
+                {
+                    submitted = Some(Reading {
+                        workspace_id: workspace.clone(),
+                        title: source.title.clone(),
+                        url: source.url.clone(),
+                        citation: Some(Box::new(source.citation.clone())),
+                        ..Default::default()
+                    });
                 }
-                match &lookup.result {
-                    Some(Ok(source)) => {
-                        ui.separator();
-                        ui.label(source.citation.reference(&source.title));
-                        if ui
-                            .add_enabled(
-                                project.is_some() && !form_pending,
-                                egui::Button::new("Add reading"),
-                            )
-                            .clicked()
-                        {
-                            submitted = Some(Reading {
-                                workspace_id: workspace.clone(),
-                                title: source.title.clone(),
-                                url: source.url.clone(),
-                                citation: Some(Box::new(source.citation.clone())),
-                                ..Default::default()
-                            });
-                        }
-                    }
-                    Some(Err(error)) => {
-                        ui.colored_label(ui.visuals().error_fg_color, error);
-                    }
-                    None => {}
-                }
-            });
-        if !open {
-            *lookup = CitationLookup::default();
-        } else if let Some(reading) = submitted {
+            }
+            Some(Err(error)) => {
+                ui.colored_label(ui.visuals().error_fg_color, error);
+            }
+            None => {}
+        }
+        if let Some(reading) = submitted {
             lookup.submitted = Some(reading.clone());
             self.submit_form(Form::Reading(reading));
         }

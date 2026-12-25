@@ -20,18 +20,6 @@ impl App {
                 }
             }
         });
-        ui.menu_button(format!("Lifecycle: {}", self.editor.stage.label()), |ui| {
-            for stage in KnowledgeStage::ALL {
-                if ui
-                    .selectable_value(&mut self.editor.stage, stage, stage.label())
-                    .on_hover_text(stage.description())
-                    .changed()
-                {
-                    changed = true;
-                    ui.close();
-                }
-            }
-        });
         changed |= ui
             .add(
                 crate::widgets::field(&mut self.editor.tags)
@@ -59,13 +47,13 @@ impl App {
             });
         ui.separator();
         if ui.button("New from template").clicked() {
-            self.reader.templates = true;
+            self.page = Page::Templates;
             ui.close();
         }
         if self.plugin_enabled(FeaturePlugin::AiAssistant)
             && ui.button("Capture handwriting").clicked()
         {
-            self.handwriting.open = true;
+            self.page = Page::Handwriting;
             ui.close();
         }
         if self.plugin_enabled(FeaturePlugin::TechnicalDiagrams)
@@ -103,26 +91,17 @@ impl App {
             ui.close();
         }
         ui.menu_button("Export", |ui| self.export_menu(ui));
-        ui.menu_button("Paper", |ui| {
-            for (paper, label, key) in crate::reader::Paper::ALL {
-                if ui
-                    .selectable_value(&mut self.reader.paper, paper, label)
-                    .changed()
-                {
-                    self.send(Command::SetSetting {
-                        key: "ui.note.paper".into(),
-                        value: key.into(),
-                    });
-                    ui.close();
-                }
-            }
-        });
-        let mut highlight = !self.reader.plain_headings;
         if ui
-            .checkbox(&mut highlight, "Highlight headings & bullets")
-            .changed()
+            .add(
+                egui::Button::new("Page design").shortcut_text(crate::shortcuts::hint(
+                    ui.ctx(),
+                    crate::shortcuts::Action::PageDesign,
+                )),
+            )
+            .clicked()
         {
-            self.toggle_highlight();
+            self.toggle_page_design();
+            ui.close();
         }
         ui.menu_button("Focus timer", |ui| {
             if ui
@@ -151,14 +130,18 @@ impl App {
             .add_enabled(
                 self.editor.id != 0,
                 egui::Button::new(if self.annotations.editing {
-                    "Finish annotating"
+                    "Stop drawing"
                 } else {
-                    "Annotate preview"
-                }),
+                    "Draw on the page"
+                })
+                .shortcut_text(crate::shortcuts::hint(
+                    ui.ctx(),
+                    crate::shortcuts::Action::Annotate,
+                )),
             )
             .clicked()
         {
-            self.annotations.editing = !self.annotations.editing;
+            self.toggle_annotating();
             ui.close();
         }
         let selected = !self.assistant.selection.is_empty();
@@ -258,19 +241,32 @@ impl App {
             ui.close();
             if let Some(path) = save("pdf", "PDF") {
                 let source = crate::export::latex(&title, &self.editor.content);
-                let results = self.export_results.clone();
-                let ctx = ui.ctx().clone();
-                self.info("Typesetting the PDF…");
-                std::thread::spawn(move || {
-                    let result = crate::export::pdf(&source, &path)
-                        .map(|()| format!("Exported {}", path.display()));
-                    if let Ok(mut results) = results.lock() {
-                        results.push(result);
-                    }
-                    ctx.request_repaint();
-                });
+                self.export_pdf(
+                    ui.ctx().clone(),
+                    crate::export::PdfSource::Latex(source),
+                    path,
+                );
             }
         }
+    }
+
+    pub(crate) fn export_pdf(
+        &mut self,
+        ctx: egui::Context,
+        source: crate::export::PdfSource,
+        path: std::path::PathBuf,
+    ) {
+        let results = self.export_results.clone();
+        self.info("Exporting the PDF…");
+        std::thread::spawn(move || {
+            let result = source
+                .save(&path)
+                .map(|()| format!("Exported {}", path.display()));
+            if let Ok(mut results) = results.lock() {
+                results.push(result);
+            }
+            ctx.request_repaint();
+        });
     }
 
     /// Reports PDF exports that finished in the background.
@@ -288,45 +284,43 @@ impl App {
         }
     }
 
-    pub fn note_history(&mut self, ctx: &egui::Context) {
-        if !self.versions_open {
+    /// Earlier revisions of the open note, in the pane beside it.
+    pub fn note_history(&mut self, ui: &mut egui::Ui) {
+        if self.versions.is_empty() {
+            ui.label(RichText::new("No previous revisions yet.").weak());
             return;
         }
-        let mut open = true;
         let mut restore = None;
-        egui::Window::new("Note history")
-            .open(&mut open)
-            .default_width(560.)
-            .show(ctx, |ui| {
-                if self.versions.is_empty() {
-                    ui.label("No previous revisions yet.");
-                }
-                egui::ScrollArea::vertical()
-                    .max_height(460.)
-                    .show(ui, |ui| {
-                        for version in &self.versions {
-                            ui.collapsing(
-                                format!("Revision {} · {}", version.revision, version.updated_at),
-                                |ui| {
-                                    ui.strong(&version.title);
-                                    ui.monospace(&version.content);
-                                    if ui.button("Use this version").clicked() {
-                                        restore =
-                                            Some((version.title.clone(), version.content.clone()));
-                                    }
-                                },
+        egui::ScrollArea::vertical()
+            .id_salt("note-history")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for version in &self.versions {
+                    egui::CollapsingHeader::new(format!("Revision {}", version.revision))
+                        .id_salt(("revision", version.revision))
+                        .show(ui, |ui| {
+                            ui.label(RichText::new(&version.updated_at).small().weak());
+                            ui.strong(&version.title);
+                            if ui.button("Use this version").clicked() {
+                                restore = Some((version.title.clone(), version.content.clone()));
+                            }
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(&version.content).monospace().small(),
+                                )
+                                .wrap(),
                             );
-                        }
-                    });
+                        });
+                }
             });
         if let Some((title, content)) = restore {
             self.editor.title = title;
             self.editor.content = content;
             self.changed();
-            open = false;
+            self.versions_open = false;
         }
-        self.versions_open = open;
     }
+
     pub fn diagrams(&mut self, ui: &mut egui::Ui) {
         ui.heading("ASCII diagrams");
         ui.label(
@@ -348,10 +342,17 @@ impl App {
                     }
                 }
             }
-            if ui.button("Browse ASCII Diagrams").clicked() {
-                self.catalog.open = true;
+            if ui
+                .selectable_label(self.catalog.open, "Browse ASCII Diagrams")
+                .clicked()
+            {
+                self.catalog.open = !self.catalog.open;
             }
         });
+        if self.catalog.open {
+            ui.add_space(6.);
+            self.catalog_section(ui);
+        }
         if !self.has_editor {
             ui.add_space(30.);
             ui.label("Choose a template, or open a note and return here to edit its diagram.");

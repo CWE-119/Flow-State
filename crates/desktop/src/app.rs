@@ -23,13 +23,18 @@ pub enum Page {
     Settings,
     Learning,
     Graph,
+    Help,
+    Glossary,
+    Templates,
+    Handwriting,
+    Trash,
 }
 pub struct App {
     pub appearance: crate::appearance::Appearance,
     pub continuity: crate::continuity::Continuity,
     pub updates: crate::updates::Updates,
     pub features: crate::features::Features,
-    pub help_open: bool,
+    pub dock: crate::dock::Dock,
     pub settings_section: crate::views::SettingsSection,
     pub explorer: crate::explorer::Explorer,
     pub glossary: crate::glossary::GlossaryUi,
@@ -78,7 +83,7 @@ pub struct App {
     pub last_edit: Instant,
     pub last_draft: Instant,
     /// When the last frame started, to cap the frame rate (vsync is off).
-    last_frame: Instant,
+    pub(crate) last_frame: Instant,
     pub search: String,
     pub results: Option<std::collections::HashSet<i64>>,
     pub versions: Vec<Note>,
@@ -87,9 +92,10 @@ pub struct App {
     pub export_results: std::sync::Arc<std::sync::Mutex<Vec<Result<String, String>>>>,
     pub drafts: Vec<Note>,
     pub trash: Vec<Note>,
-    pub trash_open: bool,
     pub want_close: bool,
     pub close_after_save: bool,
+    /// Closing waits for saves that are on their way.
+    pub close_when_idle: bool,
     pub allow_close: bool,
     pub next_note: Option<(i64, Option<i64>)>,
     pub assistant: crate::assistant::Assistant,
@@ -146,7 +152,7 @@ impl App {
             continuity: Default::default(),
             updates: Default::default(),
             features: Default::default(),
-            help_open: false,
+            dock: Default::default(),
             settings_section: Default::default(),
             explorer: Default::default(),
             glossary: Default::default(),
@@ -199,9 +205,9 @@ impl App {
             export_results: Default::default(),
             drafts: vec![],
             trash: vec![],
-            trash_open: false,
             want_close: false,
             close_after_save: false,
+            close_when_idle: false,
             allow_close: false,
             next_note: None,
             assistant: crate::assistant::Assistant::default(),
@@ -258,6 +264,8 @@ impl App {
         app.send(Command::GetSetting("continuity.auto".into()));
         app.send(Command::GetSetting("ui.note.paper".into()));
         app.send(Command::GetSetting(crate::reader::HIGHLIGHT_SETTING.into()));
+        app.send(Command::GetSetting(crate::note_style::SETTING.into()));
+        app.send(Command::GetSetting(crate::annotations::SETTING.into()));
         app.send(Command::GetSetting(crate::reader::SPLIT_SETTING.into()));
         app.send(Command::GetSetting(crate::tabs::SESSION_SETTING.into()));
         app.send(Command::GetSetting(crate::local_ai::VISION_SETTING.into()));
@@ -294,7 +302,7 @@ impl App {
         !self.dirty() && !self.saving && !self.deleting_note
     }
     pub fn changed(&mut self) {
-        self.reader.invalidate();
+        self.reader.edited(self.editor.content.len());
         self.editor_rev = self.editor_rev.wrapping_add(1);
         self.last_edit = Instant::now();
         self.autosave_blocked = false;
@@ -413,6 +421,50 @@ impl App {
         self.drafts.retain(|n| n.id != self.editor.id);
         self.changed();
     }
+    /// Takes over a workspace read from disk. Indexes over the notes are rebuilt only when
+    /// something they are made from is different; ticking off a task leaves them alone.
+    fn replace_workspace(&mut self, new: Workspace, notes_changed: bool) {
+        let old = &self.workspace;
+        let folders = old.folders != new.folders;
+        let glossary = old.glossary != new.glossary;
+        let sources = old.readings != new.readings;
+        self.learning.week.invalidate();
+        if glossary {
+            self.glossary.reindex(&new.glossary);
+        }
+        if notes_changed || folders {
+            self.explorer.rebuild(&new);
+            self.graph.invalidate();
+        }
+        if notes_changed || folders || glossary {
+            // Embeds, link previews and queries read other notes.
+            self.reader.refresh_document();
+            self.tabs.beside_doc = None;
+        }
+        self.workspace = new;
+        if notes_changed || folders || glossary || sources {
+            self.workspace_rev = self.workspace_rev.wrapping_add(1);
+            self.linter.invalidate();
+        }
+        self.reconcile_task_selection();
+    }
+    /// The open note may have changed outside this window, for example in its file.
+    fn follow_open_note(&mut self) {
+        if !self.has_editor || self.editor.id == 0 || self.dirty() || self.saving {
+            return;
+        }
+        let id = self.editor.id;
+        match self.workspace.notes.iter().find(|note| note.id == id) {
+            Some(note) if note.revision > self.editor.revision => {
+                self.editor = note.clone();
+                self.baseline = note.clone();
+                self.changed();
+            }
+            Some(_) => {}
+            None if !self.deleting_note => self.clear_editor(),
+            None => {}
+        }
+    }
     fn events(&mut self, ctx: &egui::Context) {
         while let Ok(event) = self.worker.events.try_recv() {
             match event {
@@ -424,18 +476,22 @@ impl App {
                     }
                     self.fail(message);
                 }
-                Event::Workspace(w) => {
-                    self.learning.week.invalidate();
-                    self.explorer.rebuild(&w);
-                    self.graph.invalidate();
-                    if self.workspace.glossary != w.glossary {
-                        self.glossary.reindex(&w.glossary);
-                        self.reader.invalidate();
-                    }
-                    self.workspace = w;
-                    self.workspace_rev = self.workspace_rev.wrapping_add(1);
-                    self.linter.invalidate();
-                    self.reconcile_task_selection();
+                Event::Workspace(w) => self.replace_workspace(w, true),
+                Event::WorkspaceChanged {
+                    mut rest,
+                    notes,
+                    removed,
+                } => {
+                    let mut all = std::mem::take(&mut self.workspace.notes);
+                    let changed = merge_notes(&mut all, notes, &removed);
+                    rest.notes = all;
+                    self.replace_workspace(rest, changed);
+                    self.follow_open_note();
+                }
+                Event::Usage(usage) => self.settings_state.usage = Some(usage),
+                Event::NotesFolder { path, problem } => {
+                    self.settings_state.folder = path;
+                    self.settings_state.folder_problem = problem;
                 }
                 Event::StudyWeek { request, result } => self.learning.week.receive(request, result),
                 Event::NoteSaved(note) => {
@@ -446,7 +502,8 @@ impl App {
                             || existing.title != note.title
                             || existing.pinned != note.pinned
                             || existing.important != note.important
-                            || existing.stage != note.stage;
+                            || existing.stage != note.stage
+                            || existing.tags != note.tags;
                         *existing = note.clone();
                         changed
                     } else {
@@ -517,12 +574,7 @@ impl App {
                     self.timer_workspace = None;
                     self.timer_note = None;
                     self.session_saving = false;
-                    if self.close_after_save
-                        && !self.dirty()
-                        && !self.saving
-                        && !self.board_dirty
-                        && !self.annotations.dirty()
-                    {
+                    if self.close_after_save && !self.dirty() && !self.saving && !self.board_dirty {
                         self.allow_close = true;
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     }
@@ -609,7 +661,13 @@ impl App {
                         Operation::Drawing => self.board_save_failed(),
                         Operation::OpenDrawing => self.canvas_ui.opening = false,
                         Operation::DeleteNote => self.deleting_note = false,
-                        Operation::Annotation(id) => self.annotations.failed(id),
+                        Operation::Annotation(id) => {
+                            self.annotations.failed(id);
+                            // Stay open, so the ink isn't lost.
+                            self.close_when_idle = false;
+                            self.close_after_save = false;
+                            self.allow_close = false;
+                        }
                         Operation::CalendarSettings => self.calendar.settings_busy = false,
                         Operation::Other => {}
                     }
@@ -632,7 +690,13 @@ impl App {
                             self.continuity.auto_backup = value == "true";
                         }
                         if key == "ui.note.paper" {
-                            self.reader.paper = crate::reader::Paper::from_key(&value);
+                            self.reader.paper = crate::paper::Pattern::from_key(&value);
+                        }
+                        if key == crate::note_style::SETTING {
+                            self.reader.style = crate::note_style::NoteStyle::from_json(&value);
+                        }
+                        if key == crate::annotations::SETTING {
+                            self.annotations.restore(&value);
                         }
                         if key == crate::tabs::SESSION_SETTING {
                             self.tabs.restore_from(&value);
@@ -727,78 +791,6 @@ impl App {
             }
         }
     }
-    fn dialogs(&mut self, ctx: &egui::Context) {
-        if self.want_close {
-            egui::Window::new("Keep your work")
-                .collapsible(false)
-                .resizable(false)
-                .show(ctx, |ui| {
-                    ui.label(
-                        "There are unsaved changes. Notes also have a recoverable local draft.",
-                    );
-                    if self.board_dirty {
-                        ui.label("Save your canvas before exiting to keep its changes.");
-                    }
-                    if self.annotations.dirty() {
-                        ui.label("An annotation layer has unsaved changes. Open its note to retry the save or copy the layer.");
-                    }
-                    let timer = self.timer_seconds();
-                    if timer > 0 {
-                        ui.label(format!(
-                            "The focus timer has {} min {} s that are not in your history yet.",
-                            timer / 60,
-                            timer % 60
-                        ));
-                    }
-                    ui.horizontal(|ui| {
-                        if ui
-                            .add_enabled(!self.board_dirty && !self.annotations.dirty(), egui::Button::new("Save and exit"))
-                            .clicked()
-                        {
-                            self.close_after_save = true;
-                            // Sent before the note so its result arrives first; the worker is FIFO.
-                            self.save_timer();
-                            if self.dirty() {
-                                self.save();
-                            } else if !self.saving && !self.session_saving {
-                                self.allow_close = true;
-                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                            }
-                        }
-                        if ui.button("Keep working").clicked() {
-                            self.want_close = false;
-                            crate::updates::cancel_restart();
-                        }
-                        if ui.button("Exit without saving").clicked() {
-                            self.allow_close = true;
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                        }
-                    });
-                });
-        }
-        if self.trash_open {
-            let mut open = true;
-            egui::Window::new("Trash").open(&mut open).show(ctx, |ui| {
-                ui.label("Notes stay here with their annotations, revisions and workspace links.");
-                if self.trash.is_empty() {
-                    ui.label("Trash is empty");
-                }
-                for note in self.trash.clone() {
-                    ui.horizontal(|ui| {
-                        ui.label(&note.title);
-                        if ui.button("Restore").clicked() {
-                            self.send(Command::RestoreNote {
-                                id: note.id,
-                                revision: note.revision,
-                            });
-                        }
-                    });
-                }
-            });
-            self.trash_open = open;
-        }
-        self.quick_open(ctx);
-    }
 }
 
 /// The shortest time between frames: about 120 frames a second.
@@ -841,6 +833,63 @@ impl App {
         }
     }
 
+    /// The page itself, between the header, the side panes and the status line.
+    fn page_panel(&mut self, ctx: &egui::Context) {
+        let central_margin = if matches!(self.page, Page::Home | Page::Notes | Page::Tour) {
+            0
+        } else {
+            24
+        };
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .inner_margin(central_margin)
+                    .fill(ctx.style().visuals.panel_fill),
+            )
+            .show(ctx, |ui| {
+                ui.add_enabled_ui(self.ready, |ui| match self.page {
+                    Page::Home => self.home(ui),
+                    Page::Features => self.feature_gallery(ui),
+                    Page::Tour => self.library(ui),
+                    Page::Notes => self.read_note(ui),
+                    Page::Diagrams => self.diagrams(ui),
+                    Page::Tasks => self.tasks(ui),
+                    Page::Study => self.study(ui),
+                    Page::Canvas => self.canvas(ui),
+                    Page::Sharing => self.sharing(ui),
+                    Page::Plugins => self.plugin_view(ui),
+                    Page::Settings => self.settings(ui),
+                    Page::Learning => self.learning_view(ui),
+                    Page::Graph => self.graph_view(ui),
+                    Page::Help => self.help(ui),
+                    Page::Glossary => self.glossary_page(ui),
+                    Page::Templates => self.templates(ui),
+                    Page::Handwriting => self.handwriting_page(ui),
+                    Page::Trash => self.trash_page(ui),
+                });
+            });
+    }
+
+    /// Nothing else may touch the workspace while a backup replaces it.
+    fn restoring_page(&mut self, ctx: &egui::Context) {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.add_space(ui.available_height() * 0.4);
+            ui.vertical_centered(|ui| {
+                ui.spinner();
+                ui.add_space(8.);
+                ui.label(RichText::new("Restoring your workspace…").size(18.));
+                ui.label(
+                    RichText::new("An encrypted copy of the current one is saved first.").weak(),
+                );
+            });
+        });
+    }
+
+    /// Reading focus hides everything but the open note.
+    pub fn reading_focus(&self) -> bool {
+        self.page == Page::Notes && self.has_editor && self.reader.focus_mode
+    }
+
     /// Closes the window; unsaved work still asks first, as with the window's own close.
     pub fn quit(&self, ctx: &egui::Context) {
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -857,6 +906,31 @@ impl App {
     }
 }
 
+/// Puts changed notes into the list and takes removed ones out, keeping the order they are read
+/// in: pinned first, then the latest edit. Returns whether that made any difference.
+fn merge_notes(all: &mut Vec<Note>, notes: Vec<Note>, removed: &[i64]) -> bool {
+    let before = all.len();
+    all.retain(|note| !removed.contains(&note.id));
+    let mut changed = all.len() != before;
+    for note in notes {
+        match all.iter_mut().find(|known| known.id == note.id) {
+            Some(known) if *known == note => {}
+            Some(known) => {
+                *known = note;
+                changed = true;
+            }
+            None => {
+                all.push(note);
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        all.sort_by(|a, b| (b.pinned, &b.updated_at, b.id).cmp(&(a.pinned, &a.updated_at, a.id)));
+    }
+    changed
+}
+
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.pace();
@@ -867,21 +941,27 @@ impl eframe::App for App {
             if ctx.input(|input| input.viewport().close_requested()) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             }
-            self.continuity_window(ctx);
+            self.restoring_page(ctx);
             return;
         }
         self.autosave_board(ctx);
-        if ctx.input(|i| i.viewport().close_requested())
-            && (!self.pending_forms.is_empty()
-                || self.session_saving
-                || self.deleting_note
-                || self.annotations.pending()
-                || self.continuity.busy()
-                || self.board_inflight.is_some())
-        {
+        let closing = ctx.input(|i| i.viewport().close_requested());
+        if closing {
+            self.flush_annotations();
+        }
+        let busy = !self.pending_forms.is_empty()
+            || self.session_saving
+            || self.deleting_note
+            || self.annotations.pending()
+            || self.continuity.busy()
+            || self.board_inflight.is_some();
+        if closing && busy {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.info("Waiting for pending saves. Close again when saving finishes.");
-        } else if ctx.input(|i| i.viewport().close_requested())
+            self.close_when_idle = true;
+            self.info("Saving your work, then closing.");
+        } else if !busy && std::mem::take(&mut self.close_when_idle) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        } else if closing
             && !self.allow_close
             && (self.dirty()
                 || self.saving
@@ -893,11 +973,13 @@ impl eframe::App for App {
             self.want_close = true;
         }
         self.shortcuts(ctx);
+        self.poll_annotations();
         if self.dirty()
             && !self.saving
             && !self.deleting_note
             && !self.autosave_blocked
             && self.last_draft.elapsed() > Duration::from_millis(750)
+            && self.last_edit > self.last_draft
         {
             self.send(Command::SaveDraft(self.editor.clone()));
             self.last_draft = Instant::now();
@@ -965,7 +1047,8 @@ impl eframe::App for App {
                     });
                 });
             });
-        let reading_focus = self.page == Page::Notes && self.has_editor && self.reader.focus_mode;
+        self.questions(ctx);
+        let reading_focus = self.reading_focus();
         if !reading_focus {
             self.workspace_header(ctx);
             if self.plugin_enabled(FeaturePlugin::AcademicLinter) {
@@ -974,56 +1057,19 @@ impl eframe::App for App {
         }
         self.poll_connections(ctx);
         self.poll_updates(ctx);
-        self.help_window(ctx);
-        if !reading_focus && self.assistant.open && self.plugin_enabled(FeaturePlugin::AiAssistant)
-        {
-            self.assistant_panel(ctx);
-        }
-        if !reading_focus && matches!(self.page, Page::Notes | Page::Graph) {
-            self.notes_sidebar(ctx);
-        }
-        let central_margin = if matches!(self.page, Page::Home | Page::Notes | Page::Tour) {
-            0
-        } else {
-            24
-        };
-        egui::CentralPanel::default()
-            .frame(
-                egui::Frame::new()
-                    .inner_margin(central_margin)
-                    .fill(ctx.style().visuals.panel_fill),
-            )
-            .show(ctx, |ui| {
-                ui.add_enabled_ui(self.ready, |ui| match self.page {
-                    Page::Home => self.home(ui),
-                    Page::Features => self.feature_gallery(ui),
-                    Page::Tour => self.library(ui),
-                    Page::Notes => self.read_note(ui),
-                    Page::Diagrams => self.diagrams(ui),
-                    Page::Tasks => self.tasks(ui),
-                    Page::Study => self.study(ui),
-                    Page::Canvas => self.canvas(ui),
-                    Page::Sharing => self.sharing(ui),
-                    Page::Plugins => self.plugin_view(ui),
-                    Page::Settings => self.settings(ui),
-                    Page::Learning => self.learning_view(ui),
-                    Page::Graph => self.graph_view(ui),
-                });
-            });
-        self.note_windows(ctx);
         self.local_ai.poll(ctx);
-        if self.plugin_enabled(FeaturePlugin::AiAssistant) {
-            self.handwriting_window(ctx);
+        self.poll_handwriting(ctx);
+        self.poll_catalog();
+        // A narrow window gives the whole page to an open pane or to the Explorer.
+        let mut covered = self.side_pane(ctx);
+        if !covered && !reading_focus && matches!(self.page, Page::Notes | Page::Graph) {
+            covered = self.notes_sidebar(ctx);
         }
-        self.dialogs(ctx);
-        self.dashboard_dialogs(ctx);
-        self.task_dialogs(ctx);
-        self.folder_dialogs(ctx);
+        if !covered {
+            self.page_panel(ctx);
+        }
+        self.quick_open(ctx);
         self.poll_exports();
-        self.glossary_window(ctx);
-        self.study_dialogs(ctx);
-        self.continuity_window(ctx);
-        self.ascii_catalog_window(ctx);
         self.record_page();
         if self.dirty() {
             ctx.request_repaint_after(Duration::from_millis(250));
@@ -1184,6 +1230,11 @@ mod tests {
                 (Page::Sharing, "Share & backups"),
                 (Page::Plugins, "Plugins"),
                 (Page::Settings, "Settings"),
+                (Page::Help, "Help"),
+                (Page::Glossary, "Glossary"),
+                (Page::Templates, "Start from a template"),
+                (Page::Handwriting, "Handwriting"),
+                (Page::Trash, "Trash"),
             ] {
                 app.page = page;
                 let _ = render(&mut app, width);

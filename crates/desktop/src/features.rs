@@ -1,6 +1,7 @@
 //! A searchable index with direct routes to real tools and read-only examples.
 use crate::{
     app::{App, Page},
+    intelligence::StudySubTab,
     theme,
     views::SettingsSection,
     widgets,
@@ -19,6 +20,7 @@ enum Destination {
     Tool(Page),
     Settings(SettingsSection),
     Study(usize),
+    RecallTab(StudySubTab),
     Handwriting,
     Templates,
     Glossary,
@@ -47,9 +49,34 @@ const CATEGORIES: &[Category] = &[
                 Example("Callouts"),
             ),
             (
+                "Page design",
+                "Choose from presets, 20 papers and 14 patterns, or set the type and tables yourself.",
+                Example("Design your page"),
+            ),
+            (
+                "Draw on a note",
+                "Write, highlight, add shapes and sticky notes on the page. Ink moves with its paragraph.",
+                Example("Draw on the page"),
+            ),
+            (
+                "Properties, embeds and queries",
+                "Describe a note with properties, show another note inside it and list notes as a table or board.",
+                Example("Properties, embeds and live lists"),
+            ),
+            (
                 "Connected notes",
                 "Link to another page, name a section and find your way back with references.",
                 Example("Links between notes"),
+            ),
+            (
+                "Knowledge lifecycle & completion",
+                "Advance notes from Captured to Mastered and use Tab/Esc/Ctrl+Space inline completion.",
+                Example("Knowledge lifecycle & inline completion"),
+            ),
+            (
+                "Built-in linter & problems",
+                "Validate Markdown, LaTeX, TikZ, CircuiTikZ, code, references, and knowledge readiness.",
+                Example("Built-in linter & problems"),
             ),
             (
                 "Templates",
@@ -82,9 +109,44 @@ const CATEGORIES: &[Category] = &[
                 Example("The step checker"),
             ),
             (
+                "Graph an equation",
+                "Select Visualize under an equation or table to explore it with sliders, best fits and 3D views.",
+                Example("Graph an equation"),
+            ),
+            (
                 "Interactive plots",
                 "Find roots and turning points, pan the axes and zoom in on a curve.",
                 Example("A simple curve"),
+            ),
+            (
+                "Vectors",
+                "Write 3i + 4j or a vector from any point and read its length.",
+                Example("Vectors"),
+            ),
+            (
+                "Measurements and best fits",
+                "Plot readings and find the line, power, sine or exponential that suits them.",
+                Example("Measurements and best fits"),
+            ),
+            (
+                "Pieces, limits and sequences",
+                "Draw a function in pieces, mark a limit and watch a sequence settle.",
+                Example("Pieces and limits"),
+            ),
+            (
+                "Matrices and complex numbers",
+                "Watch a matrix bend the plane and place the roots of an equation.",
+                Example("Matrices"),
+            ),
+            (
+                "Contours and flow",
+                "Read heights from lines, see the steepest climb and follow a point.",
+                Example("Heights, slopes and flow"),
+            ),
+            (
+                "Practice questions",
+                "Put a checked question in a note, with a hint and a separate answer.",
+                Example("Practise inside a note"),
             ),
             (
                 "Sliders and animation",
@@ -123,8 +185,18 @@ const CATEGORIES: &[Category] = &[
         items: &[
             (
                 "Circuits",
-                "Draw a circuit with CircuitikZ and compare it with Schemdraw.",
+                "Draw CircuiTikZ & Schemdraw schematics, and double-click to edit on an inline visual canvas.",
                 Example("Circuits"),
+            ),
+            (
+                "Geometry & force diagrams",
+                "Build triangles, angle arcs, vectors, and dimension arrows with inline visual editing.",
+                Example("Geometry & force diagrams"),
+            ),
+            (
+                "Network topologies",
+                "Sketch clients, routers, switches, servers, databases, and clouds directly in Markdown.",
+                Example("Network topologies"),
             ),
             (
                 "Timing and registers",
@@ -177,6 +249,16 @@ const CATEGORIES: &[Category] = &[
                 Study(1),
             ),
             (
+                "Capacity & adaptive routine",
+                "Protect sleep and fixed commitments, estimate workload, and generate clock-slotted routines.",
+                Study(5),
+            ),
+            (
+                "Knowledge debt",
+                "Track unprocessed notes, weak concepts, overdue reviews, and daily recovery budget.",
+                Study(6),
+            ),
+            (
                 "Reading and sources",
                 "Track papers and citations for your research workspace.",
                 Study(2),
@@ -189,7 +271,27 @@ const CATEGORIES: &[Category] = &[
             (
                 "Recall and practice exams",
                 "Review flashcards and practice questions from your weakest cards.",
-                Tool(Page::Study),
+                RecallTab(StudySubTab::Recall),
+            ),
+            (
+                "Question bank & grader",
+                "Drill multiple-choice, numeric, short-answer, and proof prompts with deterministic validation.",
+                RecallTab(StudySubTab::QuestionBank),
+            ),
+            (
+                "Concept mastery",
+                "Track FSRS-decayed mastery strictly from validated attempts with weakest-first prompts.",
+                RecallTab(StudySubTab::ConceptMastery),
+            ),
+            (
+                "Mistake journal",
+                "Review categorized misses, repetition counts, root causes, and one-click retries.",
+                RecallTab(StudySubTab::MistakeJournal),
+            ),
+            (
+                "Prerequisite graph",
+                "Inspect directed concept dependencies and diagnose weak prerequisites first.",
+                RecallTab(StudySubTab::PrerequisiteGraph),
             ),
             (
                 "Progress",
@@ -232,6 +334,11 @@ const CATEGORIES: &[Category] = &[
                 Settings(SettingsSection::Ai),
             ),
             (
+                "Notes folder",
+                "Keep every note as a Markdown file too, and edit it with any other program.",
+                Settings(SettingsSection::Updates),
+            ),
+            (
                 "Share and back up",
                 "Export selected notes or create an encrypted workspace backup.",
                 Tool(Page::Sharing),
@@ -243,7 +350,7 @@ const CATEGORIES: &[Category] = &[
             ),
             (
                 "Plugins",
-                "Load and run a local WebAssembly extension.",
+                "Toggle built-in feature modules and presets, or load sandboxed WebAssembly extensions.",
                 Tool(Page::Plugins),
             ),
             (
@@ -293,9 +400,13 @@ impl App {
                 self.learning.tab = tab;
                 self.page = Page::Learning;
             }
-            Templates => self.reader.templates = true,
-            Glossary => self.glossary.open = true,
-            Handwriting => self.handwriting.open = true,
+            RecallTab(tab) => {
+                self.intelligence.tab = tab;
+                self.page = Page::Study;
+            }
+            Templates => self.page = Page::Templates,
+            Glossary => self.page = Page::Glossary,
+            Handwriting => self.page = Page::Handwriting,
             Shortcuts => self.open_palette(false),
         }
     }

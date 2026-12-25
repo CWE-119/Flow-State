@@ -45,6 +45,9 @@ fn options() -> &'static usvg::Options<'static> {
         };
         let fonts = options.fontdb_mut();
         fonts.load_font_data(include_bytes!("../assets/fonts/Inter.ttf").to_vec());
+        for symbols in crate::theme::SYMBOL_FONTS {
+            fonts.load_font_data(symbols.1.to_vec());
+        }
         fonts.set_sans_serif_family("Inter");
         fonts.set_serif_family("Inter");
         fonts.set_monospace_family("Inter");
@@ -83,6 +86,14 @@ fn raster_on(
 
 pub fn board_png(board: &flowstate_domain::Board) -> Result<Vec<u8>> {
     Ok(raster(&board.svg()?, 4096)?.encode_png()?)
+}
+
+pub fn svg_clipboard_image(svg: &str) -> Result<ColorImage> {
+    let pixels = raster(svg, 4096)?;
+    Ok(ColorImage::from_rgba_premultiplied(
+        [pixels.width() as usize, pixels.height() as usize],
+        pixels.data(),
+    ))
 }
 
 pub fn svg_png(svg: &str) -> Result<Vec<u8>> {
@@ -260,6 +271,11 @@ fn show_with_sense(
     if source.len() > limit(kind) {
         ui.label(egui::RichText::new("Preview exceeds the size limit").weak());
         return None;
+    }
+    if source.trim().is_empty() {
+        let hint = "An empty block. What you write in it is drawn here.";
+        let label = egui::Label::new(egui::RichText::new(hint).weak());
+        return Some(ui.add(label.sense(sense)));
     }
     let ctx = ui.ctx().clone();
     let cache = ctx.data_mut(|data| {
@@ -542,7 +558,11 @@ pub(crate) mod tests {
                     let kind = match language.as_str() {
                         "plot" => {
                             let figure = crate::plots::spec::parse(&text);
-                            assert!(figure.is_ok(), "{text}\n{:?}", figure.err());
+                            assert!(
+                                figure.problems.is_empty() && !figure.items.is_empty(),
+                                "{text}\n{:?}",
+                                figure.problems
+                            );
                             None
                         }
                         "openscad" => {
@@ -555,6 +575,20 @@ pub(crate) mod tests {
                         "dbml" => Some(Kind::Dbml),
                         "svg" => Some(Kind::Svg),
                         "circuitikz" => Some(Kind::Circuit { ink, paper }),
+                        "geometry" | "network" | "tikz" | "tikzpicture" => {
+                            let palette = crate::circuit_canvas::svg_palette_from_visuals(
+                                &egui::Visuals::light(),
+                            );
+                            let diagram = flowstate_domain::circuitikz::CircuitDiagram::parse(
+                                flowstate_domain::circuitikz::DiagramKind::Tikz,
+                                &text,
+                            );
+                            let svg = diagram.to_svg_with_palette(&palette).unwrap();
+                            let image = render(Kind::Svg, &svg, theme);
+                            assert!(image.is_ok(), "{text}\n{:?}", image.err());
+                            assert!(image.unwrap().pixels.iter().any(|pixel| pixel.a() != 0));
+                            None
+                        }
                         "wavedrom" => Some(Kind::WaveDrom { ink, paper }),
                         "schemdraw" => Some(Kind::Schemdraw { ink, paper }),
                         _ => None,
@@ -576,6 +610,8 @@ pub(crate) mod tests {
             "dbml",
             "svg",
             "circuitikz",
+            "geometry",
+            "network",
             "wavedrom",
             "schemdraw",
             "python",
@@ -628,5 +664,43 @@ pub(crate) mod tests {
         )
         .unwrap();
         assert!(wavedrom.pixels.iter().any(|pixel| pixel.a() != 0));
+    }
+
+    /// Draws every file of a folder, named `anything.language`, to look at or to find failures.
+    #[test]
+    #[ignore = "writes images; set FLOWSTATE_BLOCKS and FLOWSTATE_SCREENSHOT_DIR"]
+    fn draw_blocks() {
+        let (ink, paper) = ([20, 20, 20], [245, 242, 235]);
+        let theme = DiagramTheme::from_visuals(&egui::Visuals::light());
+        let out = std::path::PathBuf::from(std::env::var("FLOWSTATE_SCREENSHOT_DIR").unwrap());
+        let mut files: Vec<_> = std::fs::read_dir(std::env::var("FLOWSTATE_BLOCKS").unwrap())
+            .unwrap()
+            .map(|file| file.unwrap().path())
+            .collect();
+        files.sort();
+        for path in files {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            let language = path.extension().unwrap_or_default().to_string_lossy();
+            let kind = match flowstate_domain::fence_language(&language) {
+                "circuitikz" => Kind::Circuit { ink, paper },
+                "mermaid" => Kind::Mermaid,
+                "dbml" => Kind::Dbml,
+                "svg" => Kind::Svg,
+                "wavedrom" => Kind::WaveDrom { ink, paper },
+                "schemdraw" => Kind::Schemdraw { ink, paper },
+                _ => continue,
+            };
+            match render(kind, &std::fs::read_to_string(&path).unwrap(), theme) {
+                Ok(image) => image::save_buffer(
+                    out.join(format!("{name}.png")),
+                    image.as_raw(),
+                    image.size[0] as u32,
+                    image.size[1] as u32,
+                    image::ColorType::Rgba8,
+                )
+                .unwrap(),
+                Err(error) => println!("{name}: {error}"),
+            }
+        }
     }
 }

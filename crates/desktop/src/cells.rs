@@ -244,14 +244,13 @@ pub fn controls(ui: &mut egui::Ui, language: &str, code: &str) {
                     .small()
                     .weak(),
             );
-            if ui.small_button("Stop").clicked() {
+            if crate::widgets::small_button(ui, "Stop").clicked() {
                 stop.store(true, Ordering::Relaxed);
             }
             ui.ctx().request_repaint_after(Duration::from_millis(100));
         }
         state => {
-            if ui
-                .small_button("Run")
+            if crate::widgets::small_button(ui, "Run")
                 .on_hover_text(format!(
                     "Runs this cell on this computer with {program} (stops after {} s)",
                     TIME_LIMIT.as_secs()
@@ -261,7 +260,7 @@ pub fn controls(ui: &mut egui::Ui, language: &str, code: &str) {
                 start(ui.ctx(), language, code);
             }
             if state.is_some()
-                && ui.small_button("Clear").clicked()
+                && crate::widgets::small_button(ui, "Clear").clicked()
                 && let Ok(mut map) = runs.lock()
             {
                 map.remove(&key);

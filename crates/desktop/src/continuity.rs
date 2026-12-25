@@ -45,7 +45,6 @@ enum ResultEvent {
 
 #[derive(Default)]
 pub struct Continuity {
-    pub open: bool,
     pub auto_backup: bool,
     pub replacing: bool,
     running: bool,
@@ -84,6 +83,14 @@ impl Continuity {
 
     pub fn busy(&self) -> bool {
         self.running
+    }
+
+    /// Drops the typed passphrase and token.
+    fn forget(&mut self) {
+        self.passphrase.zeroize();
+        self.token.zeroize();
+        self.preview = None;
+        self.confirm = false;
     }
 }
 
@@ -222,6 +229,10 @@ fn background_sync(db: &Path, anchor: SyncAnchor, token: &str, key: &str) -> Res
 
 impl App {
     pub fn poll_continuity(&mut self, ctx: &egui::Context) {
+        // Credentials last while their page is open, or while syncing needs them.
+        if self.page != Page::Sharing && !self.continuity.auto_sync && !self.continuity.running {
+            self.continuity.forget();
+        }
         if let Some(rx) = &self.continuity.rx {
             let result = match rx.try_recv() {
                 Ok(result) => Some(result),
@@ -236,8 +247,8 @@ impl App {
                 self.continuity.replacing = false;
                 match result {
                     Ok(ResultEvent::Preview(preview)) => {
-                        if self.continuity.auto_sync && !self.continuity.open {
-                            self.info("GitHub workspace needs review in Encrypted backups & sync");
+                        if self.continuity.auto_sync && self.page != Page::Sharing {
+                            self.info("GitHub workspace needs review in Share & backups");
                         }
                         self.continuity.preview = Some(preview);
                         self.continuity.confirm = false;
@@ -359,37 +370,18 @@ impl App {
         }
     }
 
-    pub fn continuity_window(&mut self, ctx: &egui::Context) {
-        if !self.continuity.open {
-            return;
-        }
-        let mut open = true;
-        egui::Window::new("Encrypted backups & sync")
-            .open(&mut open)
-            .default_width(560.)
-            .show(ctx, |ui| {
-                egui::ScrollArea::vertical()
-                    .max_height(580.)
-                    .show(ui, |ui| {
-                        if self.continuity.running {
-                            ui.horizontal(|ui| {
-                                ui.spinner();
-                                ui.label("Working…");
-                            });
-                        }
-                        ui.add_enabled_ui(!self.continuity.running && self.ready, |ui| {
-                            self.continuity_controls(ui);
-                            self.continuity_preview(ui);
-                        });
-                    });
+    /// Encrypted backups and sync, part of the Share & backups page.
+    pub fn backups(&mut self, ui: &mut egui::Ui) {
+        if self.continuity.running {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Working…");
             });
-        self.continuity.open = open;
-        if !open && !self.continuity.auto_sync {
-            self.continuity.passphrase.zeroize();
-            self.continuity.token.zeroize();
-            self.continuity.preview = None;
-            self.continuity.confirm = false;
         }
+        ui.add_enabled_ui(!self.continuity.running && self.ready, |ui| {
+            self.continuity_controls(ui);
+            self.continuity_preview(ui);
+        });
     }
 
     fn continuity_controls(&mut self, ui: &mut egui::Ui) {

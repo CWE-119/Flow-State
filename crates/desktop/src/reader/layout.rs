@@ -1,10 +1,21 @@
 //! A live view shares the unsaved note and parsed document, never a second editor.
-use super::{App, Page, SPLIT_SETTING, pane_id, theme};
+use super::{App, Page, SPLIT_SETTING, pane_id};
 use eframe::egui;
 use std::collections::HashSet;
 
 /// Width available after Explorer, a reference note and the assistant take their space.
 const MIN_PANE: f32 = 480.;
+/// The widest the source gets on its own.
+const MAX_COLUMN: f32 = 980.;
+
+/// What the reader moved last.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Lead {
+    #[default]
+    Source,
+    Preview,
+    Caret,
+}
 
 #[derive(Default)]
 pub(super) struct LivePreview {
@@ -15,8 +26,16 @@ pub(super) struct LivePreview {
     scroll: Option<egui::Id>,
     /// Content-relative top Y of each logical source line in the editor (wrap-aware).
     source_line_ys: Vec<f32>,
-    /// Strictly monotonic `(source_y, preview_y)` anchor pairs for piecewise-linear sync.
+    /// Pairs of heights in the source and in Preview that show the same text, in order.
+    texts: Vec<(f32, f32)>,
+    /// Pairs of scroll offsets that belong together, both strictly rising.
     anchors: Vec<(f32, f32)>,
+    /// Where the text cursor is in the source: its line's top and its place in the text.
+    caret: Option<(f32, usize)>,
+    /// The cursor or the text at it has moved, so Preview has to show that place.
+    caret_moved: bool,
+    /// What keeps its place when heights change, as when a drawing finishes.
+    lead: Lead,
     source_offset: f32,
     source_extent: f32,
     preview_extent: f32,
@@ -43,6 +62,15 @@ impl LivePreview {
     }
 
     pub fn record_source_lines(&mut self, output: &egui::text_edit::TextEditOutput) {
+        let caret = output.cursor_range.map(|range| {
+            let place = output.galley.pos_from_cursor(range.primary);
+            let top = output.galley_pos.y - output.response.rect.top() + place.min.y;
+            (top.max(0.), range.primary.index)
+        });
+        self.caret_moved |= caret.is_some()
+            && self.caret.is_some()
+            && caret.map(|c| c.1) != self.caret.map(|c| c.1);
+        self.caret = caret.or(self.caret);
         let margin_top = (output.galley_pos.y - output.response.rect.top()).max(0.0);
         self.source_line_ys.clear();
         let mut new_line = true;
@@ -86,6 +114,11 @@ impl LivePreview {
         self.source_extent = extent;
         self.last_source_offset = Some(offset);
         self.source_moved_this_frame = moved;
+        if self.caret_moved {
+            self.lead = Lead::Caret;
+        } else if moved {
+            self.lead = Lead::Source;
+        }
         if !self.unlocked && (moved || std::mem::take(&mut self.force_resync_preview)) {
             self.pending_preview = Some(self.map_source_to_preview(offset));
         }
@@ -111,20 +144,21 @@ impl LivePreview {
         id: egui::Id,
         preview_offset: f32,
         extent: f32,
-        #[cfg(test)] viewport_top: f32,
+        view: egui::Rect,
         block_anchors: &[(usize, f32)],
     ) {
         self.scroll = Some(id);
         #[cfg(test)]
         {
-            self.preview_top = viewport_top;
+            self.preview_top = view.top();
         }
         let extent = extent.max(0.0);
         let preview_offset = preview_offset.clamp(0.0, extent);
         let layout_changed = (self.preview_extent - extent).abs() > 1.0;
         let old_anchors_empty = self.anchors.len() < 2;
         self.preview_extent = extent;
-        self.rebuild_anchors(block_anchors);
+        self.rebuild_anchors(block_anchors, view.height());
+        let caret_moved = std::mem::take(&mut self.caret_moved);
 
         let user_scrolled_preview = !self.applied_preview_this_frame
             && !self.source_moved_this_frame
@@ -134,10 +168,25 @@ impl LivePreview {
 
         if !self.unlocked {
             if user_scrolled_preview {
+                self.lead = Lead::Preview;
                 // Bidirectional sync: scrolling Preview smoothly scrolls the Editor to match.
                 let target_src = self.map_preview_to_source(preview_offset);
                 if (target_src - self.source_offset).abs() > 1.0 {
                     self.pending_source = Some(target_src);
+                    ui.ctx().request_repaint();
+                }
+            } else if self.lead == Lead::Caret && !self.source_moved_this_frame {
+                if (caret_moved || layout_changed)
+                    && let Some(target) = self.show_caret(preview_offset, view.height())
+                {
+                    self.pending_preview = Some(target);
+                    ui.ctx().request_repaint();
+                }
+            } else if layout_changed && self.lead == Lead::Preview {
+                // Preview stays where the reader put it and the source comes along.
+                let target = self.map_preview_to_source(preview_offset);
+                if (target - self.source_offset).abs() > 1.5 {
+                    self.pending_source = Some(target);
                     ui.ctx().request_repaint();
                 }
             } else if layout_changed || old_anchors_empty || self.source_moved_this_frame {
@@ -153,31 +202,69 @@ impl LivePreview {
         self.last_preview_offset = Some(preview_offset);
     }
 
-    fn rebuild_anchors(&mut self, block_anchors: &[(usize, f32)]) {
-        self.anchors.clear();
-        self.anchors.push((0.0, 0.0));
-        if self.source_extent <= 0.5 || self.preview_extent <= 0.5 {
-            return;
-        }
-        let mut last_s = 0.0_f32;
-        let mut last_p = 0.0_f32;
+    fn rebuild_anchors(&mut self, block_anchors: &[(usize, f32)], view: f32) {
+        self.texts.clear();
+        self.texts.push((0., 0.));
+        let end = (self.source_extent + view, self.preview_extent + view);
         for &(line, preview_y) in block_anchors {
             let Some(&source_y) = self.source_line_ys.get(line) else {
                 continue;
             };
-            if source_y <= last_s + 0.5 || preview_y <= last_p + 0.5 {
-                continue;
+            let (last_s, last_p) = self.texts.last().copied().unwrap_or_default();
+            if source_y > last_s + 0.5
+                && preview_y > last_p + 0.5
+                && source_y < end.0 - 1.
+                && preview_y < end.1 - 1.
+            {
+                self.texts.push((source_y, preview_y));
             }
-            if source_y >= self.source_extent - 1.0 || preview_y >= self.preview_extent - 1.0 {
-                continue;
+        }
+        self.texts.push(end);
+
+        self.anchors.clear();
+        self.anchors.push((0., 0.));
+        if self.source_extent <= 0.5 || self.preview_extent <= 0.5 {
+            return;
+        }
+        // Both views line up at their tops. Over the last stretch that line moves down to
+        // their bottoms, as the last blocks can never reach the top.
+        let stretch = (2. * view).min(self.source_extent);
+        let begin = self.source_extent - stretch;
+        for &(source_y, preview_y) in &self.texts {
+            let into = ((source_y - begin) / (stretch + view)).max(0.);
+            let down = into * view;
+            let (s, p) = (source_y - down, preview_y - down);
+            let (last_s, last_p) = self.anchors.last().copied().unwrap_or_default();
+            if s > last_s + 0.5
+                && p > last_p + 0.5
+                && s < self.source_extent - 1.
+                && p < self.preview_extent - 1.
+            {
+                self.anchors.push((s, p));
             }
-            self.anchors.push((source_y, preview_y));
-            last_s = source_y;
-            last_p = preview_y;
         }
-        if self.source_extent > last_s + 0.5 && self.preview_extent > last_p + 0.5 {
-            self.anchors.push((self.source_extent, self.preview_extent));
+        self.anchors.push((self.source_extent, self.preview_extent));
+    }
+
+    /// The Preview offset that shows what the text cursor is on at the cursor's own height, if
+    /// Preview doesn't show it well already.
+    fn show_caret(&self, offset: f32, view: f32) -> Option<f32> {
+        let (caret, _) = self.caret?;
+        let at = self
+            .texts
+            .partition_point(|&(source_y, _)| source_y <= caret)
+            .clamp(1, self.texts.len().checked_sub(1)?);
+        let ((s0, p0), (s1, p1)) = (self.texts[at - 1], self.texts[at]);
+        let place = p0 + (p1 - p0) * ((caret - s0) / (s1 - s0).max(1e-4)).clamp(0., 1.);
+        let seen = place - offset;
+        if (view * 0.08..=view * 0.85).contains(&seen)
+            || (offset <= 0. && (0. ..view).contains(&seen))
+        {
+            return None;
         }
+        let height = (caret - self.source_offset).clamp(view * 0.1, view * 0.8);
+        let target = (place - height).clamp(0., self.preview_extent);
+        ((target - offset).abs() > 1.5).then_some(target)
     }
 
     fn map_source_to_preview(&self, source_y: f32) -> f32 {
@@ -246,21 +333,29 @@ impl App {
         let spacing = ui.spacing().item_spacing.y;
         ui.spacing_mut().item_spacing.y = 0.;
         let view = pane_id();
-        let doc = self
-            .reader
-            .document(&self.editor.content, &self.glossary.index);
+        let doc = self.note_document();
+        let mut split = false;
         egui::Frame::new()
-            .inner_margin(egui::Margin::symmetric(20, 10))
+            .inner_margin(egui::Margin {
+                left: 20,
+                right: 20,
+                top: 5,
+                bottom: 5,
+            })
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = spacing;
-                self.note_header(ui, view, Some(&doc), can_split);
+                ui.spacing_mut().item_spacing.y = 4.;
+                self.note_bar(ui, view, &doc, can_split);
+                // Read after the bar, whose buttons change it, so the switch shows at once.
+                split = self.reader.editing && can_split && !self.reader.single_pane;
+                if self.reader.editing {
+                    self.edit_tools(ui, split);
+                } else if self.annotations.editing {
+                    self.ink_tools(ui);
+                }
             });
 
-        let split = self.reader.editing && can_split && !self.reader.single_pane;
         self.reader.live.active = split;
-        if split {
-            self.split_header(ui);
-        } else {
+        if !split {
             self.reader.live.last_source_offset = None;
             self.reader.live.last_preview_offset = None;
             self.reader.live.pending_preview = None;
@@ -272,6 +367,7 @@ impl App {
             self.preview(ui, false);
             return;
         }
+        self.reader.design_open = false;
 
         let area = ui.available_rect_before_wrap();
         let mid = area.center().x.round();
@@ -294,7 +390,21 @@ impl App {
             source_scroll = self.reader.live.follow_preview(source_scroll);
         }
         let editor = source_scroll.show_viewport(&mut source, |ui, viewport| {
-            self.note_source(ui, view.with("source"), viewport.height());
+            // Long lines are hard to follow, so a wide window keeps a readable column.
+            let room = ui.available_rect_before_wrap();
+            let mut column = room;
+            column.set_width(room.width().min(MAX_COLUMN));
+            column.set_center(room.center());
+            let mut text = ui.new_child(
+                egui::UiBuilder::new()
+                    .id(view.with("source-column"))
+                    .max_rect(column),
+            );
+            self.note_source(&mut text, view.with("source"), viewport.height());
+            ui.advance_cursor_after_rect(egui::Rect::from_min_max(
+                room.min,
+                egui::pos2(room.right(), text.min_rect().bottom()),
+            ));
         });
         self.reader.edit_scroll = Some(editor.id);
         if split {
@@ -322,45 +432,29 @@ impl App {
         ui.advance_cursor_after_rect(area);
     }
 
-    fn split_header(&mut self, ui: &mut egui::Ui) {
+    /// Formatting on the left; with a live preview, its scroll lock on the right.
+    fn edit_tools(&mut self, ui: &mut egui::Ui, split: bool) {
         let (bar, _) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), 40.), egui::Sense::hover());
-        let mid = bar.center().x.round();
-        let ink = ui.visuals().text_color();
-        let line = ui.visuals().widgets.noninteractive.bg_stroke;
-        ui.painter()
-            .rect_filled(bar, 0., theme::surface(ui.visuals().panel_fill, ink, 0.025));
-        ui.painter().hline(bar.x_range(), bar.top(), line);
-        ui.painter().vline(mid, bar.y_range(), line);
-        let mut left = bar.shrink2(egui::vec2(20., 0.));
-        let mut right = left;
-        left.max.x = mid - 8.;
-        right.min.x = mid + 20.;
-        let row = |rect| {
-            egui::UiBuilder::new()
-                .max_rect(rect)
-                .layout(egui::Layout::left_to_right(egui::Align::Center))
-        };
-        let mut edit = ui.new_child(row(left));
-        theme::tracking(&mut edit, "EDIT", 11., 1.1);
-        edit.add_space(5.);
-        self.format_toolbar(&mut edit, pane_id().with("source"));
-        let mut preview = ui.new_child(row(right));
-        theme::tracking(&mut preview, "PREVIEW", 11., 1.1);
-        preview.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 32.), egui::Sense::hover());
+        let row = |rect, layout| egui::UiBuilder::new().max_rect(rect).layout(layout);
+        let mut left = bar;
+        if split {
+            let mut end = ui.new_child(row(bar, egui::Layout::right_to_left(egui::Align::Center)));
             let mut follow = !self.reader.live.unlocked;
-            if ui
+            let sync = end
                 .checkbox(&mut follow, "Sync scroll")
-                .on_hover_text("Keep Editor and Preview aligned by section and block")
-                .changed()
-            {
+                .on_hover_text("Keep Editor and Preview on the same text, also while you type");
+            if sync.changed() {
                 self.reader.live.unlocked = !follow;
                 self.reader.live.force_resync_preview = follow;
                 self.reader.live.pending_source = None;
                 self.reader.live.pending_preview = None;
                 self.reader.editing_focus = true;
             }
-        });
+            left.max.x = sync.rect.left() - 12.;
+        }
+        let mut tools = ui.new_child(row(left, egui::Layout::left_to_right(egui::Align::Center)));
+        self.format_toolbar(&mut tools, pane_id().with("source"));
     }
 }
 
@@ -421,7 +515,7 @@ mod tests {
         harness.step();
         assert!(harness.state().reader.live.active);
         let left = harness.ctx.read_response(source).unwrap().rect;
-        assert!((475. ..=510.).contains(&left.width()));
+        assert!((475. ..=510.).contains(&left.width()), "{left:?}");
         harness.input_mut().events.push(Event::Text(" α".into()));
         harness.step();
         assert_eq!(harness.state().editor.content, "## Proof α");
@@ -653,6 +747,79 @@ mod tests {
             (heading_top - preview_top).abs() < 35.,
             "expected Target Anchor near preview top ({preview_top}), got {heading_top} (preview_offset={preview_offset})"
         );
+    }
+
+    #[test]
+    fn last_blocks_and_the_text_cursor_stay_in_view() {
+        let mut live = LivePreview {
+            source_line_ys: (0..100).map(|line| line as f32 * 20.).collect(),
+            source_extent: 1500.,
+            preview_extent: 3500.,
+            ..Default::default()
+        };
+        // A tall drawing sits between lines 40 and 50, and line 90 starts the last block.
+        let blocks = [(0, 0.), (10, 200.), (40, 800.), (50, 2600.), (90, 3600.)];
+        live.rebuild_anchors(&blocks, 500.);
+        assert!(
+            live.anchors
+                .windows(2)
+                .all(|w| w[0].0 < w[1].0 && w[0].1 < w[1].1),
+            "{:?}",
+            live.anchors
+        );
+        for offset in [0., 150., 420., 800., 990., 1300., 1500.] {
+            let there = live.map_source_to_preview(offset);
+            assert!((live.map_preview_to_source(there) - offset).abs() < 0.5);
+        }
+        assert_eq!(live.map_source_to_preview(1500.), 3500.);
+        assert!((live.map_source_to_preview(200.) - 200.).abs() < 0.5);
+        // The last block shows up at the same height in both views.
+        let (s, p) = *live.anchors.iter().rev().nth(1).unwrap();
+        assert!(((1800. - s) - (3600. - p)).abs() < 0.5);
+
+        live.caret = Some((1000., 0));
+        live.source_offset = 800.;
+        assert_eq!(live.show_caret(2400., 500.), None);
+        assert_eq!(live.show_caret(800., 500.), Some(2400.));
+    }
+
+    #[test]
+    fn preview_follows_the_text_cursor_when_the_source_needs_no_scrolling() {
+        use egui::scroll_area::State;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("caret.db");
+        let note = Store::open(&path)
+            .unwrap()
+            .save_note(&Note {
+                title: "Tall equations".into(),
+                content: "$$\\begin{matrix}1\\\\2\\\\3\\\\4\\\\5\\\\6\\\\7\\\\8\\end{matrix}$$\n\n"
+                    .repeat(12),
+                ..Default::default()
+            })
+            .unwrap();
+        let mut harness = workspace(&path, 1280.);
+        harness.state_mut().open_note(note.id);
+        harness.state_mut().start_editing();
+        for _ in 0..4 {
+            harness.step();
+        }
+        let preview = harness.state().reader.live.scroll.unwrap();
+        let offset =
+            |harness: &Harness<'_, App>| State::load(&harness.ctx, preview).unwrap().offset.y;
+        for key in [Key::Home, Key::End] {
+            harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::CTRL, key);
+            for _ in 0..4 {
+                harness.step();
+            }
+        }
+        assert!(harness.state().reader.live.preview_extent > 200.);
+        let end = offset(&harness);
+        assert!(end > 100., "{end}");
+        harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::CTRL, Key::Home);
+        for _ in 0..4 {
+            harness.step();
+        }
+        assert!(offset(&harness) < end / 2.);
     }
 
     #[test]

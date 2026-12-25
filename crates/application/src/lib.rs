@@ -3,11 +3,12 @@ pub use forms::{Form, FormKind};
 // Shared command boundary used by the desktop and CLI. Storage stays on its worker thread.
 use anyhow::{Context, Result, ensure};
 use flowstate_domain::*;
-use flowstate_storage::{CalendarSettings, Store, write_new_file};
+use flowstate_storage::{CalendarSettings, FolderReport, Refresh, Store, Usage, write_new_file};
 use std::{
     path::PathBuf,
-    sync::mpsc::{self, Receiver, Sender},
+    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
     thread,
+    time::{Duration, Instant},
 };
 
 #[derive(Debug, Clone)]
@@ -203,6 +204,13 @@ pub enum Command {
     LoadCalendarSettings,
     SaveCalendarSettings(CalendarSettings),
     Changes,
+    /// How the workspace file's space is used.
+    Usage,
+    /// Thins out old note versions and shrinks the workspace file.
+    Compact,
+    /// Keep every note as a Markdown file in this folder too, or stop doing so.
+    SetNotesFolder(Option<PathBuf>),
+    SyncFolder,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Operation {
@@ -238,6 +246,18 @@ impl Command {
 #[derive(Debug, Clone)]
 pub enum Event {
     Workspace(Workspace),
+    /// Everything but the notes, and the notes that differ from the ones sent before.
+    WorkspaceChanged {
+        rest: Workspace,
+        notes: Vec<Note>,
+        removed: Vec<i64>,
+    },
+    Usage(Usage),
+    /// The notes folder, and why it can't be used at the moment.
+    NotesFolder {
+        path: Option<PathBuf>,
+        problem: Option<String>,
+    },
     ProjectResources {
         workspace: String,
         resources: study::StudyResources,
@@ -318,13 +338,22 @@ pub enum Event {
         ids: Vec<i64>,
     },
 }
+/// How often the notes folder is looked at for changes by other programs.
+const FOLDER_PAUSE: Duration = Duration::from_secs(3);
+
 pub struct Service {
     store: Store,
+    /// There is a notes folder to keep in line.
+    folder: bool,
+    folder_problem: Option<String>,
 }
 impl Service {
     pub fn open(path: &std::path::Path) -> Result<Self> {
+        let store = Store::open(path)?;
         Ok(Self {
-            store: Store::open(path)?,
+            folder: store.notes_folder()?.is_some(),
+            store,
+            folder_problem: None,
         })
     }
     pub fn execute(&mut self, command: Command) -> Result<Vec<Event>> {
@@ -333,6 +362,7 @@ impl Service {
         match command {
             Command::Refresh => {}
             Command::Reload => {
+                self.store.refresh()?;
                 events.push(Event::Workspace(self.store.workspace()?));
                 events.push(Event::Drafts(self.store.drafts()?));
                 events.push(Event::Trash(self.store.trashed_notes()?));
@@ -573,7 +603,7 @@ impl Service {
                         opened = Some(note.id);
                     }
                 }
-                events.push(Event::Workspace(self.store.workspace()?));
+                events.push(self.refreshed()?);
                 events.extend(opened.map(Event::OpenNote));
                 events.push(Event::Info(format!(
                     "Created “{}” with {} notes",
@@ -746,7 +776,10 @@ impl Service {
             }
             Command::SetSetting { key, value } => {
                 self.store.set_setting(&key, &value)?;
-                events.push(Event::Info("Settings saved".into()));
+                // Interface settings show their effect at once and change with every click.
+                if !key.starts_with("ui.") {
+                    events.push(Event::Info("Settings saved".into()));
+                }
                 refresh = false;
             }
             Command::GetSetting(key) => {
@@ -769,11 +802,83 @@ impl Service {
                 events.push(Event::Changes(self.store.changes()?));
                 refresh = false;
             }
+            Command::SetNotesFolder(folder) => {
+                self.store.set_notes_folder(folder.as_deref())?;
+                self.folder = folder.is_some();
+                self.folder_problem = None;
+                self.store.take_folder_changes();
+                if self.folder {
+                    events.extend(self.sync_folder());
+                }
+                events.push(self.folder_state()?);
+                refresh = false;
+            }
+            Command::SyncFolder => {
+                events.extend(self.sync_folder());
+                events.push(self.folder_state()?);
+                refresh = false;
+            }
+            Command::Usage => {
+                events.push(Event::Usage(self.store.usage()?));
+                refresh = false;
+            }
+            Command::Compact => {
+                let before = self.store.usage()?.file;
+                let removed = self.store.compact()?;
+                let usage = self.store.usage()?;
+                events.push(Event::Info(format!(
+                    "Removed {removed} old versions and freed {:.1} MB",
+                    before.saturating_sub(usage.file) as f64 / 1e6
+                )));
+                events.push(Event::Usage(usage));
+                refresh = false;
+            }
         }
         if refresh {
-            events.push(Event::Workspace(self.store.workspace()?));
+            events.push(self.refreshed()?);
         }
         Ok(events)
+    }
+    fn folder_state(&self) -> Result<Event> {
+        Ok(Event::NotesFolder {
+            path: self.store.notes_folder()?,
+            problem: self.folder_problem.clone(),
+        })
+    }
+    /// Brings the notes folder in line and says what came of it.
+    fn sync_folder(&mut self) -> Vec<Event> {
+        let result = self.store.sync_folder();
+        let problem = result.as_ref().err().map(|error| format!("{error:#}"));
+        let mut events = Vec::new();
+        if problem != self.folder_problem {
+            self.folder_problem = problem.clone();
+            events.extend(problem.map(Event::Error));
+            events.extend(self.folder_state());
+        }
+        let report = result.ok().flatten().unwrap_or_default();
+        let FolderReport { notes, trashed, .. } = &report;
+        if *notes > 0 || *trashed > 0 || !report.conflicts.is_empty() {
+            events.extend(self.refreshed());
+            events.extend(self.store.trashed_notes().map(Event::Trash));
+        }
+        events.extend(report.summary().map(Event::Info));
+        // Its own writes are no news to the folder.
+        self.store.take_folder_changes();
+        events
+    }
+    fn refreshed(&mut self) -> Result<Event> {
+        Ok(match self.store.refresh()? {
+            Refresh::All(workspace) => Event::Workspace(workspace),
+            Refresh::Changed {
+                rest,
+                notes,
+                removed,
+            } => Event::WorkspaceChanged {
+                rest,
+                notes,
+                removed,
+            },
+        })
     }
 }
 pub struct Worker {
@@ -794,10 +899,10 @@ impl Worker {
                 }
             };
             let startup = (|| -> Result<()> {
-                tx.send(Event::Workspace(service.store.workspace()?))
-                    .context("UI closed")?;
+                tx.send(service.refreshed()?).context("UI closed")?;
                 tx.send(Event::Drafts(service.store.drafts()?))
                     .context("UI closed")?;
+                tx.send(service.folder_state()?).context("UI closed")?;
                 tx.send(Event::Ready).context("UI closed")?;
                 Ok(())
             })();
@@ -805,7 +910,38 @@ impl Worker {
                 let _ = tx.send(Event::Error(e.to_string()));
             }
             wake();
-            while let Ok(command) = rx.recv() {
+            let mut looked = Instant::now()
+                .checked_sub(FOLDER_PAUSE)
+                .unwrap_or_else(Instant::now);
+            loop {
+                let next = if service.folder {
+                    // Waiting commands go first; the folder can wait for a quiet moment.
+                    rx.recv_timeout(FOLDER_PAUSE.saturating_sub(looked.elapsed()))
+                } else {
+                    rx.recv().map_err(|_| RecvTimeoutError::Disconnected)
+                };
+                let command = match next {
+                    Ok(command) => command,
+                    Err(RecvTimeoutError::Disconnected) => {
+                        if service.folder && service.store.take_folder_changes() {
+                            service.sync_folder();
+                        }
+                        return;
+                    }
+                    Err(RecvTimeoutError::Timeout) => {
+                        let events = service.sync_folder();
+                        looked = Instant::now();
+                        if !events.is_empty() {
+                            for event in events {
+                                if tx.send(event).is_err() {
+                                    return;
+                                }
+                            }
+                            wake();
+                        }
+                        continue;
+                    }
+                };
                 let operation = command.operation();
                 match service.execute(command) {
                     Ok(events) => {

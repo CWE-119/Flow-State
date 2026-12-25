@@ -52,9 +52,15 @@ fn listing_language(label: &str) -> Option<&'static str> {
 /// A pgfplots figure for a ```plot block, or `None` when it doesn't parse. Sliders keep
 /// their starting values. Sampled coordinates use the preview evaluator.
 fn plot_figure(source: &str) -> Option<String> {
-    use crate::plots::spec::{self, Item, integral, slope};
-    let figure = spec::parse(source).ok()?;
-    let mut values = figure.values(&figure.params.iter().map(|p| p.value).collect::<Vec<_>>());
+    use crate::plots::{
+        sketch::{self, Part, Weight},
+        spec::{self, Shape},
+    };
+    let figure = spec::parse(source);
+    if figure.items.is_empty() {
+        return None;
+    }
+    let mut values = figure.start();
     // Substitute the saved defaults, independent of temporary slider positions.
     let words = regex::Regex::new(r"[A-Za-z_][A-Za-z0-9_]*").ok()?;
     let tex = |text: &str| -> String {
@@ -81,7 +87,7 @@ fn plot_figure(source: &str) -> Option<String> {
             .to_owned()
     };
     let (low, high) = figure.x_range;
-    let three = figure.is_3d();
+    let three = figure.in_space();
     let mut out = format!(
         "\\begin{{center}}\n\\begin{{tikzpicture}}\n\\begin{{axis}}[width=0.8\\linewidth, height=6cm, {}grid=major, samples={}, domain={low}:{high}, {}trig format plots=rad, legend pos=outer north east]\n",
         if three { "" } else { "axis lines=middle, " },
@@ -92,30 +98,64 @@ fn plot_figure(source: &str) -> Option<String> {
             .map(|(a, b)| format!("y domain={a}:{b}, view={{35}}{{30}}, "))
             .unwrap_or_default(),
     );
-    let [xmin, xmax, ymin, ymax] = crate::plots::fit(&figure, &mut values, 1.5);
-    if !three
-        && (figure.y_range.is_some()
-            || figure
-                .items
-                .iter()
-                .any(|item| matches!(item, Item::Field { .. } | Item::Region { .. })))
-    {
-        out = out.replacen(
-            "grid=major",
-            &format!("grid=major, xmin={xmin}, xmax={xmax}, ymin={ymin}, ymax={ymax}"),
-            1,
-        );
+    let view = sketch::natural(&figure, &values, 1.5);
+    let (xmin, xmax) = (view.x.low, view.x.high);
+    let (ymin, ymax) = (view.y.low, view.y.high);
+    if !three {
+        let mut extras = String::new();
+        if view.x.log {
+            extras.push_str(", xmode=log");
+        }
+        if view.y.log {
+            extras.push_str(", ymode=log");
+        }
+        if figure.y_range.is_some()
+            || figure.items.iter().any(|item| {
+                matches!(
+                    item.shape,
+                    Shape::Field { .. }
+                        | Shape::Region { .. }
+                        | Shape::Implicit { .. }
+                        | Shape::Vector { .. }
+                        | Shape::Motion { .. }
+                        | Shape::Levels { .. }
+                )
+            })
+        {
+            extras.push_str(&format!(
+                ", xmin={xmin}, xmax={xmax}, ymin={ymin}, ymax={ymax}"
+            ));
+        }
+        if !extras.is_empty() {
+            out = out.replacen("grid=major", &format!("grid=major{extras}"), 1);
+        }
     }
-    for item in &figure.items {
-        let legend = escape(&item.label().replace('∫', "Integral of"));
-        let plot = match item {
-            Item::Curve { label, .. } => {
-                format!("\\addplot[thick] {{{}}};\n", tex(&formula(label)))
+    let drawn = (!three).then(|| sketch::sketch(&figure, &values, &view, [420., 280.]));
+    let fmt_coord = |v: f64| -> String {
+        if (v - v.round()).abs() < 1e-9 && v.abs() < 1e9 {
+            format!("{}", v.round() as i64)
+        } else {
+            format!("{v:.4}")
+                .trim_end_matches('0')
+                .trim_end_matches('.')
+                .to_owned()
+        }
+    };
+    for (idx, item) in figure.items.iter().enumerate() {
+        let legend = escape(&item.label.replace('∫', "Integral of"));
+        let plot = match &item.shape {
+            Shape::Curve { f, .. } => {
+                let raw = if item.label.contains('=') && !item.label.contains('{') {
+                    formula(&item.label)
+                } else {
+                    figure.text(f)
+                };
+                format!("\\addplot[thick] {{{}}};\n", tex(&raw))
             }
-            Item::Region { above, f, .. } => {
+            Shape::Region { above, f, .. } => {
                 // Close the polygon along the corresponding edge, not along y=0.
                 let edge = if *above { ymax } else { ymin };
-                let mut points = format!("({xmin},{edge})");
+                let mut points = format!("({},{})", fmt_coord(xmin), fmt_coord(edge));
                 for i in 0..=200 {
                     let x = xmin + (xmax - xmin) * f64::from(i) / 200.;
                     values[figure.x] = x;
@@ -125,88 +165,162 @@ fn plot_figure(source: &str) -> Option<String> {
                     }
                 }
                 format!(
-                    "\\addplot[fill, fill opacity=0.2, no marks] coordinates {{{points} ({xmax},{edge})}} \\closedcycle;\n"
+                    "\\addplot[fill, fill opacity=0.2, no marks] coordinates {{{points} ({},{})}} \\closedcycle;\n",
+                    fmt_coord(xmax),
+                    fmt_coord(edge)
                 )
             }
-            Item::Surface { label, .. } => {
-                format!(
-                    "\\addplot3[surf, shader=interp] {{{}}};\n",
-                    tex(&formula(label))
-                )
+            Shape::Surface { f } => {
+                let raw = if item.label.contains('=') {
+                    formula(&item.label)
+                } else {
+                    figure.text(f)
+                };
+                format!("\\addplot3[surf, shader=interp] {{{}}};\n", tex(&raw))
             }
-            Item::Area { f, from, to, label } => {
-                let (a, b) = (from.eval(&values), to.eval(&values));
-                let area = integral(f, &mut values, figure.x, a, b);
-                let inner = label
-                    .trim_start_matches("∫ ")
-                    .split(" dx from ")
-                    .next()
-                    .unwrap_or_default();
-                format!(
-                    "\\addplot[thick, fill=blue!20, domain={a}:{b}] {{{}}} \\closedcycle;\n% area = {area}\n",
-                    tex(inner)
-                )
-            }
-            Item::Tangent { f, at, .. } => {
-                let at = at.eval(&values);
-                values[figure.x] = at;
-                let y = f.eval(&values);
-                let m = slope(f, &mut values, figure.x, at);
-                format!("\\addplot[thick, dashed] {{{y} + {m}*(x - {at})}};\n")
-            }
-            Item::Derivative { f, .. } => {
-                let points: Vec<String> = (0..=100)
-                    .filter_map(|i| {
-                        let x = low + (high - low) * f64::from(i) / 100.;
-                        let y = slope(f, &mut values, figure.x, x);
-                        y.is_finite().then(|| format!("({x},{y})"))
-                    })
-                    .collect();
-                format!("\\addplot[thick] coordinates {{{}}};\n", points.join(" "))
-            }
-            Item::Parametric { .. } | Item::Polar { .. } => {
-                let points = crate::plots::trace(&figure, item, &mut values)
-                    .into_iter()
-                    .map(|(x, y)| {
-                        if x.is_finite() && y.is_finite() {
-                            format!("({x},{y})")
-                        } else {
-                            "(nan,nan)".into()
-                        }
-                    })
-                    .collect::<Vec<String>>();
-                format!(
-                    "\\addplot[thick, no marks, unbounded coords=jump] coordinates {{{}}};\n",
-                    points.join(" ")
-                )
-            }
-            Item::Point { x, y, label } => format!(
+            Shape::Point { at } if at.len() == 2 => format!(
                 "\\addplot[only marks] coordinates {{({},{})}} node[above right] {{{}}};\n",
-                x.eval(&values),
-                y.eval(&values),
-                escape(label)
+                at[0].eval(&values),
+                at[1].eval(&values),
+                escape(&item.label)
             ),
-            Item::Field { p, q, .. } => {
-                // Draw unit arrows in data coordinates. Axis limits are set above.
-                for row in 0..10 {
-                    for col in 0..15 {
-                        let dx = (xmax - xmin) / 15.;
-                        let dy = (ymax - ymin) / 10.;
-                        let x = xmin + (f64::from(col) + 0.5) * dx;
-                        let y = ymin + (f64::from(row) + 0.5) * dy;
-                        values[figure.x] = x;
-                        values[figure.y] = y;
-                        let (u, v) = (p.eval(&values), q.eval(&values));
-                        let length = u.hypot(v);
-                        if length.is_finite() && length > 0. {
-                            let scale = 0.5 * dx.min(dy) / length;
+            _ => {
+                let Some(drawn) = &drawn else {
+                    continue;
+                };
+                let mut wrote_plot = false;
+                for (part_idx, part) in &drawn.parts {
+                    if *part_idx != idx {
+                        continue;
+                    }
+                    match part {
+                        Part::Line { points, weight } if points.len() >= 2 => {
+                            let style = match weight {
+                                Weight::Strong => "thick, no marks, unbounded coords=jump",
+                                Weight::Thin => "no marks, unbounded coords=jump",
+                                Weight::Dashed => "thick, dashed, no marks, unbounded coords=jump",
+                                Weight::Faint => "thin, gray, no marks, unbounded coords=jump",
+                            };
+                            let coords = points
+                                .iter()
+                                .map(|p| {
+                                    if p[0].is_finite() && p[1].is_finite() {
+                                        format!("({},{})", fmt_coord(p[0]), fmt_coord(p[1]))
+                                    } else {
+                                        "(nan,nan)".into()
+                                    }
+                                })
+                                .collect::<Vec<_>>()
+                                .join(" ");
                             out.push_str(&format!(
-                                "\\draw[->, blue] (axis cs:{x},{y}) -- (axis cs:{},{});\n",
-                                x + u * scale,
-                                y + v * scale
+                                "\\addplot[{style}] coordinates {{{coords}}};\n"
+                            ));
+                            wrote_plot = true;
+                        }
+                        Part::Band { points, base }
+                            if points.len() >= 2 && points.len() == base.len() =>
+                        {
+                            let mut coords = String::new();
+                            for p in points {
+                                coords.push_str(&format!(
+                                    "({},{}) ",
+                                    fmt_coord(p[0]),
+                                    fmt_coord(p[1])
+                                ));
+                            }
+                            for (p, b) in points.iter().zip(base).rev() {
+                                coords.push_str(&format!(
+                                    "({},{}) ",
+                                    fmt_coord(p[0]),
+                                    fmt_coord(*b)
+                                ));
+                            }
+                            out.push_str(&format!(
+                                "\\addplot[fill=blue!20, draw=none, fill opacity=0.35, no marks] coordinates {{{coords}}} \\closedcycle;\n"
+                            ));
+                            wrote_plot = true;
+                        }
+                        Part::Fill(rects) => {
+                            for [a, b, c, d] in rects {
+                                out.push_str(&format!(
+                                    "\\fill[blue, opacity=0.15] (axis cs:{a:.4},{c:.4}) rectangle (axis cs:{b:.4},{d:.4});\n"
+                                ));
+                            }
+                        }
+                        Part::Dot { at, open } if at[0].is_finite() && at[1].is_finite() => {
+                            let mark = if *open {
+                                "only marks, mark=o"
+                            } else {
+                                "only marks"
+                            };
+                            out.push_str(&format!(
+                                "\\addplot[{mark}] coordinates {{({},{})}};\n",
+                                fmt_coord(at[0]),
+                                fmt_coord(at[1])
+                            ));
+                            wrote_plot = true;
+                        }
+                        Part::Stem(at) if at[0].is_finite() && at[1].is_finite() => {
+                            out.push_str(&format!(
+                                "\\draw[thick, blue] (axis cs:{:.4},0) -- (axis cs:{:.4},{:.4});\n",
+                                at[0], at[0], at[1]
                             ));
                         }
+                        Part::Arrow { from, to, text }
+                            if from.iter().chain(to).all(|v| v.is_finite()) =>
+                        {
+                            out.push_str(&format!(
+                                "\\draw[->, very thick] (axis cs:{},{}) -- (axis cs:{},{}) node[above right] {{{}}};\n",
+                                fmt_coord(from[0]),
+                                fmt_coord(from[1]),
+                                fmt_coord(to[0]),
+                                fmt_coord(to[1]),
+                                escape(if text.is_empty() { &item.label } else { text })
+                            ));
+                        }
+                        Part::Arrows(arrows) => {
+                            let scale = 0.04 * (xmax - xmin).min(ymax - ymin);
+                            for (place, [u, v], _) in arrows {
+                                let len = u.hypot(*v);
+                                if len > 1e-12 && len.is_finite() {
+                                    let s = scale / len;
+                                    out.push_str(&format!(
+                                        "\\draw[->, blue] (axis cs:{:.4},{:.4}) -- (axis cs:{:.4},{:.4});\n",
+                                        place[0],
+                                        place[1],
+                                        place[0] + u * s,
+                                        place[1] + v * s
+                                    ));
+                                }
+                            }
+                        }
+                        Part::Slopes(strokes) => {
+                            let dx = 0.025 * (xmax - xmin);
+                            for (place, slope) in strokes {
+                                let dy =
+                                    (slope * dx).clamp(-0.04 * (ymax - ymin), 0.04 * (ymax - ymin));
+                                out.push_str(&format!(
+                                    "\\draw[blue!60] (axis cs:{:.4},{:.4}) -- (axis cs:{:.4},{:.4});\n",
+                                    place[0] - dx * 0.5,
+                                    place[1] - dy * 0.5,
+                                    place[0] + dx * 0.5,
+                                    place[1] + dy * 0.5
+                                ));
+                            }
+                        }
+                        Part::Text { at, text } if at[0].is_finite() && at[1].is_finite() => {
+                            out.push_str(&format!(
+                                "\\node[above right] at (axis cs:{:.4},{:.4}) {{{}}};\n",
+                                at[0],
+                                at[1],
+                                escape(text)
+                            ));
+                        }
+                        _ => {}
                     }
+                }
+                if wrote_plot {
+                    out.push_str(&format!("\\addlegendentry{{{legend}}}\n"));
                 }
                 continue;
             }
@@ -219,8 +333,101 @@ fn plot_figure(source: &str) -> Option<String> {
 }
 
 /// The note as a standalone LaTeX article.
+/// Rewrites what only Flow State reads (properties, callout headers, questions and
+/// embeds) as plain Markdown. Returns the author and date from the properties too.
+fn plain_markdown(source: &str) -> (String, String, String) {
+    let (properties, end) = flowstate_domain::note_query::front_matter(source);
+    let (mut author, mut date) = (String::new(), String::new());
+    let mut out = String::new();
+    let mut rest = Vec::new();
+    for (key, value) in properties {
+        match key.to_lowercase().as_str() {
+            "author" | "authors" => author = value.replace(", ", " and "),
+            "date" => date = value,
+            "title" => {}
+            _ => rest.push((key, value)),
+        }
+    }
+    if !rest.is_empty() {
+        out.push_str("| Property | Value |\n| --- | --- |\n");
+        for (key, value) in rest {
+            let value = value.replace("[[", "").replace("]]", "");
+            out.push_str(&format!("| {key} | {} |\n", value.replace('|', "\\|")));
+        }
+        out.push('\n');
+    }
+    let mut fence: Option<String> = None;
+    let (mut question, mut answered) = (false, false);
+    for line in source[end..].lines() {
+        let text = line.trim_start();
+        let mark = text.chars().next().filter(|c| matches!(c, '`' | '~'));
+        let run = mark.map_or(0, |mark| text.chars().take_while(|c| *c == mark).count());
+        if let Some(open) = &fence {
+            let closes =
+                run >= open.len() && text.starts_with(open) && text.trim_end().len() == run;
+            if closes {
+                fence = None;
+            }
+            if question {
+                if closes {
+                    question = false;
+                    out.push('\n');
+                    continue;
+                }
+                // The answer stays out of a printed sheet.
+                let field = text
+                    .split_once(':')
+                    .map(|(key, _)| key.trim().to_lowercase())
+                    .unwrap_or_default();
+                answered |= ["answer", "tolerance", "keywords", "hint", "why"].contains(&&*field);
+                if !answered {
+                    let line = text.replace("- [x]", "- [ ]").replace("- [X]", "- [ ]");
+                    out.push_str(&format!("> {line}\n"));
+                }
+                continue;
+            }
+        } else if run >= 3 {
+            fence = Some(text[..run].to_owned());
+            if text[run..].trim() == "question" {
+                question = true;
+                answered = false;
+                out.push_str("> **Question.**\n");
+                continue;
+            }
+        } else if let Some((head, tail)) = text.strip_prefix('>').and_then(|quote| {
+            let (name, title) = quote.trim_start().strip_prefix("[!")?.split_once(']')?;
+            let title = title.trim_start_matches(['+', '-']).trim();
+            let name = name.trim_end_matches(['+', '-']).trim();
+            let mut letters = name.chars();
+            let first = letters.next()?.to_uppercase().to_string();
+            Some((first + &letters.as_str().to_lowercase(), title.to_owned()))
+        }) {
+            let side = matches!(head.as_str(), "Side" | "Margin" | "Aside");
+            match (side, tail.is_empty()) {
+                (true, true) => out.push_str(">\n"),
+                (_, true) => out.push_str(&format!("> **{head}.**\n")),
+                _ => out.push_str(&format!("> **{tail}.**\n")),
+            }
+            continue;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    (out, author, date)
+}
+
+/// `==text==` as an underline, which works in every TeX engine.
+fn underline_marks(text: &str) -> std::borrow::Cow<'_, str> {
+    static MARK: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    MARK.get_or_init(|| {
+        regex::Regex::new(r"==([^=\s](?:[^=]*[^=\s])?)==").expect("highlight pattern")
+    })
+    .replace_all(text, "\\uline{$1}")
+}
+
 pub fn latex(title: &str, markdown: &str) -> String {
-    let markdown = crate::circuit::fence_environments(markdown);
+    let (markdown, author, date) = plain_markdown(markdown);
+    let markdown = crate::circuit::fence_environments(&markdown);
     let markdown = crate::math::normalize_delimiters(&markdown);
     let markdown = markdown.as_ref();
     let mut circuits = false;
@@ -247,6 +454,7 @@ pub fn latex(title: &str, markdown: &str) -> String {
     let mut code: Option<(String, String)> = None;
     let mut table_cell = 0;
     let mut in_head = false;
+    let mut picture = false;
     for event in parser() {
         if let Some((_, text)) = &mut code {
             match event {
@@ -269,9 +477,12 @@ pub fn latex(title: &str, markdown: &str) -> String {
                         body.push_str("\\begin{center}\n");
                         body.push_str(&figure);
                         body.push_str("\\end{center}\n\n");
-                    } else if matches!(label.as_str(), "mermaid" | "dbml" | "wavedrom" | "svg") {
+                    } else if matches!(
+                        label.as_str(),
+                        "mermaid" | "dbml" | "wavedrom" | "svg" | "notes"
+                    ) {
                         body.push_str(&format!(
-                            "% {label} diagram omitted; it renders in Flow State.\n\n"
+                            "% {label} block omitted; it renders in Flow State.\n\n"
                         ));
                     } else {
                         let language = listing_language(&label)
@@ -314,7 +525,9 @@ pub fn latex(title: &str, markdown: &str) -> String {
                 }
                 Tag::CodeBlock(kind) => {
                     let label = match kind {
-                        CodeBlockKind::Fenced(label) => label.trim().to_owned(),
+                        CodeBlockKind::Fenced(label) => {
+                            flowstate_domain::fence_language(label.trim()).to_owned()
+                        }
                         CodeBlockKind::Indented => String::new(),
                     };
                     code = Some((label, String::new()));
@@ -364,7 +577,12 @@ pub fn latex(title: &str, markdown: &str) -> String {
                         ));
                     }
                 }
+                Tag::Image {
+                    link_type: LinkType::WikiLink { .. },
+                    ..
+                } => body.push_str("See \\emph{"),
                 Tag::Image { dest_url, .. } => {
+                    picture = true;
                     body.push_str(&format!(
                         "[Image: \\url{{{}}}] ",
                         if dest_url.starts_with("data:") {
@@ -396,9 +614,10 @@ pub fn latex(title: &str, markdown: &str) -> String {
                 }
                 TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough => body.push('}'),
                 TagEnd::Link => body.push('}'),
+                TagEnd::Image if !std::mem::take(&mut picture) => body.push('}'),
                 _ => {}
             },
-            Event::Text(text) => body.push_str(&escape(&text)),
+            Event::Text(text) => body.push_str(&underline_marks(&escape(&text))),
             Event::Code(text) => body.push_str(&format!("\\texttt{{{}}}", escape(&text))),
             Event::InlineMath(math) => body.push_str(&format!("${math}$")),
             Event::DisplayMath(math) => {
@@ -434,8 +653,10 @@ pub fn latex(title: &str, markdown: &str) -> String {
         ""
     };
     format!(
-        "% Exported from Flow State.\n\\documentclass[11pt]{{article}}\n\\usepackage{{iftex}}\n\\ifPDFTeX\n  \\usepackage[utf8]{{inputenc}}\n  \\usepackage[T1]{{fontenc}}\n\\else\n  \\usepackage{{fontspec}}\n\\fi\n\\usepackage{{amsmath,amssymb}}\n\\usepackage[margin=2.5cm]{{geometry}}\n\\usepackage[normalem]{{ulem}}\n\\usepackage{{listings,xcolor}}\n\\lstset{{basicstyle=\\ttfamily\\small,breaklines=true,frame=single,rulecolor=\\color{{gray!40}}}}\n\\usepackage{{pgfplots}}\n\\pgfplotsset{{compat=1.17}}\n{circuitikz}\\usepackage{{hyperref}}\n\n\\title{{{}}}\n\\date{{}}\n\n\\begin{{document}}\n\\maketitle\n\n{}\\end{{document}}\n",
+        "% Exported from Flow State.\n\\documentclass[11pt]{{article}}\n\\usepackage{{iftex}}\n\\ifPDFTeX\n  \\usepackage[utf8]{{inputenc}}\n  \\usepackage[T1]{{fontenc}}\n\\else\n  \\usepackage{{fontspec}}\n\\fi\n\\usepackage{{amsmath,amssymb}}\n\\usepackage[margin=2.5cm]{{geometry}}\n\\usepackage[normalem]{{ulem}}\n\\usepackage{{listings,xcolor}}\n\\lstset{{basicstyle=\\ttfamily\\small,breaklines=true,frame=single,rulecolor=\\color{{gray!40}}}}\n\\usepackage{{pgfplots}}\n\\pgfplotsset{{compat=1.17}}\n{circuitikz}\\usepackage{{hyperref}}\n\n\\title{{{}}}\n\\author{{{}}}\n\\date{{{}}}\n\n\\begin{{document}}\n\\maketitle\n\n{}\\end{{document}}\n",
         escape(title),
+        escape(&author),
+        escape(&date),
         body
     )
 }
@@ -466,6 +687,54 @@ pub fn engine() -> Option<&'static str> {
         .iter()
         .map(|(name, _)| *name)
         .find(|name| on_path(name))
+}
+
+pub(crate) enum PdfSource {
+    Latex(String),
+    DiagramSvg(String),
+}
+
+pub(crate) fn has_svg_converter() -> bool {
+    on_path("rsvg-convert")
+}
+
+impl PdfSource {
+    pub(crate) fn save(&self, path: &Path) -> Result<(), String> {
+        match self {
+            Self::Latex(source) => pdf(source, path),
+            Self::DiagramSvg(svg) => svg_pdf(svg, path).map_err(|e| e.to_string()),
+        }
+    }
+}
+
+// Only pass SVG generated from the canvas primitives. A diagram never needs
+// to run imported LaTeX to produce a PDF of what is visible on screen.
+fn svg_pdf(svg: &str, path: &Path) -> anyhow::Result<()> {
+    use std::{io::Write, process::Stdio};
+    let mut child = Command::new("rsvg-convert")
+        .arg("--format=pdf")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let input = child.stdin.take().unwrap();
+    let output = std::thread::scope(|scope| -> anyhow::Result<_> {
+        let writer = scope.spawn(move || {
+            let mut input = input;
+            input.write_all(svg.as_bytes())
+        });
+        let output = child.wait_with_output()?;
+        writer
+            .join()
+            .map_err(|_| anyhow::anyhow!("Could not send the diagram to rsvg-convert"))??;
+        Ok(output)
+    })?;
+    anyhow::ensure!(
+        output.status.success() && output.stdout.starts_with(b"%PDF-"),
+        "PDF conversion failed. {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    flowstate_storage::write_new_file(path, &output.stdout)
 }
 
 /// Compiles `source` to a PDF at `destination`; returns the engine's log tail on failure.
@@ -563,5 +832,29 @@ mod tests {
                 .unwrap()
                 .contains(r"\addplot3")
         );
+    }
+
+    #[test]
+    fn note_only_syntax_exports_as_plain_latex() {
+        let tex = latex(
+            "T",
+            "---\nauthor: Ada\ncourse: \"[[EE1]]\"\n---\nA ==marked== word.\n\n![[Lab]]\n\n> [!tip]- Short way\n> Body\n\n```question\nHow much is $2+2$?\nanswer: 4\nwhy: secret\n```\n\n```notes\ntable tags\n```\n\n```plot\nx^2 + y^2 <= 4\n3i + 4j\n```\n",
+        );
+        for wanted in [
+            "\\author{Ada}",
+            "EE1",
+            "\\uline{marked}",
+            "See \\emph{Lab}",
+            "\\textbf{Short way.}",
+            "$2+2$",
+            "% notes block omitted",
+            "\\fill[blue",
+            "\\draw[->, very thick]",
+        ] {
+            assert!(tex.contains(wanted), "{wanted} missing in {tex}");
+        }
+        for hidden in ["[!tip]", "secret", "answer", "[["] {
+            assert!(!tex.contains(hidden), "{hidden} leaked");
+        }
     }
 }

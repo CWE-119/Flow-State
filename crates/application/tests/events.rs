@@ -1,5 +1,17 @@
 use flowstate_application::{Command, Event, Service};
-use flowstate_domain::Note;
+use flowstate_domain::{Note, Workspace};
+
+/// The workspace a refresh carries, with only the changed notes if it lists just those.
+fn refreshed(event: &Event) -> Option<Workspace> {
+    match event {
+        Event::Workspace(workspace) => Some(workspace.clone()),
+        Event::WorkspaceChanged { rest, notes, .. } => Some(Workspace {
+            notes: notes.clone(),
+            ..rest.clone()
+        }),
+        _ => None,
+    }
+}
 
 #[test]
 fn autosave_returns_only_changed_note_and_refresh_remains_consistent() {
@@ -70,7 +82,7 @@ fn failed_form_returns_original_input_and_no_success_receipt() {
     assert!(
         events
             .iter()
-            .any(|e| matches!(e, Event::Workspace(w) if w.folders.len() == 1))
+            .any(|event| refreshed(event).is_some_and(|w| w.folders.len() == 1))
     );
 }
 
@@ -186,7 +198,12 @@ fn nested_folder_form_preserves_parent_and_rejects_missing_destination() {
             parent: Some(parent),
         }))
         .unwrap();
-    assert!(events.iter().any(|event| matches!(event,Event::Workspace(w) if w.folders.iter().any(|f|f.name=="Lectures"&&f.parent_id==Some(parent)))));
+    assert!(events.iter().filter_map(refreshed).any(|workspace| {
+        workspace
+            .folders
+            .iter()
+            .any(|folder| folder.name == "Lectures" && folder.parent_id == Some(parent))
+    }));
     let missing = Form::Folder {
         name: "Invalid destination".into(),
         parent: Some(parent + 1000),
@@ -258,14 +275,10 @@ fn a_project_creates_its_folder_and_notes_and_opens_the_chosen_one() {
             open: 1,
         })
         .unwrap();
-    let [
-        Event::Workspace(workspace),
-        Event::OpenNote(opened),
-        Event::Info(info),
-    ] = events.as_slice()
-    else {
+    let [first, Event::OpenNote(opened), Event::Info(info)] = events.as_slice() else {
         panic!("Expected workspace, open and info events, got {events:?}");
     };
+    let workspace = refreshed(first).expect("workspace");
     let folder = workspace
         .folders
         .iter()
@@ -280,4 +293,70 @@ fn a_project_creates_its_folder_and_notes_and_opens_the_chosen_one() {
     let cad = notes.iter().find(|n| n.title == "CAD model").unwrap();
     assert_eq!(*opened, cad.id);
     assert!(info.contains("2 notes"), "{info}");
+}
+
+#[test]
+fn the_worker_follows_the_notes_folder_on_its_own() {
+    use flowstate_application::Worker;
+    use std::time::{Duration, Instant};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Notes");
+    std::fs::create_dir(&root).unwrap();
+    let worker = Worker::spawn(dir.path().join("workspace.db"), || {});
+    let wait = |what: &str, wanted: &mut dyn FnMut(&Event) -> bool| {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(12) {
+            if let Ok(event) = worker.events.recv_timeout(Duration::from_millis(100))
+                && wanted(&event)
+            {
+                return;
+            }
+        }
+        panic!("no {what}");
+    };
+    worker
+        .commands
+        .send(Command::SetNotesFolder(Some(root.clone())))
+        .unwrap();
+    wait("folder", &mut |event| {
+        matches!(
+            event,
+            Event::NotesFolder {
+                path: Some(_),
+                problem: None
+            }
+        )
+    });
+    std::fs::write(root.join("Outside.md"), "written by another program").unwrap();
+    wait("imported note", &mut |event| {
+        refreshed(event).is_some_and(|w| w.notes.iter().any(|note| note.title == "Outside"))
+    });
+    worker
+        .commands
+        .send(Command::SaveNote(Note {
+            title: "Inside".into(),
+            content: "written here".into(),
+            ..Default::default()
+        }))
+        .unwrap();
+    let start = Instant::now();
+    while std::fs::read_to_string(root.join("Inside.md"))
+        .ok()
+        .as_deref()
+        != Some("written here")
+    {
+        assert!(start.elapsed() < Duration::from_secs(12), "no file");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // The marker is gone, as with an unmounted drive: say so once and touch nothing.
+    std::fs::remove_file(root.join(".flowstate")).unwrap();
+    wait("warning", &mut |event| {
+        matches!(
+            event,
+            Event::NotesFolder {
+                problem: Some(_),
+                ..
+            }
+        )
+    });
 }

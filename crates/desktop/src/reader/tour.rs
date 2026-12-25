@@ -1,7 +1,7 @@
 //! Read the built-in example without adding a note, revision or tab to the workspace.
 use super::{
-    Action, App, CCursor, CCursorRange, Document, Page, RichText, heading_key, pane_id,
-    reading_column, shortcuts, theme,
+    Action, App, CCursor, CCursorRange, Document, Page, RichText, heading_key, pane_id, shortcuts,
+    theme,
 };
 use eframe::egui;
 use std::{collections::HashSet, sync::OnceLock};
@@ -66,7 +66,6 @@ impl App {
         self.open_note_in_folder(0, folder);
         self.editor.title = title;
         self.editor.content = SOURCE.into();
-        self.reader.templates = false;
         self.focus_title = false;
         // Start at the example the user is viewing, even with Unicode above it.
         let mut state = egui::text_edit::TextEditState::default();
@@ -115,7 +114,7 @@ impl App {
                         self.open_palette(true);
                     }
                     if ui.button("Templates").clicked() {
-                        self.reader.templates = true;
+                        self.page = Page::Templates;
                     }
                     if self
                         .workspace
@@ -151,17 +150,16 @@ impl App {
         if std::mem::take(&mut self.reader.tour.top) {
             area = area.vertical_scroll_offset(0.);
         }
-        let scroll = area.show(ui, |ui| {
-            egui::Frame::new()
-                .inner_margin(egui::Margin {
-                    left: 20,
-                    right: 38,
-                    ..Default::default()
-                })
-                .show(ui, |ui| {
-                    reading_column(ui, |ui| tops = self.tour_body(ui, doc))
-                });
-        });
+        let style = self.reader.style;
+        let pattern = self.reader.paper;
+        let scroll = crate::paper::page(
+            ui,
+            &style,
+            Some(pattern),
+            pattern == crate::paper::Pattern::Cornell || doc.has_side_notes(),
+            area,
+            |ui| tops = self.tour_body(ui, doc),
+        );
         let outline = self.outline_rail(
             ui.ctx(),
             doc,
@@ -171,6 +169,7 @@ impl App {
                 view: scroll.inner_rect,
                 title: TITLE,
                 tabs: false,
+                paper: style.sheet,
             },
         );
         self.reader.tour.section = tops
@@ -214,16 +213,22 @@ impl App {
                     .on_hover_text(shortcuts::hint(ui.ctx(), Action::Handwriting))
                     .clicked()
                 {
-                    self.handwriting.open = true;
+                    self.page = Page::Handwriting;
                 }
             });
         }
         ui.add_space(16.);
         let jump = self.reader.tour.jump.take();
         let plain = self.reader.plain_headings;
+        let caps = crate::document::RenderCapabilities {
+            style: self.reader.style,
+            cue: self.reader.paper == crate::paper::Pattern::Cornell,
+            ..Default::default()
+        };
         let collapsed = &mut self.reader.tour.collapsed;
-        let (target, tops) =
-            crate::document::heading_positions(|| doc.show(ui, collapsed, jump, true, !plain));
+        let (target, tops) = crate::document::heading_positions(|| {
+            doc.show_with_circuit(ui, collapsed, jump, true, !plain, caps, None)
+        });
         if let Some(section) = target.as_deref().and_then(|s| s.strip_prefix('#')) {
             let key = heading_key(section);
             self.reader.tour.jump = doc

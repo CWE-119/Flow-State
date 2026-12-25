@@ -253,7 +253,9 @@ impl App {
                     .small()
                     .weak(),
                 );
-                if coach.custom_window && ui.small_button("Use recommended").clicked() {
+                if coach.custom_window
+                    && crate::widgets::small_button(ui, "Use recommended").clicked()
+                {
                     coach.custom_window = false;
                 }
             }
@@ -569,10 +571,12 @@ impl App {
                 ui.label(RichText::new("Coach").strong());
                 if advice.running {
                     ui.spinner();
-                    if ui.small_button("Stop").clicked() {
+                    if crate::widgets::small_button(ui, "Stop").clicked() {
                         self.learning.coach.cancel.cancel();
                     }
-                } else if !advice.text.is_empty() && ui.small_button("Copy").clicked() {
+                } else if !advice.text.is_empty()
+                    && crate::widgets::small_button(ui, "Copy").clicked()
+                {
                     ui.ctx().copy_text(advice.text.clone());
                 }
             });

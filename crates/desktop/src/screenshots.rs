@@ -16,8 +16,14 @@ use std::{
 };
 
 fn harness(path: PathBuf, size: egui::Vec2) -> Harness<'static, App> {
+    harness_at(path, size, 0.25)
+}
+
+/// `pace` is how much time passes with each frame, in seconds.
+fn harness_at(path: PathBuf, size: egui::Vec2, pace: f32) -> Harness<'static, App> {
     let mut harness = Harness::builder()
         .with_size(size)
+        .with_step_dt(pace)
         .with_theme(egui::Theme::Light)
         .wgpu()
         .build_eframe(|cc| App::new(cc, path));
@@ -44,6 +50,17 @@ fn capture(harness: &mut Harness<'_, App>, directory: &std::path::Path, name: &s
     image
         .save(directory.join(format!("{name}.png")))
         .expect("write screenshot");
+}
+
+/// Both window sizes, or the one `FLOWSTATE_SCREENSHOT_SIZE` (`wide` or `narrow`) asks for, so
+/// that two processes can share the work.
+fn sizes(wide: egui::Vec2, narrow: egui::Vec2) -> Vec<(&'static str, egui::Vec2)> {
+    let only = std::env::var("FLOWSTATE_SCREENSHOT_SIZE").unwrap_or_default();
+    [("", "wide", wide), ("-narrow", "narrow", narrow)]
+        .into_iter()
+        .filter(|(_, name, _)| only.is_empty() || only == *name)
+        .map(|(suffix, _, size)| (suffix, size))
+        .collect()
 }
 
 /// Fills a new database with a small, representative workspace.
@@ -206,10 +223,7 @@ fn capture_pages() {
     std::fs::create_dir_all(&directory).unwrap();
     let note = std::env::var("FLOWSTATE_SCREENSHOT_NOTE").ok();
 
-    for (suffix, size) in [
-        ("", egui::vec2(1280., 880.)),
-        ("-narrow", egui::vec2(520., 880.)),
-    ] {
+    for (suffix, size) in sizes(egui::vec2(1280., 880.), egui::vec2(520., 880.)) {
         let mut harness = harness(path.clone(), size);
         for (page, name) in [
             (Page::Home, "home"),
@@ -222,6 +236,11 @@ fn capture_pages() {
             (Page::Canvas, "canvas"),
             (Page::Sharing, "sharing"),
             (Page::Settings, "settings"),
+            (Page::Handwriting, "handwriting"),
+            (Page::Templates, "templates"),
+            (Page::Glossary, "glossary"),
+            (Page::Trash, "trash"),
+            (Page::Help, "help"),
         ] {
             harness.state_mut().page = page;
             capture(&mut harness, &directory, &format!("{name}{suffix}"));
@@ -254,9 +273,6 @@ fn capture_pages() {
         }
         capture(&mut harness, &directory, &format!("coach{suffix}"));
         harness.state_mut().learning.tab = 0;
-        harness.state_mut().handwriting.open = true;
-        capture(&mut harness, &directory, &format!("handwriting{suffix}"));
-        harness.state_mut().handwriting.open = false;
         let id = {
             let app = harness.state();
             note.as_deref()
@@ -403,6 +419,14 @@ fn capture_pages() {
                 ("Timing diagrams and registers", "tour-wavedrom"),
                 ("Flowcharts, sequences and charts", "tour-mermaid"),
                 ("CAD parts", "tour-cad"),
+                ("Symbols", "tour-symbols"),
+                ("Graph an equation", "tour-equation"),
+                ("Pieces and limits", "tour-pieces"),
+                ("Measurements and best fits", "tour-fit"),
+                ("Complex numbers", "tour-complex"),
+                ("Matrices", "tour-matrix"),
+                ("Heights, slopes and flow", "tour-contours"),
+                ("Geometry & force diagrams", "tour-geometry"),
             ] {
                 harness.state_mut().open_editor_tour(Some(section));
                 for _ in 0..4 {
@@ -417,5 +441,432 @@ fn capture_pages() {
                 capture(&mut harness, &directory, "tour-edit-wide");
             }
         }
+    }
+}
+
+/// The note page in each preset, its design menu and the plain editor, from a fresh demo
+/// workspace.
+#[test]
+#[ignore = "writes screenshots; run explicitly with FLOWSTATE_SCREENSHOT_DIR"]
+fn capture_note_design() {
+    let directory =
+        PathBuf::from(std::env::var("FLOWSTATE_SCREENSHOT_DIR").expect("output directory"));
+    std::fs::create_dir_all(&directory).unwrap();
+    for (suffix, size) in sizes(egui::vec2(1400., 1000.), egui::vec2(520., 900.)) {
+        let path = directory.join(format!("note-design{suffix}.db"));
+        if !path.exists() {
+            seed_demo(&path);
+            flowstate_storage::Store::open(&path)
+                .unwrap()
+                .save_note(&flowstate_domain::Note {
+                    title: "Node voltages".into(),
+                    content: include_str!("../assets/note-showcase.md").into(),
+                    tags: "circuits".into(),
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+        let mut harness = harness(path, size);
+        let id = harness
+            .state()
+            .workspace
+            .notes
+            .iter()
+            .find(|note| note.title == "Node voltages")
+            .map(|note| note.id)
+            .unwrap();
+        let app = harness.state_mut();
+        app.page = Page::Notes;
+        app.open_note(id);
+        for name in [
+            "Flow",
+            "Manuscript",
+            "Exercise book",
+            "Lab book",
+            "Cornell",
+            "Blueprint",
+            "Chalkboard",
+            "Terminal",
+        ] {
+            harness.state_mut().apply_note_preset(name);
+            let file = name.to_lowercase().replace(' ', "-");
+            capture(&mut harness, &directory, &format!("design-{file}{suffix}"));
+            if name != "Manuscript" {
+                continue;
+            }
+            harness.state_mut().reader.design_open = true;
+            capture(&mut harness, &directory, &format!("design-menu{suffix}"));
+            harness.state_mut().reader.design_open = false;
+            for (heading, file) in [(1, "queries"), (3, "end")] {
+                let block = harness
+                    .state_mut()
+                    .note_document()
+                    .headings()
+                    .nth(heading)
+                    .map(|(block, _, _)| block);
+                harness.state_mut().reader.jump = block;
+                capture(&mut harness, &directory, &format!("design-{file}{suffix}"));
+            }
+            harness.state_mut().start_editing();
+            capture(&mut harness, &directory, &format!("design-edit{suffix}"));
+            harness.state_mut().toggle_note_editing();
+            harness.state_mut().open_page_settings();
+            capture(
+                &mut harness,
+                &directory,
+                &format!("design-settings{suffix}"),
+            );
+            harness.state_mut().page = Page::Notes;
+        }
+        harness.state_mut().apply_note_preset("Flow");
+        harness.step();
+    }
+}
+
+/// Graphs in a note, on light and on dark paper, and the graph an equation opens.
+#[test]
+#[ignore = "writes screenshots; run explicitly with FLOWSTATE_SCREENSHOT_DIR"]
+fn capture_plots() {
+    use egui_kittest::kittest::Queryable as _;
+    let directory =
+        PathBuf::from(std::env::var("FLOWSTATE_SCREENSHOT_DIR").expect("output directory"));
+    std::fs::create_dir_all(&directory).unwrap();
+    let notes = [
+        (
+            "Charging curve",
+            "A capacitor charges through a resistor.\n\n$$v = V (1 - e^{-t/(R C)})$$\n\nThe time constant sets the pace.\n",
+        ),
+        (
+            "Curves",
+            "```plot\na = 1 from 0 to 3\ny = sin(a*x)\ny = x^2/8 - 1\ny = cos(x)/2\nx from -6 to 6\n```\n\n```plot\nx^2 + y^2 = 9\ny > x\n```\n",
+        ),
+        (
+            "Space",
+            "```plot\nz = sin(x)*cos(y)\n```\n\n```plot\ndy/dx = x - y\ny(0) = 1\nx from -3 to 3\n```\n",
+        ),
+    ];
+    for (suffix, size) in sizes(egui::vec2(1400., 1000.), egui::vec2(520., 900.)) {
+        let path = directory.join(format!("plots{suffix}.db"));
+        if !path.exists() {
+            let mut store = flowstate_storage::Store::open(&path).unwrap();
+            for (title, content) in notes {
+                store
+                    .save_note(&flowstate_domain::Note {
+                        title: title.into(),
+                        content: content.into(),
+                        ..Default::default()
+                    })
+                    .unwrap();
+            }
+        }
+        let mut harness = harness(path, size);
+        for (title, _) in notes {
+            let app = harness.state_mut();
+            let found = app.workspace.notes.iter().find(|note| note.title == title);
+            let id = found.unwrap().id;
+            app.page = Page::Notes;
+            app.open_note(id);
+            for preset in ["Flow", "Chalkboard"] {
+                harness.state_mut().apply_note_preset(preset);
+                harness.run_steps(3);
+                if title == "Charging curve"
+                    && let Some(link) = harness.query_by_label("Visualize")
+                {
+                    link.click();
+                }
+                let file = format!("{title}-{preset}").to_lowercase().replace(' ', "-");
+                capture(&mut harness, &directory, &format!("plot-{file}{suffix}"));
+            }
+        }
+    }
+}
+
+/// Single-line letters as a pen would write them, in a box one unit wide and high.
+fn letter(letter: char) -> &'static [&'static [(f32, f32)]] {
+    match letter {
+        'a' => &[&[
+            (0.75, 0.48),
+            (0.4, 0.4),
+            (0.12, 0.7),
+            (0.35, 1.0),
+            (0.72, 0.8),
+            (0.75, 0.45),
+            (0.78, 0.9),
+            (0.95, 1.0),
+        ]],
+        'c' => &[&[
+            (0.85, 0.5),
+            (0.5, 0.38),
+            (0.15, 0.6),
+            (0.2, 0.9),
+            (0.55, 1.0),
+            (0.9, 0.85),
+        ]],
+        'e' => &[&[
+            (0.15, 0.7),
+            (0.78, 0.66),
+            (0.7, 0.42),
+            (0.35, 0.4),
+            (0.12, 0.7),
+            (0.35, 1.0),
+            (0.85, 0.88),
+        ]],
+        'h' => &[
+            &[(0.12, 0.0), (0.1, 1.0)],
+            &[(0.1, 0.66), (0.42, 0.42), (0.7, 0.54), (0.76, 1.0)],
+        ],
+        'k' => &[
+            &[(0.12, 0.0), (0.1, 1.0)],
+            &[(0.75, 0.42), (0.14, 0.75)],
+            &[(0.3, 0.66), (0.82, 1.0)],
+        ],
+        'm' => &[&[
+            (0.05, 0.44),
+            (0.08, 1.0),
+            (0.1, 0.6),
+            (0.3, 0.42),
+            (0.44, 0.58),
+            (0.46, 1.0),
+            (0.48, 0.6),
+            (0.7, 0.42),
+            (0.84, 0.58),
+            (0.9, 1.0),
+        ]],
+        'o' => &[&[
+            (0.5, 0.4),
+            (0.15, 0.6),
+            (0.2, 0.92),
+            (0.55, 1.0),
+            (0.85, 0.75),
+            (0.7, 0.45),
+            (0.46, 0.4),
+        ]],
+        'r' => &[&[
+            (0.14, 0.42),
+            (0.18, 1.0),
+            (0.2, 0.64),
+            (0.45, 0.42),
+            (0.72, 0.46),
+        ]],
+        's' => &[&[
+            (0.75, 0.46),
+            (0.4, 0.4),
+            (0.22, 0.56),
+            (0.5, 0.7),
+            (0.74, 0.86),
+            (0.45, 1.0),
+            (0.14, 0.92),
+        ]],
+        't' => &[
+            &[(0.42, 0.08), (0.4, 0.85), (0.62, 1.0), (0.82, 0.92)],
+            &[(0.12, 0.4), (0.76, 0.38)],
+        ],
+        'u' => &[&[
+            (0.12, 0.42),
+            (0.16, 0.86),
+            (0.42, 1.0),
+            (0.7, 0.8),
+            (0.74, 0.42),
+            (0.76, 0.86),
+            (0.92, 1.0),
+        ]],
+        'A' => &[
+            &[(0.02, 1.0), (0.46, 0.0), (0.9, 1.0)],
+            &[(0.2, 0.66), (0.74, 0.64)],
+        ],
+        'I' => &[
+            &[(0.5, 0.0), (0.48, 1.0)],
+            &[(0.24, 0.0), (0.76, 0.0)],
+            &[(0.22, 1.0), (0.76, 1.0)],
+        ],
+        'R' => &[&[
+            (0.14, 1.0),
+            (0.12, 0.02),
+            (0.6, 0.02),
+            (0.78, 0.26),
+            (0.5, 0.5),
+            (0.18, 0.52),
+            (0.84, 1.0),
+        ]],
+        'V' => &[&[(0.04, 0.02), (0.44, 1.0), (0.9, 0.0)]],
+        '1' => &[&[(0.24, 0.22), (0.5, 0.0), (0.5, 1.0)]],
+        '2' => &[&[
+            (0.16, 0.26),
+            (0.42, 0.0),
+            (0.76, 0.24),
+            (0.52, 0.62),
+            (0.12, 1.0),
+            (0.86, 0.96),
+        ]],
+        '3' => &[&[
+            (0.18, 0.1),
+            (0.55, 0.0),
+            (0.74, 0.24),
+            (0.4, 0.46),
+            (0.78, 0.7),
+            (0.5, 1.0),
+            (0.12, 0.9),
+        ]],
+        '6' => &[&[
+            (0.7, 0.02),
+            (0.26, 0.4),
+            (0.18, 0.8),
+            (0.5, 1.0),
+            (0.78, 0.76),
+            (0.5, 0.54),
+            (0.22, 0.72),
+        ]],
+        '=' => &[&[(0.1, 0.46), (0.86, 0.43)], &[(0.12, 0.74), (0.86, 0.71)]],
+        '+' => &[&[(0.1, 0.58), (0.86, 0.56)], &[(0.48, 0.22), (0.48, 0.94)]],
+        '!' => &[&[(0.42, 0.0), (0.38, 0.7)], &[(0.36, 0.96), (0.4, 1.0)]],
+        _ => &[],
+    }
+}
+
+/// Moves the pointer along `path` with the button held.
+fn pull(harness: &mut Harness<'_, App>, path: &[egui::Pos2], hold: usize) {
+    let press = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    harness.event(egui::Event::PointerMoved(path[0]));
+    harness.step();
+    harness.event(press(path[0], true));
+    harness.step();
+    for side in path.windows(2) {
+        let steps = (side[0].distance(side[1]) / 7.).ceil().max(1.);
+        for step in 1..=steps as u16 {
+            let at = side[0].lerp(side[1], f32::from(step) / steps);
+            harness.event(egui::Event::PointerMoved(at));
+            harness.step();
+        }
+    }
+    for _ in 0..hold {
+        harness.step();
+    }
+    harness.event(press(path[path.len() - 1], false));
+    harness.step();
+}
+
+fn write(harness: &mut Harness<'_, App>, mut at: egui::Pos2, size: f32, text: &str) {
+    for character in text.chars() {
+        for stroke in letter(character) {
+            let path: Vec<_> = stroke
+                .iter()
+                .map(|(x, y)| at + egui::vec2(x * 0.62, *y) * size)
+                .collect();
+            pull(harness, &path, 0);
+        }
+        at.x += size * if character == ' ' { 0.42 } else { 0.72 };
+    }
+}
+
+/// Draws on a note with the real tools and captures the page and the tools' menus.
+#[test]
+#[ignore = "captures handwriting on a note for visual review"]
+fn capture_ink() {
+    let directory =
+        PathBuf::from(std::env::var("FLOWSTATE_SCREENSHOT_DIR").expect("output directory"));
+    std::fs::create_dir_all(&directory).unwrap();
+    for (suffix, size) in sizes(egui::vec2(1400., 1000.), egui::vec2(520., 900.)) {
+        let path = directory.join(format!("ink{suffix}.db"));
+        if !path.exists() {
+            seed_demo(&path);
+            flowstate_storage::Store::open(&path)
+                .unwrap()
+                .save_note(&flowstate_domain::Note {
+                    title: "Node voltages".into(),
+                    content: include_str!("../assets/note-showcase.md").into(),
+                    tags: "circuits".into(),
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+        let mut harness = harness_at(path, size, 1. / 60.);
+        let id = harness
+            .state()
+            .workspace
+            .notes
+            .iter()
+            .find(|note| note.title == "Node voltages")
+            .map(|note| note.id)
+            .unwrap();
+        harness.state_mut().page = Page::Notes;
+        harness.state_mut().open_note(id);
+        harness.state_mut().apply_note_preset("Manuscript");
+        capture(&mut harness, &directory, &format!("ink-before{suffix}"));
+        harness.state_mut().toggle_annotating();
+        for _ in 0..4 {
+            harness.step();
+        }
+        let key = |harness: &mut Harness<'_, App>, key| {
+            harness.key_press(key);
+            harness.step();
+            harness.step();
+        };
+        // Where things are on the page in this window.
+        let wide = suffix.is_empty();
+        let (writing, arrow, marker, ring, sticky) = if wide {
+            (
+                egui::pos2(1110., 326.),
+                egui::pos2(1050., 384.),
+                [egui::pos2(596., 688.), egui::pos2(712., 688.)],
+                egui::pos2(803., 438.),
+                egui::pos2(1122., 612.),
+            )
+        } else {
+            (
+                egui::pos2(320., 262.),
+                egui::pos2(230., 270.),
+                [egui::pos2(34., 736.), egui::pos2(150., 736.)],
+                egui::pos2(175., 405.),
+                egui::pos2(300., 760.),
+            )
+        };
+        write(&mut harness, writing, 26., "R1 + R2");
+        write(&mut harness, writing + egui::vec2(0., 36.), 26., "= 3 mA!");
+        key(&mut harness, egui::Key::A);
+        let tail = writing + egui::vec2(-8., 30.);
+        pull(&mut harness, &[tail, tail.lerp(arrow, 0.5), arrow], 0);
+        key(&mut harness, egui::Key::H);
+        pull(&mut harness, &marker, 40);
+        key(&mut harness, egui::Key::P);
+        if !wide {
+            harness.get_by_label("Options of this tool").click();
+            for _ in 0..6 {
+                harness.step();
+            }
+        }
+        harness.get_by_label("Red").click();
+        harness.step();
+        harness.step();
+        let ring: Vec<_> = (0..=30_u8)
+            .map(|step| {
+                let turn = std::f32::consts::TAU * f32::from(step) / 29. - 2.;
+                ring + egui::vec2(34., 18.) * egui::Vec2::angled(turn)
+            })
+            .collect();
+        pull(&mut harness, &ring, 0);
+        key(&mut harness, egui::Key::N);
+        pull(&mut harness, &[sticky], 0);
+        harness.event(egui::Event::Text(
+            "Ask on Monday: why does the current split like this?".into(),
+        ));
+        harness.step();
+        key(&mut harness, egui::Key::Escape);
+        key(&mut harness, egui::Key::P);
+        capture(&mut harness, &directory, &format!("ink{suffix}"));
+        key(&mut harness, egui::Key::V);
+        pull(&mut harness, &[ring[4]], 0);
+        capture(&mut harness, &directory, &format!("ink-select{suffix}"));
+        key(&mut harness, egui::Key::P);
+        harness.get_by_label("Pen (P)").click();
+        capture(&mut harness, &directory, &format!("ink-options{suffix}"));
+        harness.get_by_label("Pen (P)").click();
+        harness.step();
+        key(&mut harness, egui::Key::Escape);
+        capture(&mut harness, &directory, &format!("ink-read{suffix}"));
     }
 }

@@ -100,7 +100,11 @@ pub fn fence_environments_with_map(markdown: &str) -> (Cow<'_, str>, Option<Vec<
 
 /// The LaTeX for a circuit block: the source itself when it already has the environment.
 pub fn latex_environment(source: &str) -> String {
-    let source = source.trim();
+    // Of a whole document, only the page itself fits into another one.
+    let page = source
+        .split_once("\\begin{document}")
+        .map(|(_, page)| page.split("\\end{document}").next().unwrap_or(page));
+    let source = page.unwrap_or(source).trim();
     if source.contains("\\begin{circuitikz}") {
         format!("{source}\n")
     } else {
@@ -116,13 +120,51 @@ enum Fill {
     None,
     Ink,
     Paper,
+    Tint(Tint),
+}
+
+/// Black and white mean ink and paper, so that a drawing suits dark pages as well.
+#[derive(Clone, Copy, PartialEq)]
+enum Hue {
+    Ink,
+    Paper,
+    Rgb([u8; 3]),
+}
+
+/// A colour mix such as `gray!20` (into paper) or `red!50!blue`.
+#[derive(Clone, Copy, PartialEq)]
+struct Tint {
+    of: Hue,
+    into: Hue,
+    share: f32,
+}
+impl Tint {
+    const INK: Tint = Tint {
+        of: Hue::Ink,
+        into: Hue::Paper,
+        share: 1.,
+    };
+    fn rgb(self, ink: [u8; 3], paper: [u8; 3]) -> [u8; 3] {
+        let plain = |hue| match hue {
+            Hue::Ink => ink,
+            Hue::Paper => paper,
+            Hue::Rgb(rgb) => rgb,
+        };
+        let (of, into) = (plain(self.of), plain(self.into));
+        std::array::from_fn(|i| {
+            (f32::from(of[i]) * self.share + f32::from(into[i]) * (1. - self.share)).round() as u8
+        })
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
 struct Pencil {
-    color: Option<[u8; 3]>,
+    color: Option<Tint>,
     width: f32,
     dash: Option<f32>,
+    fill: Option<Tint>,
+    /// Whether outlines show; `\fill` only fills.
+    stroke: bool,
 }
 impl Default for Pencil {
     fn default() -> Self {
@@ -130,6 +172,8 @@ impl Default for Pencil {
             color: None,
             width: STROKE,
             dash: None,
+            fill: None,
+            stroke: true,
         }
     }
 }
@@ -191,6 +235,138 @@ impl Frame {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Align {
+    Left,
+    Center,
+    Right,
+}
+
+/// How a node's words look: `font=\ttfamily\small`, `text=red`, `align=left`.
+#[derive(Clone)]
+struct TextStyle {
+    /// The LaTeX command that sets words in the right face.
+    family: &'static str,
+    size: f32,
+    color: Option<Tint>,
+    align: Align,
+}
+impl Default for TextStyle {
+    fn default() -> Self {
+        Self {
+            family: "text",
+            size: 1.,
+            color: None,
+            align: Align::Center,
+        }
+    }
+}
+impl TextStyle {
+    /// Applies the font commands `text` starts with and returns the rest.
+    fn commands<'a>(&mut self, mut text: &'a str) -> &'a str {
+        loop {
+            text = text.trim_start();
+            let Some(rest) = text.strip_prefix('\\') else {
+                return text;
+            };
+            let end = rest
+                .find(|c: char| !c.is_ascii_alphabetic())
+                .unwrap_or(rest.len());
+            match &rest[..end] {
+                "ttfamily" | "tt" => self.family = "texttt",
+                "sffamily" | "sf" => self.family = "textsf",
+                "bfseries" | "bf" => self.family = "textbf",
+                "itshape" | "it" | "slshape" => self.family = "textit",
+                "rmfamily" | "normalfont" | "mdseries" => self.family = "text",
+                "tiny" => self.size = 0.5,
+                "scriptsize" => self.size = 0.7,
+                "footnotesize" => self.size = 0.8,
+                "small" => self.size = 0.9,
+                "normalsize" => self.size = 1.,
+                "large" => self.size = 1.2,
+                "Large" => self.size = 1.44,
+                "LARGE" => self.size = 1.73,
+                "huge" | "Huge" => self.size = 2.07,
+                "centering" => self.align = Align::Center,
+                "raggedright" => self.align = Align::Left,
+                "raggedleft" => self.align = Align::Right,
+                _ => return text,
+            }
+            text = &rest[end..];
+        }
+    }
+}
+
+/// The lines of a node's text, which `\\` ends.
+fn lines(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let (mut depth, mut start) = (0, 0);
+    let mut chars = text.char_indices().peekable();
+    // A line break inside an environment belongs to the environment.
+    if text.contains("\\begin{") {
+        return vec![text.trim()];
+    }
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            '\\' => {
+                if let Some((_, next)) = chars.next()
+                    && next == '\\'
+                    && depth == 0
+                {
+                    out.push(text[start..i].trim());
+                    start = i + 2;
+                    // `\\[2pt]` asks for more room; the usual spacing has to do.
+                    if text[start..].starts_with('[')
+                        && let Some(end) = text[start..].find(']')
+                    {
+                        start += end + 1;
+                        while chars.peek().is_some_and(|(at, _)| *at < start) {
+                            chars.next();
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let last = text[start..].trim();
+    if !last.is_empty() || out.is_empty() {
+        out.push(last);
+    }
+    out
+}
+
+/// The room `\hspace*{2em}`, `\quad` or `~` leaves before a line, and the rest of it.
+fn leading_space(mut text: &str) -> (f32, &str) {
+    let mut room = 0.;
+    loop {
+        text = text.trim_start();
+        let em = FONT / UNIT;
+        if let Some(rest) = text
+            .strip_prefix("\\hspace*{")
+            .or_else(|| text.strip_prefix("\\hspace{"))
+            && let Some((width, rest)) = rest.split_once('}')
+        {
+            let em_width = width
+                .trim()
+                .strip_suffix("em")
+                .and_then(|n| n.parse::<f32>().ok());
+            room += em_width.map_or_else(|| number(width).unwrap_or(0.), |n| n * em);
+            text = rest;
+        } else if let Some(rest) = text.strip_prefix("\\qquad") {
+            (room, text) = (room + 2. * em, rest);
+        } else if let Some(rest) = text.strip_prefix("\\quad") {
+            (room, text) = (room + em, rest);
+        } else if let Some(rest) = text.strip_prefix('~') {
+            (room, text) = (room + em * 0.33, rest);
+        } else {
+            return (room, text);
+        }
+    }
+}
+
 struct Canvas {
     shapes: Vec<Shape>,
     labels: Vec<Rendered>,
@@ -217,12 +393,18 @@ impl Canvas {
     }
     /// Renders a label once; LaTeX math goes through the equation renderer.
     fn label(&mut self, text: &str) -> Option<usize> {
-        let tex = label_tex(text)?;
+        self.styled_label(text, &TextStyle::default())
+    }
+    fn styled_label(&mut self, text: &str, style: &TextStyle) -> Option<usize> {
+        let tex = label_tex(text, style.family)?;
         if self.labels.len() >= MAX_LABELS {
             return None;
         }
-        let ink = self.ink;
-        let rendered = crate::math::png(&tex, false, ink, FONT, 4.)
+        let ink = style
+            .color
+            .map_or(self.ink, |tint| tint.rgb(self.ink, self.paper));
+        let font = FONT * style.size;
+        let rendered = crate::math::png(&tex, false, ink, font, 4.)
             .ok()
             .and_then(|png| {
                 let image = image::load_from_memory_with_format(&png, image::ImageFormat::Png)
@@ -238,14 +420,51 @@ impl Canvas {
             })
             .unwrap_or_else(|| {
                 let text = plain_label(text);
-                let width = text.chars().count() as f32 * FONT * 0.56 / UNIT;
+                let width = text.chars().count() as f32 * font * 0.56 / UNIT;
                 Rendered::Text {
                     text,
-                    size: [width, FONT * 1.3 / UNIT],
+                    size: [width, font * 1.3 / UNIT],
                 }
             });
         self.labels.push(rendered);
         Some(self.labels.len() - 1)
+    }
+    /// Lays out the lines of a node's text around the origin, with the size of the whole.
+    fn block(&mut self, text: &str, style: &TextStyle) -> (Vec<(usize, P)>, P) {
+        const LEADING: f32 = FONT * 1.45 / UNIT;
+        let rows = lines(text);
+        let single = rows.len() == 1;
+        let mut placed = Vec::new();
+        let (mut width, mut top) = (0_f32, 0_f32);
+        for row in rows {
+            let mut style = style.clone();
+            let row = style.commands(row);
+            let (indent, row) = leading_space(row);
+            let label = self.styled_label(row, &style);
+            let [w, h] = label.map_or([0., 0.], |label| self.labels[label].size());
+            let tall = if single {
+                h
+            } else {
+                h.max(LEADING * style.size)
+            };
+            if let Some(label) = label {
+                placed.push((label, indent, w, top - tall / 2.));
+            }
+            width = width.max(indent + w);
+            top -= tall;
+        }
+        let placed = placed
+            .into_iter()
+            .map(|(label, indent, w, y)| {
+                let x = match style.align {
+                    Align::Left => -width / 2. + indent + w / 2.,
+                    Align::Center => indent / 2.,
+                    Align::Right => width / 2. - w / 2.,
+                };
+                (label, [x, y - top / 2.])
+            })
+            .collect();
+        (placed, [width, -top])
     }
     fn place(&mut self, label: usize, center: P) {
         self.shapes.push(Shape::Label { center, label });
@@ -342,7 +561,7 @@ impl Pen<'_> {
 
 /// Converts a CircuiTikZ label (`$R_1$`, `10k`, `\SI{4.7}{\kilo\ohm}`) to math for the
 /// equation renderer; plain words become `\text{…}`.
-fn label_tex(text: &str) -> Option<String> {
+fn label_tex(text: &str, family: &str) -> Option<String> {
     let mut text = text.trim();
     while text.len() >= 2 && text.starts_with('{') && text.ends_with('}') {
         text = text[1..text.len() - 1].trim();
@@ -356,7 +575,7 @@ fn label_tex(text: &str) -> Option<String> {
             if text.contains('\\') || text.contains('_') || text.contains('^') {
                 text
             } else {
-                format!("\\text{{{}}}", escape_text(&text))
+                format!("\\{family}{{{}}}", escape_text(&text))
             },
         );
     }
@@ -365,7 +584,7 @@ fn label_tex(text: &str) -> Option<String> {
         if index % 2 == 1 {
             out.push_str(part);
         } else if !part.is_empty() {
-            let _ = write!(out, "\\text{{{}}}", escape_text(part));
+            let _ = write!(out, "\\{family}{{{}}}", escape_text(part));
         }
     }
     (!out.trim().is_empty()).then_some(out)
@@ -1067,7 +1286,7 @@ fn node_kind(name: &str) -> Option<Node> {
 /// Besides the node's own anchors this answers `center`, `north`, `south`, `east` and
 /// `west`. `None` when the node or anchor is unknown.
 pub(crate) fn node_anchor(kind: &str, anchor: &str) -> Option<P> {
-    let (anchors, [low, high]) = node_anchors(node_kind(kind)?);
+    let (anchors, [low, high]) = node_anchors(node_kind(kind)?, 2);
     if let Some((_, point)) = anchors.iter().find(|(name, _)| *name == anchor) {
         return Some(*point);
     }
@@ -1082,8 +1301,18 @@ pub(crate) fn node_anchor(kind: &str, anchor: &str) -> Option<P> {
     })
 }
 
+/// The pins of a gate with `number inputs=…`.
+const INPUTS: [&str; 16] = [
+    "in 1", "in 2", "in 3", "in 4", "in 5", "in 6", "in 7", "in 8", "in 9", "in 10", "in 11",
+    "in 12", "in 13", "in 14", "in 15", "in 16",
+];
+
+fn input_height(index: usize, inputs: usize) -> f32 {
+    0.4 * (1. - (2 * index + 1) as f32 / inputs as f32)
+}
+
 /// Named connection points in the node's own frame, plus its bounding box.
-fn node_anchors(node: Node) -> (Vec<(&'static str, P)>, [P; 2]) {
+fn node_anchors(node: Node, inputs: usize) -> (Vec<(&'static str, P)>, [P; 2]) {
     use Node::*;
     match node {
         OpAmp => (
@@ -1139,11 +1368,13 @@ fn node_anchors(node: Node) -> (Vec<(&'static str, P)>, [P; 2]) {
             [[-0.8, -0.35], [0.8, 0.35]],
         ),
         Gate(_) => (
-            vec![
-                ("in 1", [-0.8, 0.2]),
-                ("in 2", [-0.8, -0.2]),
-                ("out", [0.8, 0.]),
-            ],
+            INPUTS
+                .iter()
+                .take(inputs)
+                .enumerate()
+                .map(|(index, name)| (*name, [-0.8, input_height(index, inputs)]))
+                .chain([("out", [0.8, 0.])])
+                .collect(),
             [[-0.8, -0.4], [0.8, 0.4]],
         ),
         Ground | SignalGround | ReferenceGround | ProtectiveGround | ChassisGround
@@ -1156,7 +1387,7 @@ fn node_anchors(node: Node) -> (Vec<(&'static str, P)>, [P; 2]) {
     }
 }
 
-fn draw_node(pen: &mut Pen, node: Node) {
+fn draw_node(pen: &mut Pen, node: Node, inputs: usize) {
     use Node::*;
     let ground_lines = |pen: &mut Pen| {
         pen.line(&[[0., 0.], [0., -0.2]]);
@@ -1239,11 +1470,11 @@ fn draw_node(pen: &mut Pen, node: Node) {
                 pen.head([-0.25, 0.25], [0., 0.25], 0.12);
             }
         }
-        Gate(gate) => draw_gate(pen, gate),
+        Gate(gate) => draw_gate(pen, gate, inputs),
     }
 }
 
-fn draw_gate(pen: &mut Pen, gate: Gate) {
+fn draw_gate(pen: &mut Pen, gate: Gate, inputs: usize) {
     let bubble = matches!(gate, Gate::Nand | Gate::Nor | Gate::Xnor | Gate::Not);
     let tip = match gate {
         Gate::Not | Gate::Buffer => {
@@ -1279,13 +1510,16 @@ fn draw_gate(pen: &mut Pen, gate: Gate) {
         }
     };
     if !matches!(gate, Gate::Not | Gate::Buffer) {
-        let x = if matches!(gate, Gate::And | Gate::Nand) {
-            -0.5
-        } else {
-            -0.42
-        };
-        pen.line(&[[-0.8, 0.2], [x, 0.2]]);
-        pen.line(&[[-0.8, -0.2], [x, -0.2]]);
+        for index in 0..inputs {
+            let y = input_height(index, inputs);
+            let x = if matches!(gate, Gate::And | Gate::Nand) {
+                -0.5
+            } else {
+                // Up to the curved back.
+                -0.5 + 0.12 * (1. - (y / 0.4).powi(2))
+            };
+            pen.line(&[[-0.8, y], [x, y]]);
+        }
     }
     let start = if bubble {
         pen.circle([tip + 0.06, 0.], 0.06, Fill::Paper);
@@ -1605,28 +1839,219 @@ struct NodeSpec {
     text: String,
 }
 
+/// The box around a node's text.
+struct TextShape<'a> {
+    anchor: Option<&'a str>,
+    boxed: bool,
+    round: bool,
+    least: P,
+    pad: f32,
+    pencil: Pencil,
+}
+
+/// A length whose bare number counts points, as in `xshift=10`.
+fn length_in(text: &str) -> Result<f32> {
+    let text = text.trim();
+    match text.parse::<f32>() {
+        Ok(points) => Ok(points * 2.54 / 72.27),
+        Err(_) => number(text),
+    }
+}
+
+/// The points after the first of a cubic curve.
+fn bezier([a, b, c, d]: [P; 4]) -> Vec<P> {
+    (1..=24)
+        .map(|i| {
+            let t = i as f32 / 24.;
+            let (ab, bc, cd) = (lerp(a, b, t), lerp(b, c, t), lerp(c, d, t));
+            lerp(lerp(ab, bc, t), lerp(bc, cd, t), t)
+        })
+        .collect()
+}
+
+/// The points after `from` of `to[bend left]`, `to[out=90, in=180]` or a straight `to`.
+fn bend(from: P, to: P, opts: &[(String, Option<String>)]) -> Vec<P> {
+    let along = sub(to, from);
+    let heading = along[1].atan2(along[0]).to_degrees();
+    let (mut out, mut into) = (None, None);
+    let mut loose = 1.;
+    for (key, value) in opts {
+        let given = value.as_deref().and_then(|v| number(v).ok());
+        match key.as_str() {
+            "bend left" | "bend right" => {
+                let sign = if key == "bend left" { 1. } else { -1. };
+                let angle = sign * given.unwrap_or(30.);
+                out = Some(heading + angle);
+                into = Some(heading + 180. - angle);
+            }
+            "out" => out = given,
+            "in" => into = given,
+            "looseness" => loose = given.unwrap_or(1.),
+            _ => {}
+        }
+    }
+    if out.is_none() && into.is_none() {
+        return vec![to];
+    }
+    let reach = length(along) * 0.3915 * loose;
+    let toward = |angle: f32| {
+        let a = angle.to_radians();
+        [reach * a.cos(), reach * a.sin()]
+    };
+    bezier([
+        from,
+        add(from, toward(out.unwrap_or(heading))),
+        add(to, toward(into.unwrap_or(heading + 180.))),
+        to,
+    ])
+}
+
+/// `text` with `value` for every `\name` that isn't the start of a longer command.
+fn replace_command(text: &str, name: &str, value: &str) -> String {
+    let command = format!("\\{name}");
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(&command) {
+        let after = &rest[at + command.len()..];
+        out.push_str(&rest[..at]);
+        if after.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            out.push_str(&command);
+        } else {
+            out.push_str(value);
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+/// What the variables of a loop stand for in one round.
+type Round = Vec<(String, String)>;
+
+/// Reads `\x/\y [count=\i] in {0,1,...,5} {…}` or a single statement as the body.
+fn read_loop(lexer: &mut Lexer) -> Result<(Vec<Round>, String)> {
+    let mut names = Vec::new();
+    let mut count = None;
+    while !lexer.keyword("in") {
+        match lexer.peek().context("A loop needs `in`")? {
+            '\\' => {
+                lexer.index += 1;
+                names.push(lexer.word());
+            }
+            '[' => {
+                for (key, value) in options(&lexer.group('[', ']')?) {
+                    if key == "count" {
+                        count = value.map(|v| v.trim_start_matches('\\').to_owned());
+                    }
+                }
+            }
+            _ => lexer.index += 1,
+        }
+    }
+    let list = lexer.group('{', '}')?;
+    lexer.space();
+    let body = if lexer.peek() == Some('{') {
+        lexer.group('{', '}')?
+    } else {
+        let start = lexer.index;
+        lexer.skip_statement();
+        lexer.chars[start..lexer.index].iter().collect()
+    };
+    let items: Vec<String> = options(&list)
+        .into_iter()
+        .map(|(key, value)| value.map_or(key.clone(), |value| format!("{key}={value}")))
+        .collect();
+    let mut values: Vec<String> = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        if item != "..." {
+            values.push(item.clone());
+            continue;
+        }
+        let end = items.get(index + 1).context("`...` needs an end")?;
+        let end = number(end)?;
+        let last = number(values.last().context("`...` needs a start")?)?;
+        let step = match values.len() {
+            0 | 1 => (end - last).signum(),
+            n => last - number(&values[n - 2])?,
+        };
+        ensure!(step != 0., "`...` needs a step");
+        let mut round = 1;
+        // The end itself comes from the list.
+        while (last + step * round as f32 - end) * step.signum() < -1e-3 * step.abs() {
+            ensure!(round <= 2000, "The loop is too long to preview");
+            let value = last + step * round as f32;
+            values.push(format!("{}", (value * 1e4).round() / 1e4));
+            round += 1;
+        }
+    }
+    let rounds = values
+        .iter()
+        .enumerate()
+        .map(|(index, value)| {
+            let parts: Vec<&str> = value.split('/').collect();
+            // One name takes the whole item, slashes and all.
+            let value = |i: usize| match names.len() {
+                1 => value.as_str(),
+                _ => parts.get(i).or(parts.last()).copied().unwrap_or_default(),
+            };
+            names
+                .iter()
+                .enumerate()
+                .map(|(i, name)| (name.clone(), value(i).trim().to_owned()))
+                .chain(
+                    count
+                        .iter()
+                        .map(|name| (name.clone(), (index + 1).to_string())),
+                )
+                .collect()
+        })
+        .collect();
+    Ok((rounds, body))
+}
+
 struct Builder {
     canvas: Canvas,
     names: HashMap<String, Named>,
     style: Style,
     drawn: usize,
+    /// How far each open `scope` moves what it holds.
+    shifts: Vec<P>,
+    /// Statements drawn by loops, which have a limit.
+    looped: usize,
 }
 
-fn color(name: &str) -> Option<[u8; 3]> {
-    let name = name.split('!').next().unwrap_or(name).trim();
-    Some(match name {
+fn hue(name: &str) -> Option<Hue> {
+    Some(Hue::Rgb(match name.trim() {
+        "black" => return Some(Hue::Ink),
+        "white" => return Some(Hue::Paper),
         "red" => [214, 54, 54],
         "blue" => [44, 110, 220],
-        "green" => [40, 160, 80],
+        "green" | "lime" => [40, 160, 80],
         "orange" => [232, 135, 30],
         "cyan" => [20, 170, 200],
         "magenta" | "purple" | "violet" => [170, 70, 190],
+        "pink" => [235, 140, 170],
         "brown" => [150, 95, 50],
-        "gray" | "grey" | "lightgray" | "darkgray" => [128, 128, 128],
+        "olive" => [125, 125, 30],
+        "gray" | "grey" => [128, 128, 128],
+        "lightgray" => [190, 190, 190],
+        "darkgray" => [85, 85, 85],
         "teal" => [20, 140, 140],
         "yellow" => [220, 180, 20],
         _ => return None,
-    })
+    }))
+}
+
+/// `red`, `gray!20`, `red!50!blue`.
+fn color(name: &str) -> Option<Tint> {
+    let mut parts = name.trim().trim_matches(['{', '}']).split('!');
+    let of = hue(parts.next()?)?;
+    let share = match parts.next() {
+        Some(percent) => percent.trim().parse::<f32>().ok()?.clamp(0., 100.) / 100.,
+        None => 1.,
+    };
+    let into = parts.next().map_or(Some(Hue::Paper), hue)?;
+    Some(Tint { of, into, share })
 }
 
 fn pencil(options: &[(String, Option<String>)], mut pencil: Pencil) -> Pencil {
@@ -1645,7 +2070,19 @@ fn pencil(options: &[(String, Option<String>)], mut pencil: Pencil) -> Pencil {
             }
             ("dashed", None) => pencil.dash = Some(4.),
             ("dotted", None) => pencil.dash = Some(1.5),
-            ("color" | "draw", Some(v)) => pencil.color = color(v).or(pencil.color),
+            ("densely dashed" | "loosely dashed", None) => pencil.dash = Some(4.),
+            ("densely dotted" | "loosely dotted", None) => pencil.dash = Some(1.5),
+            ("draw", Some("none")) => pencil.stroke = false,
+            ("draw", value) => {
+                pencil.stroke = true;
+                pencil.color = value.and_then(color).or(pencil.color);
+            }
+            ("fill", Some("none")) => pencil.fill = None,
+            ("fill", value) => {
+                let own = pencil.color.unwrap_or(Tint::INK);
+                pencil.fill = Some(value.map_or(own, |v| color(v).unwrap_or(own)));
+            }
+            ("color", Some(v)) => pencil.color = color(v).or(pencil.color),
             (name, None) => pencil.color = color(name).or(pencil.color),
             _ => {}
         }
@@ -1710,18 +2147,22 @@ impl Builder {
             names: HashMap::new(),
             style: Style::default(),
             drawn: 0,
+            shifts: Vec::new(),
+            looped: 0,
         }
     }
 
     fn run(&mut self, source: &str) -> Result<()> {
         let mut lexer = Lexer::new(source);
+        // A whole document only sets things up before its first page.
+        let mut preamble = source.contains("\\begin{document}");
         loop {
             lexer.space();
             let Some(c) = lexer.peek() else {
                 break;
             };
             if c != '\\' {
-                if c == '{' || c == '}' || c == ';' {
+                if preamble || c == '{' || c == '}' || c == ';' {
                     lexer.index += 1;
                 } else {
                     self.canvas
@@ -1733,13 +2174,29 @@ impl Builder {
             lexer.index += 1;
             let command = lexer.word();
             match command.as_str() {
-                "draw" | "fill" | "filldraw" => self.path(&mut lexer, true, None)?,
-                "path" => self.path(&mut lexer, false, None)?,
-                "node" => self.path(&mut lexer, true, Some("node"))?,
-                "coordinate" => self.path(&mut lexer, true, Some("coordinate"))?,
+                "draw" | "fill" | "filldraw" | "path" | "node" | "coordinate" if !preamble => {
+                    self.path(&mut lexer, &command)?;
+                }
                 "begin" => {
                     let name = lexer.group('{', '}')?;
+                    preamble &= name.trim() != "document";
                     lexer.space();
+                    if name.trim() == "scope" {
+                        let mut shift = self.shift();
+                        if lexer.peek() == Some('[') {
+                            for (key, value) in options(&lexer.group('[', ']')?) {
+                                let value = value.unwrap_or_default();
+                                let by = match key.as_str() {
+                                    "shift" => self.offset(&value)?,
+                                    "xshift" => [length_in(&value)?, 0.],
+                                    "yshift" => [0., length_in(&value)?],
+                                    _ => [0., 0.],
+                                };
+                                shift = add(shift, by);
+                            }
+                        }
+                        self.shifts.push(shift);
+                    }
                     if matches!(name.trim(), "circuitikz" | "tikzpicture")
                         && lexer.peek() == Some('[')
                     {
@@ -1757,7 +2214,20 @@ impl Builder {
                         }
                     }
                 }
-                "end" | "usetikzlibrary" | "label" | "caption" | "centering" | "documentclass"
+                "end" => match lexer.group('{', '}')?.trim() {
+                    "document" => break,
+                    "scope" => {
+                        self.shifts.pop();
+                    }
+                    _ => {}
+                },
+                "def"
+                | "newcommand"
+                | "renewcommand"
+                | "providecommand"
+                | "pgfmathsetmacro"
+                | "pgfmathtruncatemacro" => self.define(&mut lexer, &command)?,
+                "usetikzlibrary" | "label" | "caption" | "centering" | "documentclass"
                 | "usepackage" | "small" | "footnotesize" | "large" | "scriptsize" => {
                     lexer.space();
                     if lexer.peek() == Some('[') {
@@ -1769,33 +2239,83 @@ impl Builder {
                     }
                 }
                 "foreach" => {
-                    self.canvas
-                        .warn("\\foreach loops are not drawn in the preview");
-                    // `\foreach \x in {…} {body}` or a single statement body.
-                    let mut groups = 0;
-                    while let Some(c) = lexer.peek() {
-                        if c == '{' {
-                            lexer.group('{', '}')?;
-                            groups += 1;
-                            if groups == 2 {
-                                break;
-                            }
-                        } else if c == ';' {
-                            lexer.index += 1;
-                            break;
-                        } else {
-                            lexer.index += 1;
-                        }
+                    let (ways, body) = read_loop(&mut lexer)?;
+                    for names in ways {
+                        self.looped += 1;
+                        ensure!(self.looped <= 2000, "The loops draw too much to preview");
+                        self.run(&names.iter().fold(body.clone(), |body, (name, value)| {
+                            replace_command(&body, name, value)
+                        }))?;
                     }
                 }
                 other => {
+                    lexer.space();
+                    // A command with arguments ends after them; the next statement still draws.
+                    let mut arguments = 0;
+                    while let Some(open @ ('[' | '{')) = lexer.peek() {
+                        lexer.group(open, if open == '[' { ']' } else { '}' })?;
+                        arguments += 1;
+                        lexer.space();
+                    }
+                    if preamble {
+                        continue;
+                    }
                     self.canvas
                         .warn(format!("\\{other} is not drawn in the preview"));
-                    lexer.skip_statement();
+                    if arguments == 0 {
+                        lexer.skip_statement();
+                    }
                 }
             }
         }
         Ok(())
+    }
+
+    /// `\def\w{2}`, `\newcommand{\w}{2}` and `\pgfmathsetmacro{\w}{3/2}`: what follows gets the
+    /// value written in.
+    fn define(&mut self, lexer: &mut Lexer, how: &str) -> Result<()> {
+        lexer.eat("*");
+        lexer.space();
+        let name = if lexer.peek() == Some('{') {
+            lexer.group('{', '}')?
+        } else {
+            lexer.eat("\\");
+            format!("\\{}", lexer.word())
+        };
+        lexer.space();
+        let plain = lexer.peek() == Some('{');
+        while lexer.peek().is_some_and(|c| c != '{') {
+            lexer.index += 1;
+        }
+        let mut value = lexer.group('{', '}')?;
+        let name = name.trim().trim_start_matches('\\');
+        if !plain || name.is_empty() || value.contains(&format!("\\{name}")) {
+            return Ok(());
+        }
+        if how.starts_with("pgfmath") {
+            let result = number(&value)?;
+            value = if how.contains("truncate") {
+                result.trunc().to_string()
+            } else {
+                result.to_string()
+            };
+        }
+        let rest: String = lexer.chars[lexer.index..].iter().collect();
+        let rest = replace_command(&rest, name, &value);
+        ensure!(rest.len() <= 256 * 1024, "The definitions grow too long");
+        lexer.chars = rest.chars().collect();
+        lexer.index = 0;
+        Ok(())
+    }
+
+    fn shift(&self) -> P {
+        self.shifts.last().copied().unwrap_or_default()
+    }
+
+    /// The `{(1,2)}` of a shift, which no other shift moves.
+    fn offset(&self, text: &str) -> Result<P> {
+        let text = text.trim().trim_matches(['{', '}', '(', ')', ' ']);
+        Ok(sub(self.point(text)?, self.shift()))
     }
 
     fn scale(&self) -> f32 {
@@ -1819,12 +2339,15 @@ impl Builder {
         let parts = options(text);
         if text.contains(',') && parts.len() == 2 && parts.iter().all(|(_, v)| v.is_none()) {
             let s = self.scale();
-            return Ok([number(&parts[0].0)? * s, number(&parts[1].0)? * s]);
+            return Ok(add(
+                [number(&parts[0].0)? * s, number(&parts[1].0)? * s],
+                self.shift(),
+            ));
         }
         if let Some((angle, radius)) = text.split_once(':') {
             let (angle, radius) = (number(angle)?, number(radius)? * self.scale());
             let a = angle.to_radians();
-            return Ok([radius * a.cos(), radius * a.sin()]);
+            return Ok(add([radius * a.cos(), radius * a.sin()], self.shift()));
         }
         self.named(text)
     }
@@ -1841,13 +2364,19 @@ impl Builder {
             if anchor == "center" || anchor == "mid" {
                 return Ok(named.center);
             }
-            return named
-                .anchors
-                .get(anchor)
-                .copied()
-                .with_context(|| format!("`{name}` has no anchor `{anchor}`"));
+            return named.anchors.get(anchor).copied().with_context(|| {
+                let mut known: Vec<_> = named.anchors.keys().map(String::as_str).collect();
+                known.sort_unstable();
+                format!(
+                    "`{name}` has no anchor `{anchor}`; it has {}",
+                    known.join(", ")
+                )
+            });
         }
-        bail!("Unknown coordinate `({text})`")
+        let name = text.split('.').next().unwrap_or(text);
+        bail!(
+            "Nothing here is called `{name}`, so `({text})` has no place. Name a part after its options, as in `node[op amp] ({name}) {{}}`"
+        )
     }
 
     /// `$(a)+(1,0)$`, `$(a)!0.5!(b)$`, `$0.5*(a)+(b)$`.
@@ -1912,7 +2441,10 @@ impl Builder {
         } else {
             0
         };
-        let p = self.point(&lexer.group('(', ')')?)?;
+        let mut p = self.point(&lexer.group('(', ')')?)?;
+        if relative > 0 {
+            p = sub(p, self.shift());
+        }
         let p = match relative {
             2 => {
                 let q = add(current.context("A relative coordinate needs a start")?, p);
@@ -1963,14 +2495,27 @@ impl Builder {
         Ok(spec)
     }
 
-    fn path(&mut self, lexer: &mut Lexer, draw: bool, implicit: Option<&str>) -> Result<()> {
-        let mut pen = Pencil::default();
+    fn path(&mut self, lexer: &mut Lexer, command: &str) -> Result<()> {
+        let implicit = Some(command).filter(|c| matches!(*c, "node" | "coordinate"));
+        let mut pen = Pencil {
+            stroke: !matches!(command, "fill" | "path"),
+            fill: matches!(command, "fill" | "filldraw").then_some(Tint::INK),
+            ..Default::default()
+        };
+        let mut step = 1.;
         let mut arrows = (false, false);
         lexer.space();
-        if lexer.peek() == Some('[') {
+        // The options of `\node[…]` belong to the node.
+        if implicit.is_none() && lexer.peek() == Some('[') {
             let opts = options(&lexer.group('[', ']')?);
             pen = pencil(&opts, pen);
-            for (key, _) in &opts {
+            if matches!(command, "fill" | "filldraw") && opts.iter().all(|(key, _)| key != "fill") {
+                pen.fill = Some(pen.color.unwrap_or(Tint::INK));
+            }
+            for (key, value) in &opts {
+                if key == "step" {
+                    step = value.as_deref().map_or(Ok(1.), number)?.max(0.05);
+                }
                 let k = key.replace(['{', '}', ' '], "");
                 if let Some((start, end)) = k.split_once('-')
                     && poles(&k).is_none()
@@ -1991,6 +2536,32 @@ impl Builder {
         let mut wire: Vec<P> = Vec::new();
         let mut segments = 0usize;
         let mut first_wire = true;
+        // The corners around what a fill covers, and where in the drawing it belongs: below the
+        // lines of its own path.
+        let mut area: Vec<P> = Vec::new();
+        let mut below = self.canvas.shapes.len();
+        // `\path` still shows its labels and named points, only no lines.
+        let draw = pen.stroke;
+        let shaded = |fill: Option<Tint>| fill.map_or(Fill::None, Fill::Tint);
+        let cover = |builder: &mut Self, area: &mut Vec<P>, below: &mut usize| {
+            if area.len() > 2 && pen.fill.is_some() && builder.canvas.shapes.len() < MAX_SHAPES {
+                builder.canvas.shapes.insert(
+                    *below,
+                    Shape::Path {
+                        points: std::mem::take(area),
+                        closed: true,
+                        fill: shaded(pen.fill),
+                        pencil: Pencil {
+                            stroke: false,
+                            ..pen
+                        },
+                    },
+                );
+                builder.drawn += 1;
+            }
+            area.clear();
+            *below = builder.canvas.shapes.len();
+        };
         let mut flush = |builder: &mut Self, wire: &mut Vec<P>, last: bool| {
             if wire.len() >= 2 && draw {
                 if arrows.0 && first_wire {
@@ -2010,9 +2581,11 @@ impl Builder {
                     };
                     p.head(wire[n - 1], wire[n - 2], 0.16);
                 }
+                // A line that returns to its start has a proper corner there.
+                let closed = wire.len() > 3 && wire.first() == wire.last();
                 builder
                     .canvas
-                    .path(std::mem::take(wire), false, Fill::None, pen);
+                    .path(std::mem::take(wire), closed, Fill::None, pen);
                 builder.drawn += 1;
                 first_wire = false;
             }
@@ -2052,6 +2625,8 @@ impl Builder {
                 '(' | '+' => {
                     let p = self.coordinate(lexer, current, &mut reference)?;
                     flush(self, &mut wire, false);
+                    cover(self, &mut area, &mut below);
+                    area.push(p);
                     current = Some(p);
                     first = Some(p);
                 }
@@ -2065,18 +2640,46 @@ impl Builder {
                     } else {
                         self.coordinate(lexer, current, &mut reference)?
                     };
+                    let corner = match kind.as_str() {
+                        "-|" => Some([to[0], from[1]]),
+                        "|-" => Some([from[0], to[1]]),
+                        _ => None,
+                    };
                     if wire.is_empty() {
                         wire.push(from);
                     }
-                    match kind.as_str() {
-                        "-|" => wire.push([to[0], from[1]]),
-                        "|-" => wire.push([from[0], to[1]]),
-                        _ => {}
-                    }
+                    wire.extend(corner);
                     wire.push(to);
+                    area.extend(corner);
+                    area.push(to);
                     for spec in mids {
                         self.place_node(spec, lerp(from, to, 0.5))?;
                     }
+                    current = Some(to);
+                }
+                '.' if lexer.starts("..") => {
+                    lexer.index += 2;
+                    let from = current.context("A curve needs a starting coordinate")?;
+                    ensure!(lexer.keyword("controls"), "Expected `controls` after `..`");
+                    let near = self.coordinate(lexer, current, &mut reference)?;
+                    let far = if lexer.keyword("and") {
+                        // `+` counts from the end here, which is not known yet.
+                        self.coordinate(lexer, current, &mut reference)?
+                    } else {
+                        near
+                    };
+                    ensure!(lexer.eat(".."), "Expected `..` after the controls");
+                    let to = if lexer.keyword("cycle") {
+                        first.context("`cycle` needs a start")?
+                    } else {
+                        self.coordinate(lexer, current, &mut reference)?
+                    };
+                    if wire.is_empty() {
+                        wire.push(from);
+                    }
+                    let curve = bezier([from, near, far, to]);
+                    area.extend(&curve);
+                    wire.extend(curve);
                     current = Some(to);
                 }
                 _ if lexer.keyword("to") || lexer.keyword("edge") => {
@@ -2104,13 +2707,18 @@ impl Builder {
                         }
                     } else if local != pen {
                         flush(self, &mut wire, false);
-                        self.canvas.path(vec![from, to], false, Fill::None, local);
+                        let mut line = vec![from];
+                        line.extend(bend(from, to, &opts));
+                        self.canvas.path(line, false, Fill::None, local);
                         self.drawn += 1;
                     } else {
                         if wire.is_empty() {
                             wire.push(from);
                         }
-                        wire.push(to);
+                        wire.extend(bend(from, to, &opts));
+                    }
+                    if !edge {
+                        area.extend(bend(from, to, &opts));
                     }
                     for spec in mids {
                         self.place_node(spec, lerp(from, to, 0.5))?;
@@ -2148,18 +2756,24 @@ impl Builder {
                             .unwrap_or_else(|| "0.1".into()),
                         _ => "0.1".into(),
                     };
-                    let radius = number(radius.split(" and ").next().unwrap_or("0.1"))?;
-                    let fill = if draw && pen.color.is_none() && radius < 0.1 {
-                        Fill::Ink
-                    } else {
-                        Fill::None
+                    let scale = self.scale();
+                    let mut radii = radius.split(" and ").map(number);
+                    let across = radii.next().unwrap_or(Ok(0.1))? * scale;
+                    let up = radii.next().transpose()?.map_or(across, |up| up * scale);
+                    let small = draw && pen.color.is_none() && across < 0.1 * scale;
+                    let fill = match pen.fill {
+                        None if small => Fill::Ink,
+                        fill => shaded(fill),
                     };
-                    let mut p = Pen {
-                        canvas: &mut self.canvas,
-                        frame: identity(),
-                        pencil: pen,
-                    };
-                    p.circle(center, radius * self.style.scale.unwrap_or(1.), fill);
+                    let around: Vec<P> = (0..48)
+                        .map(|i| {
+                            let a = i as f32 * PI / 24.;
+                            add(center, [across * a.cos(), up * a.sin()])
+                        })
+                        .collect();
+                    if draw || pen.fill.is_some() {
+                        self.canvas.path(around, true, fill, pen);
+                    }
                     self.drawn += 1;
                 }
                 _ if lexer.keyword("rectangle") => {
@@ -2171,7 +2785,37 @@ impl Builder {
                         frame: identity(),
                         pencil: pen,
                     };
-                    p.rect(from, to, Fill::None);
+                    if draw || pen.fill.is_some() {
+                        p.rect(from, to, shaded(pen.fill));
+                    }
+                    self.drawn += 1;
+                    current = Some(to);
+                    area.clear();
+                }
+                _ if lexer.keyword("grid") => {
+                    let from = current.context("`grid` needs a corner")?;
+                    lexer.space();
+                    if lexer.peek() == Some('[') {
+                        for (key, value) in options(&lexer.group('[', ']')?) {
+                            if key == "step" {
+                                step = value.as_deref().map_or(Ok(1.), number)?.max(0.05);
+                            }
+                        }
+                    }
+                    let to = self.coordinate(lexer, current, &mut reference)?;
+                    flush(self, &mut wire, false);
+                    for axis in 0..2 {
+                        let (low, high) = (from[axis].min(to[axis]), from[axis].max(to[axis]));
+                        let step = step * self.scale();
+                        let first = (low / step - 1e-3).ceil() as i64;
+                        let last = (high / step + 1e-3).floor() as i64;
+                        for k in first..=last.min(first + 400) {
+                            let (mut a, mut b) = (from, to);
+                            a[axis] = k as f32 * step;
+                            b[axis] = a[axis];
+                            self.canvas.path(vec![a, b], false, Fill::None, pen);
+                        }
+                    }
                     self.drawn += 1;
                     current = Some(to);
                 }
@@ -2181,16 +2825,55 @@ impl Builder {
                             wire.push(from);
                         }
                         wire.push(start);
+                        area.push(start);
                         current = Some(start);
                     }
                 }
                 _ if lexer.keyword("arc") => {
-                    self.canvas.warn("`arc` is not drawn in the preview");
+                    let from = current.context("`arc` needs a start")?;
                     lexer.space();
-                    if lexer.peek() == Some('(') {
-                        lexer.group('(', ')')?;
-                    } else if lexer.peek() == Some('[') {
-                        lexer.group('[', ']')?;
+                    let (mut start, mut end, mut radii) = (0., 90., "1".to_owned());
+                    if lexer.peek() == Some('[') {
+                        for (key, value) in options(&lexer.group('[', ']')?) {
+                            let value = value.unwrap_or_default();
+                            match key.as_str() {
+                                "start angle" => start = number(&value)?,
+                                "end angle" => end = number(&value)?,
+                                "delta angle" => end = start + number(&value)?,
+                                "radius" | "x radius" => radii = value,
+                                "y radius" => radii = format!("{radii} and {value}"),
+                                _ => {}
+                            }
+                        }
+                    } else {
+                        let given = lexer.group('(', ')')?;
+                        let parts: Vec<&str> = given.split(':').collect();
+                        let [a, b, r] = parts[..] else {
+                            bail!("An arc is written as `arc (0:90:1)`");
+                        };
+                        (start, end, radii) = (number(a)?, number(b)?, r.to_owned());
+                    }
+                    let mut radii = radii.split(" and ").map(number);
+                    let across = radii.next().unwrap_or(Ok(1.))? * self.scale();
+                    let up = match radii.next() {
+                        Some(up) => up? * self.scale(),
+                        None => across,
+                    };
+                    let on = |angle: f32| {
+                        let a = angle.to_radians();
+                        [across * a.cos(), up * a.sin()]
+                    };
+                    let center = sub(from, on(start));
+                    let steps = ((end - start).abs() / 6.).ceil().clamp(2., 240.) as usize;
+                    if wire.is_empty() {
+                        wire.push(from);
+                    }
+                    for i in 1..=steps {
+                        let angle = start + (end - start) * i as f32 / steps as f32;
+                        let p = add(center, on(angle));
+                        wire.push(p);
+                        area.push(p);
+                        current = Some(p);
                     }
                 }
                 '[' => {
@@ -2205,6 +2888,7 @@ impl Builder {
             }
         }
         flush(self, &mut wire, true);
+        cover(self, &mut area, &mut below);
         Ok(())
     }
 
@@ -2226,7 +2910,10 @@ impl Builder {
             key.chars()
                 .all(|c| c.is_ascii_alphanumeric() || c == ' ' || c == '*')
                 && pencil(&[(key.clone(), None)], Pencil::default()) == Pencil::default()
-                && !matches!(key.as_str(), "bend left" | "bend right" | "out" | "in")
+                && !matches!(
+                    key.as_str(),
+                    "bend left" | "bend right" | "out" | "in" | "looseness"
+                )
         })
     }
 
@@ -2465,6 +3152,11 @@ impl Builder {
         let (mut flip_x, mut flip_y) = (false, false);
         let mut anchor: Option<String> = None;
         let mut boxed = false;
+        let mut round = false;
+        let mut inputs = 2;
+        let mut least = [0_f32; 2];
+        let mut pad = None;
+        let mut style = TextStyle::default();
         let pencil_ = pencil(&spec.options, Pencil::default());
         for (key, value) in &spec.options {
             match (key.as_str(), value.as_deref()) {
@@ -2475,7 +3167,29 @@ impl Builder {
                 ("xscale", Some(v)) => flip_x = number(v).is_ok_and(|v| v < 0.),
                 ("yscale", Some(v)) => flip_y = number(v).is_ok_and(|v| v < 0.),
                 ("anchor", Some(v)) => anchor = Some(v.trim().to_owned()),
-                ("draw", _) | ("rectangle", None) | ("circle", None) => boxed = true,
+                ("draw", Some("none")) => boxed = false,
+                ("draw", _) | ("rectangle", None) => boxed = true,
+                ("circle" | "ellipse", None) => round = true,
+                ("number inputs", Some(v)) => {
+                    inputs = number(v).map_or(2, |n| n as usize).clamp(1, INPUTS.len());
+                }
+                ("font", Some(v)) => {
+                    style.commands(v.trim_matches(['{', '}']));
+                }
+                ("align", Some(v)) => {
+                    style.align = match v {
+                        "left" | "flush left" => Align::Left,
+                        "right" | "flush right" => Align::Right,
+                        _ => Align::Center,
+                    };
+                }
+                ("text" | "color", Some(v)) => style.color = color(v).or(style.color),
+                (name, None) if color(name).is_some() => style.color = color(name),
+                ("scale", Some(v)) => style.size *= number(v).unwrap_or(1.).clamp(0.2, 5.),
+                ("inner sep", Some(v)) => pad = length_in(v).ok(),
+                ("minimum width", Some(v)) => least[0] = number(v).unwrap_or(0.),
+                ("minimum height", Some(v)) => least[1] = number(v).unwrap_or(0.),
+                ("minimum size", Some(v)) => least = [number(v).unwrap_or(0.); 2],
                 (direction, distance) => {
                     let direction = direction.trim();
                     let placement = match direction {
@@ -2510,9 +3224,17 @@ impl Builder {
         };
         let text = spec.text.trim().to_owned();
         let Some(kind) = kind else {
-            return self.text_node(spec.name, &text, at, anchor.as_deref(), boxed, pencil_);
+            let shape = TextShape {
+                anchor: anchor.as_deref(),
+                boxed,
+                round,
+                least,
+                pad: pad.unwrap_or(0.08).clamp(0., 5.),
+                pencil: pencil_,
+            };
+            return self.text_node(spec.name, &text, at, &style, &shape);
         };
-        let (anchors, [low, high]) = node_anchors(kind);
+        let (anchors, [low, high]) = node_anchors(kind, inputs);
         let mut frame = frame;
         if let Some(anchor) = &anchor
             && let Some((_, local)) = anchors.iter().find(|(name, _)| name == anchor)
@@ -2524,7 +3246,7 @@ impl Builder {
             frame,
             pencil: pencil_,
         };
-        draw_node(&mut pen, kind);
+        draw_node(&mut pen, kind, inputs);
         if !text.is_empty() {
             let center = frame.at(match kind {
                 Node::OpAmp => [-0.1, 0.],
@@ -2574,20 +3296,24 @@ impl Builder {
         name: Option<String>,
         text: &str,
         at: P,
-        anchor: Option<&str>,
-        boxed: bool,
-        pencil: Pencil,
+        style: &TextStyle,
+        shape: &TextShape<'_>,
     ) -> Result<()> {
+        let TextShape { anchor, pad, .. } = *shape;
         let (anchor, distance) = match anchor.and_then(|a| a.split_once('@')) {
             Some((a, d)) => (Some(a), d.parse().unwrap_or(0.)),
             None => (anchor, 0.),
         };
-        let pad = 0.08;
-        let label = self.canvas.label(text);
-        let [w, h] = label
-            .map(|l| self.canvas.labels[l].size())
-            .unwrap_or([0.1, 0.1]);
-        let (half_w, half_h) = (w / 2. + pad, h / 2. + pad);
+        let (labels, size) = self.canvas.block(text, style);
+        let [w, h] = if labels.is_empty() { [0.1, 0.1] } else { size };
+        let (mut half_w, mut half_h) = (
+            (w / 2. + pad).max(shape.least[0] / 2.),
+            (h / 2. + pad).max(shape.least[1] / 2.),
+        );
+        if shape.round {
+            half_w = half_w.hypot(half_h);
+            half_h = half_w;
+        }
         let mut offset = [0., 0.];
         for part in anchor.unwrap_or("center").split_whitespace() {
             match part {
@@ -2599,23 +3325,31 @@ impl Builder {
             }
         }
         let center = add(at, offset);
-        if let Some(label) = label {
-            self.canvas.place(label, center);
-        }
-        if boxed {
+        if shape.boxed || shape.pencil.fill.is_some() {
             let mut pen = Pen {
                 canvas: &mut self.canvas,
                 frame: identity(),
-                pencil,
+                pencil: Pencil {
+                    stroke: shape.boxed,
+                    ..shape.pencil
+                },
             };
-            pen.rect(
-                sub(center, [half_w, half_h]),
-                add(center, [half_w, half_h]),
-                Fill::None,
-            );
+            let fill = shape.pencil.fill.map_or(Fill::None, Fill::Tint);
+            if shape.round {
+                pen.circle(center, half_w, fill);
+            } else {
+                pen.rect(
+                    sub(center, [half_w, half_h]),
+                    add(center, [half_w, half_h]),
+                    fill,
+                );
+            }
         }
-        if label.is_some() || boxed {
+        if !labels.is_empty() || shape.boxed {
             self.drawn += 1;
+        }
+        for (label, place) in labels {
+            self.canvas.place(label, add(center, place));
         }
         if let Some(name) = name {
             let mut anchors = HashMap::new();
@@ -2679,6 +3413,29 @@ fn escape_xml(text: &str) -> String {
 
 /// Draws a CircuiTikZ source as SVG in the given ink and paper colours.
 pub fn svg(source: &str, ink: [u8; 3], paper: [u8; 3]) -> Result<String> {
+    use flowstate_domain::circuitikz::{CircuitDiagram, DiagramKind, SvgPalette};
+    // Canvas output must use the same symbol dimensions as the editor.
+    // Keep the extended reader for handwritten styles and unsupported commands.
+    let diagram = CircuitDiagram::parse(DiagramKind::Circuitikz, source);
+    if diagram.element_count() > 0
+        && diagram.raw_lines.iter().all(|s| s.starts_with('%'))
+        && (diagram.kind == DiagramKind::Tikz
+            || diagram
+                .nodes
+                .iter()
+                .any(|node| node.is_caption() || node.outline.is_some())
+            || diagram.to_latex() == source.trim())
+    {
+        return diagram.to_svg_with_palette(&SvgPalette {
+            bg: hex(paper),
+            surface: hex(paper),
+            ink: hex(ink),
+            muted: hex(ink),
+            accent: hex(ink),
+            grid: hex(paper),
+            show_grid: false,
+        });
+    }
     svg_with_notes(source, ink, paper, Vec::new())
 }
 
@@ -2721,7 +3478,10 @@ pub(crate) fn svg_with_notes(
     ensure!(low[0].is_finite(), "No circuit to draw");
     let margin = 0.25;
     let warnings = canvas.warnings.len() as f32 * FONT * 1.5 / UNIT;
-    let width = (high[0] - low[0] + 2. * margin) * UNIT;
+    // Notes under a small drawing need their room too.
+    let widest = canvas.warnings.iter().map(|w| w.chars().count()).max();
+    let noted = widest.map_or(0., |chars| chars as f32 * FONT * 0.5 + 12.);
+    let width = ((high[0] - low[0] + 2. * margin) * UNIT).max(noted);
     let height = (high[1] - low[1] + 2. * margin) * UNIT + warnings * UNIT;
     ensure!(
         width <= MAX_EXTENT * UNIT && height <= MAX_EXTENT * UNIT,
@@ -2751,7 +3511,8 @@ pub(crate) fn svg_with_notes(
         else {
             continue;
         };
-        let color = pencil.color.map(hex).unwrap_or_else(|| ink_hex.clone());
+        let tint = |tint: Tint| hex(tint.rgb(canvas.ink, canvas.paper));
+        let color = pencil.color.map_or_else(|| ink_hex.clone(), tint);
         let mut d = String::new();
         for (i, p) in points.iter().enumerate() {
             let [x, y] = map(*p);
@@ -2764,11 +3525,13 @@ pub(crate) fn svg_with_notes(
             Fill::None => "none".to_owned(),
             Fill::Ink => color.clone(),
             Fill::Paper => paper_hex.clone(),
+            Fill::Tint(fill) => tint(*fill),
         };
         let dash = pencil
             .dash
             .map(|d| format!(r#" stroke-dasharray="{d} {d}""#))
             .unwrap_or_default();
+        let color = if pencil.stroke { color } else { "none".into() };
         let _ = write!(
             out,
             r#"<path d="{d}" fill="{fill}" stroke="{color}" stroke-width="{:.2}" stroke-linecap="round" stroke-linejoin="round"{dash}/>"#,
@@ -3028,15 +3791,116 @@ mod tests {
         assert_eq!(opts[0], ("R".into(), Some("$R_{1,2}$".into())));
     }
 
+    const MUX: &str = r"\documentclass[border=5pt]{standalone}
+\usepackage{circuitikz}
+\renewcommand{\familydefault}{\sfdefault}
+\begin{document}
+\begin{circuitikz}
+  \draw[thick, fill=gray!20] (0,1.5) -- (0,-1.5) -- (2.2,0) -- cycle;
+  \node at (0.85,0.1) {Mux};
+  \draw (0,0.85) -- ++(-0.8,0) node[left] {a};
+  \draw (1.05,-0.784) -- (1.05,-1.9) node[below] {sel};
+  \node[below, align=left, font=\ttfamily] at (0.9,-2.6) {%
+    if (sel==0)\\
+    \hspace*{2em}out=a\\
+    else\\
+    \hspace*{2em}out=b};
+\end{circuitikz}
+\end{document}
+";
+
+    #[test]
+    fn whole_documents_draw_filled_shapes_and_lines_of_text() {
+        let builder = build(MUX);
+        assert!(
+            builder.canvas.warnings.is_empty(),
+            "{:?}",
+            builder.canvas.warnings
+        );
+        let fills = |builder: &Builder| {
+            builder
+                .canvas
+                .shapes
+                .iter()
+                .filter(|s| {
+                    matches!(
+                        s,
+                        Shape::Path {
+                            fill: Fill::Tint(_),
+                            closed: true,
+                            ..
+                        }
+                    )
+                })
+                .count()
+        };
+        assert_eq!(fills(&builder), 1);
+        // Mux, a, sel and four lines of code, all of those below the node's own place.
+        assert_eq!(builder.canvas.labels.len(), 7);
+        let code: Vec<P> = builder
+            .canvas
+            .shapes
+            .iter()
+            .filter_map(|s| match s {
+                Shape::Label { label, center } if *label >= 3 => Some(*center),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(code.len(), 4);
+        assert!(code.windows(2).all(|w| w[0][1] > w[1][1]));
+        assert!(code[0][1] < -2.6);
+        let page = latex_environment(MUX);
+        assert!(page.starts_with("\\begin{circuitikz}") && page.ends_with("\\end{circuitikz}\n"));
+        assert!(code[1][0] > code[0][0] - 0.5 && code[1][0] > code[2][0]);
+        assert_eq!(
+            fills(&build(
+                "\\filldraw[fill=red!30] (0,0) rectangle (1,1); \\fill (2,0) circle (0.3);"
+            )),
+            2
+        );
+    }
+
+    #[test]
+    fn loops_arcs_macros_scopes_and_wide_gates_draw() {
+        for source in [
+            "\\foreach \\x in {0,0.5,...,2} \\draw (\\x,0) -- (\\x,1);",
+            "\\foreach \\x/\\n in {0/A,1/B,2/C,3/D,4/E} { \\node at (\\x,0) {\\n}; }",
+        ] {
+            assert_eq!(build(source).drawn, 5, "{source}");
+        }
+        for source in [
+            "\\draw (0,0) arc (0:180:1) -- cycle;",
+            "\\draw (0,0) .. controls (1,1) and (2,1) .. (3,0) to[bend left] (4,0);",
+            "\\draw[step=0.5] (0,0) grid (2,1);",
+            "\\def\\w{2} \\newcommand{\\h}{1} \\draw (0,0) rectangle (\\w,\\h);",
+            "\\begin{scope}[shift={(3,0)}, yshift=1cm] \\draw (0,0) coordinate (a) -- (1,0); \\end{scope} \\draw (a) -- (0,0);",
+            "\\draw (0,0) node[and port, number inputs=3] (g) {} (g.in 3) -- ++(-1,0);",
+        ] {
+            let builder = build(source);
+            assert!(
+                builder.drawn > 0 && builder.canvas.warnings.is_empty(),
+                "{source}: {:?}",
+                builder.canvas.warnings
+            );
+        }
+        let error = svg(
+            "\\draw (0,0) node[op amp] {} (A.-) -- (1,1);",
+            [0; 3],
+            [255; 3],
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("called `A`"), "{error}");
+    }
+
     #[test]
     fn unsupported_commands_warn_but_the_rest_still_draws() {
         let builder = build(
             "\\foreach \\x in {0,1} { \\draw (\\x,0) -- (\\x,1); }\n\\draw (0,0) to[R] (2,0) to[mystery thing] (4,0);",
         );
-        assert_eq!(builder.drawn, 2);
+        assert_eq!(builder.drawn, 4);
         assert_eq!(
             builder.canvas.warnings.len(),
-            2,
+            1,
             "{:?}",
             builder.canvas.warnings
         );
@@ -3046,11 +3910,11 @@ mod tests {
     #[test]
     fn siunitx_labels_become_math() {
         assert_eq!(
-            label_tex("\\SI{4.7}{\\kilo\\ohm}").unwrap(),
+            label_tex("\\SI{4.7}{\\kilo\\ohm}", "text").unwrap(),
             "4.7\\,\\mathrm{k\\Omega}"
         );
-        assert_eq!(label_tex("LED").unwrap(), "\\text{LED}");
-        assert_eq!(label_tex("$R_1$ = 2").unwrap(), "R_1\\text{ = 2}");
+        assert_eq!(label_tex("LED", "text").unwrap(), "\\text{LED}");
+        assert_eq!(label_tex("$R_1$ = 2", "text").unwrap(), "R_1\\text{ = 2}");
     }
 
     #[test]

@@ -67,131 +67,137 @@ impl Catalog {
 }
 
 impl App {
-    pub fn ascii_catalog_window(&mut self, ctx: &egui::Context) {
-        if let Some(rx) = &self.catalog.dialog {
-            match rx.try_recv() {
-                Ok(Ok(entries)) => {
-                    self.catalog.entries = entries;
-                    self.catalog.dialog = None;
-                    self.catalog.filter();
-                }
-                Ok(Err(error)) => {
-                    self.catalog.dialog = None;
-                    self.fail(error);
-                }
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    self.catalog.dialog = None;
-                    self.fail("Catalog request stopped");
-                }
-                Err(mpsc::TryRecvError::Empty) => {}
-            }
-        }
-        if !self.catalog.open {
+    pub fn poll_catalog(&mut self) {
+        let Some(rx) = &self.catalog.dialog else {
             return;
+        };
+        match rx.try_recv() {
+            Ok(Ok(entries)) => {
+                self.catalog.entries = entries;
+                self.catalog.dialog = None;
+                self.catalog.filter();
+            }
+            Ok(Err(error)) => {
+                self.catalog.dialog = None;
+                self.fail(error);
+            }
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.catalog.dialog = None;
+                self.fail("Catalog request stopped");
+            }
+            Err(mpsc::TryRecvError::Empty) => {}
         }
-        let mut open = true;
+    }
+
+    /// The public ASCII diagram catalog, open inside the diagrams page.
+    pub fn catalog_section(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
         let mut use_entry = None;
-        egui::Window::new("ASCII Diagrams catalog")
-            .open(&mut open)
-            .default_width(760.)
-            .show(ctx, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.hyperlink_to("ASCII Diagrams", catalog::CATALOG_PAGE);
-                    if ui
-                        .add_enabled(
-                            self.catalog.dialog.is_none(),
-                            egui::Button::new(if self.catalog.entries.is_empty() {
-                                "Load catalog"
-                            } else {
-                                "Refresh"
-                            }),
-                        )
+        crate::theme::card(ui, 14).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.strong("ASCII Diagrams catalog");
+                if ui
+                    .add_enabled(
+                        self.catalog.dialog.is_none(),
+                        egui::Button::new(if self.catalog.entries.is_empty() {
+                            "Load catalog"
+                        } else {
+                            "Refresh"
+                        }),
+                    )
+                    .clicked()
+                {
+                    self.catalog.load(&ctx);
+                }
+                if self.catalog.dialog.is_some() {
+                    ui.spinner();
+                }
+                ui.hyperlink_to("Website", catalog::CATALOG_PAGE);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if crate::widgets::icon_button(ui, crate::widgets::Icon::Close, "Close catalog")
                         .clicked()
                     {
-                        self.catalog.load(ctx);
-                    }
-                    if self.catalog.dialog.is_some() {
-                        ui.spinner();
+                        self.catalog.open = false;
                     }
                 });
-                if self.catalog.entries.is_empty() {
-                    return;
-                }
-                if ui
-                    .add(
-                        crate::widgets::field(&mut self.catalog.query)
-                            .hint_text("Search titles, projects, tags or diagram text")
-                            .desired_width(f32::INFINITY),
-                    )
-                    .changed()
-                {
-                    self.catalog.filter();
-                }
-                ui.label(
-                    RichText::new(format!(
-                        "{} of {} diagrams",
-                        self.catalog.matches.len(),
-                        self.catalog.entries.len()
-                    ))
-                    .small()
-                    .weak(),
-                );
-                egui::ScrollArea::vertical().max_height(150.).show_rows(
-                    ui,
-                    29.,
-                    self.catalog.matches.len(),
-                    |ui, rows| {
-                        for index in rows {
-                            let index = self.catalog.matches[index];
-                            let entry = &self.catalog.entries[index].diagram;
-                            if ui
-                                .add(
-                                    egui::Button::new(&entry.name)
-                                        .frame(false)
-                                        .selected(self.catalog.selected == Some(index))
-                                        .truncate()
-                                        .min_size(egui::vec2(ui.available_width(), 29.)),
-                                )
-                                .clicked()
-                            {
-                                self.catalog.selected = Some(index);
-                            }
-                        }
-                    },
-                );
-                if let Some(index) = self.catalog.selected {
-                    let entry = &self.catalog.entries[index].diagram;
-                    ui.separator();
-                    ui.horizontal_wrapped(|ui| {
-                        if entry.url.starts_with("https://") {
-                            ui.hyperlink_to("Original source", &entry.url);
-                        }
-                        if ui.button("Copy diagram").clicked() {
-                            ctx.copy_text(entry.ascii.clone());
-                        }
-                        if ui
-                            .add_enabled(
-                                self.can_replace_editor(),
-                                egui::Button::new("Use as note"),
-                            )
-                            .clicked()
-                        {
-                            use_entry = Some(index);
-                        }
-                    });
-                    egui::ScrollArea::both()
-                        .id_salt(index)
-                        .max_height(310.)
-                        .show(ui, |ui| {
-                            ui.add(
-                                egui::Label::new(RichText::new(&entry.ascii).monospace())
-                                    .extend()
-                                    .selectable(true),
-                            );
-                        });
-                }
             });
-        self.catalog.open = open;
+            if self.catalog.entries.is_empty() {
+                ui.label(
+                    RichText::new("Downloads the public list when you load it. Nothing is sent.")
+                        .small()
+                        .weak(),
+                );
+                return;
+            }
+            if ui
+                .add(
+                    crate::widgets::field(&mut self.catalog.query)
+                        .hint_text("Search titles, projects, tags or diagram text")
+                        .desired_width(f32::INFINITY),
+                )
+                .changed()
+            {
+                self.catalog.filter();
+            }
+            ui.label(
+                RichText::new(format!(
+                    "{} of {} diagrams",
+                    self.catalog.matches.len(),
+                    self.catalog.entries.len()
+                ))
+                .small()
+                .weak(),
+            );
+            egui::ScrollArea::vertical()
+                .id_salt("catalog-rows")
+                .max_height(150.)
+                .show_rows(ui, 30., self.catalog.matches.len(), |ui, rows| {
+                    let width = ui.available_width();
+                    for row in rows {
+                        let index = self.catalog.matches[row];
+                        let name = &self.catalog.entries[index].diagram.name;
+                        if crate::widgets::list_row(
+                            ui,
+                            self.catalog.selected == Some(index),
+                            name,
+                            width,
+                        )
+                        .clicked()
+                        {
+                            self.catalog.selected = Some(index);
+                        }
+                    }
+                });
+            if let Some(index) = self.catalog.selected {
+                let entry = &self.catalog.entries[index].diagram;
+                ui.separator();
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .add_enabled(self.can_replace_editor(), egui::Button::new("Use as note"))
+                        .clicked()
+                    {
+                        use_entry = Some(index);
+                    }
+                    if ui.button("Copy diagram").clicked() {
+                        ctx.copy_text(entry.ascii.clone());
+                    }
+                    if entry.url.starts_with("https://") {
+                        ui.hyperlink_to("Original source", &entry.url);
+                    }
+                });
+                egui::ScrollArea::both()
+                    .id_salt(("catalog-entry", index))
+                    .max_height(310.)
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(RichText::new(&entry.ascii).monospace())
+                                .extend()
+                                .selectable(true),
+                        );
+                    });
+            }
+        });
         if let Some(index) = use_entry {
             let entry = &self.catalog.entries[index].diagram;
             let title = entry.name.chars().take(240).collect::<String>();

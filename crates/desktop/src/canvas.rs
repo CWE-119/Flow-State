@@ -540,7 +540,7 @@ impl App {
                 ui,
                 egui::Slider::new(&mut self.canvas_ui.zoom, 0.25..=4.).text("Zoom"),
             );
-            if ui.small_button("Reset view").clicked() {
+            if crate::widgets::small_button(ui, "Reset view").clicked() {
                 self.canvas_ui.zoom = 1.;
                 self.canvas_ui.pan = Vec2::ZERO;
             }
@@ -558,21 +558,10 @@ impl App {
                 }
             }
         });
-        if !self.canvas_ui.selected.is_empty() {
-            let mut open = true;
-            egui::Window::new("Canvas selection")
-                .default_pos(egui::pos2(
-                    (ui.max_rect().right() - 400.).max(0.),
-                    ui.cursor().top() + 24.,
-                ))
-                .default_width(320.)
-                .open(&mut open)
-                .show(ui.ctx(), |ui| self.canvas_inspector(ui));
-            if !open {
-                self.canvas_ui.selected.clear();
-            }
-        }
         ui.small("Scroll to zoom · Middle-drag to pan · Shift-click to select several objects");
+        if !self.canvas_ui.selected.is_empty() {
+            self.canvas_inspector_pane(ui);
+        }
         if !ui.ctx().wants_keyboard_input() {
             self.canvas_shortcuts(ui);
         }
@@ -974,6 +963,45 @@ impl App {
         }
     }
 
+    /// The selection's settings: a column beside the board, or a strip under it when narrow.
+    /// The board keeps its place, because it is anchored to its top left corner.
+    fn canvas_inspector_pane(&mut self, ui: &mut egui::Ui) {
+        let fill = crate::theme::surface(ui.visuals().panel_fill, ui.visuals().text_color(), 0.028);
+        let frame = egui::Frame::new().inner_margin(12).fill(fill);
+        let contents = |app: &mut Self, ui: &mut egui::Ui| {
+            ui.horizontal(|ui| {
+                ui.strong("Selection");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if crate::widgets::icon_button(ui, crate::widgets::Icon::Close, "Deselect")
+                        .clicked()
+                    {
+                        app.canvas_ui.selected.clear();
+                    }
+                });
+            });
+            egui::ScrollArea::vertical()
+                .id_salt("canvas-inspector")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    if !app.canvas_ui.selected.is_empty() {
+                        app.canvas_inspector(ui);
+                    }
+                });
+        };
+        if ui.available_width() < 640. {
+            egui::TopBottomPanel::bottom("canvas-selection-strip")
+                .exact_height((ui.available_height() * 0.45).clamp(120., 260.))
+                .frame(frame)
+                .show_inside(ui, |ui| contents(self, ui));
+        } else {
+            egui::SidePanel::right("canvas-selection")
+                .resizable(false)
+                .exact_width(300.)
+                .frame(frame)
+                .show_inside(ui, |ui| contents(self, ui));
+        }
+    }
+
     fn canvas_inspector(&mut self, ui: &mut egui::Ui) {
         if self.canvas_ui.selected.len() > 1 {
             ui.label(format!(
@@ -987,7 +1015,7 @@ impl App {
                     ("Shrink", 0., 0.9),
                     ("Enlarge", 0., 1.1),
                 ] {
-                    if ui.small_button(label).clicked() {
+                    if crate::widgets::small_button(ui, label).clicked() {
                         self.transform_canvas_selection(angle, scale);
                     }
                 }

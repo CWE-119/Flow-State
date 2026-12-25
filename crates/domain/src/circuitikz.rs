@@ -18,17 +18,10 @@ pub enum DiagramKind {
 impl DiagramKind {
     /// Detect a `circuitikz`, `tikz`, `geometry`, or `network` fenced code block language tag.
     pub fn from_fence(info: &str) -> Option<Self> {
-        let token = info.split_whitespace().next().unwrap_or("");
-        if token.eq_ignore_ascii_case("circuitikz") {
-            Some(Self::Circuitikz)
-        } else if token.eq_ignore_ascii_case("tikz")
-            || token.eq_ignore_ascii_case("tikzpicture")
-            || token.eq_ignore_ascii_case("geometry")
-            || token.eq_ignore_ascii_case("network")
-        {
-            Some(Self::Tikz)
-        } else {
-            None
+        match crate::fence_language(info) {
+            "circuitikz" => Some(Self::Circuitikz),
+            "tikz" | "geometry" | "network" => Some(Self::Tikz),
+            _ => None,
         }
     }
 
@@ -115,14 +108,20 @@ pub enum ComponentKind {
     DashedArrow,
     DimensionLine,
     Resistor,
+    VariableResistor,
     Capacitor,
+    Electrolytic,
     Inductor,
     VoltageSource,
     SinusoidalSource,
     CurrentSource,
+    ControlledVoltage,
+    ControlledCurrent,
     Battery,
     Diode,
+    Zener,
     Led,
+    Fuse,
     Switch,
     Lamp,
     Ammeter,
@@ -133,14 +132,20 @@ impl ComponentKind {
     pub const ALL: &'static [Self] = &[
         Self::Wire,
         Self::Resistor,
+        Self::VariableResistor,
         Self::Capacitor,
+        Self::Electrolytic,
         Self::Inductor,
         Self::VoltageSource,
         Self::SinusoidalSource,
         Self::CurrentSource,
+        Self::ControlledVoltage,
+        Self::ControlledCurrent,
         Self::Battery,
         Self::Diode,
+        Self::Zener,
         Self::Led,
+        Self::Fuse,
         Self::Switch,
         Self::Lamp,
         Self::Ammeter,
@@ -161,6 +166,12 @@ impl ComponentKind {
             Self::DashedArrow => "Dash Arrow",
             Self::DimensionLine => "Dimension",
             Self::Resistor => "Resistor",
+            Self::VariableResistor => "Variable R",
+            Self::Electrolytic => "Polar cap",
+            Self::ControlledVoltage => "Controlled V",
+            Self::ControlledCurrent => "Controlled I",
+            Self::Zener => "Zener",
+            Self::Fuse => "Fuse",
             Self::Capacitor => "Capacitor",
             Self::Inductor => "Inductor",
             Self::VoltageSource => "Voltage",
@@ -185,6 +196,12 @@ impl ComponentKind {
             Self::DashedArrow => "dashed, ->",
             Self::DimensionLine => "dashed, <->",
             Self::Resistor => "R",
+            Self::VariableResistor => "vR",
+            Self::Electrolytic => "eC",
+            Self::ControlledVoltage => "cV",
+            Self::ControlledCurrent => "cI",
+            Self::Zener => "zD",
+            Self::Fuse => "fuse",
             Self::Capacitor => "C",
             Self::Inductor => "L",
             Self::VoltageSource => "V",
@@ -216,22 +233,35 @@ impl ComponentKind {
         let trimmed = token.trim();
         let lower = trimmed.to_ascii_lowercase();
         match trimmed {
-            "R" | "vR" | "pR" | "sR" => return Some(Self::Resistor),
-            "C" | "cC" | "eC" | "vC" => return Some(Self::Capacitor),
+            "R" | "pR" | "sR" => return Some(Self::Resistor),
+            "vR" => return Some(Self::VariableResistor),
+            "C" | "vC" => return Some(Self::Capacitor),
+            "eC" | "cC" | "pC" => return Some(Self::Electrolytic),
+            "cV" | "cvsource" => return Some(Self::ControlledVoltage),
+            "cI" | "cisource" => return Some(Self::ControlledCurrent),
+            "zD" | "zDo" | "zD*" => return Some(Self::Zener),
             "L" | "vL" => return Some(Self::Inductor),
             "V" | "V<" | "V>" | "vsource" => return Some(Self::VoltageSource),
             "sV" | "sV<" | "sV>" | "vsourcesin" => return Some(Self::SinusoidalSource),
             "I" | "I<" | "I>" | "isource" => return Some(Self::CurrentSource),
-            "D" | "Do" | "D*" | "zD" | "sD" => return Some(Self::Diode),
+            "D" | "Do" | "D*" | "sD" => return Some(Self::Diode),
             "leD" | "leDo" | "leD*" => return Some(Self::Led),
             _ => {}
         }
         match lower.as_str() {
             "short" => Some(Self::Wire),
-            "resistor" | "american resistor" | "european resistor" | "variable resistor" => {
-                Some(Self::Resistor)
+            "resistor" | "american resistor" | "european resistor" => Some(Self::Resistor),
+            "variable resistor" => Some(Self::VariableResistor),
+            "capacitor" => Some(Self::Capacitor),
+            "curved capacitor" | "polar capacitor" | "ecapacitor" => Some(Self::Electrolytic),
+            "fuse" => Some(Self::Fuse),
+            "zener diode" | "empty zener diode" | "full zener diode" => Some(Self::Zener),
+            "controlled voltage source" | "american controlled voltage source" => {
+                Some(Self::ControlledVoltage)
             }
-            "capacitor" | "curved capacitor" | "polar capacitor" => Some(Self::Capacitor),
+            "controlled current source" | "american controlled current source" => {
+                Some(Self::ControlledCurrent)
+            }
             "inductor" | "american inductor" | "cute inductor" | "european inductor" => {
                 Some(Self::Inductor)
             }
@@ -247,9 +277,7 @@ impl ComponentKind {
             | "european current source"
             | "isource" => Some(Self::CurrentSource),
             "battery" | "battery1" | "battery2" => Some(Self::Battery),
-            "diode" | "empty diode" | "full diode" | "zener diode" | "schottky diode" => {
-                Some(Self::Diode)
-            }
+            "diode" | "empty diode" | "full diode" | "schottky diode" => Some(Self::Diode),
             "led" | "empty led" | "full led" => Some(Self::Led),
             "cspst" | "ospst" | "nos" | "ncs" | "switch" | "closing switch" | "opening switch"
             | "spst" => Some(Self::Switch),
@@ -269,7 +297,9 @@ pub enum NodeKind {
     Junction,
     OpAmp,
     Npn,
+    Pnp,
     Nmos,
+    Pmos,
     AndGate,
     OrGate,
     NotGate,
@@ -300,7 +330,9 @@ impl NodeKind {
         Self::Junction,
         Self::OpAmp,
         Self::Npn,
+        Self::Pnp,
         Self::Nmos,
+        Self::Pmos,
         Self::AndGate,
         Self::OrGate,
         Self::NotGate,
@@ -331,7 +363,9 @@ impl NodeKind {
             Self::Junction => "Junction",
             Self::OpAmp => "Op-Amp",
             Self::Npn => "NPN BJT",
+            Self::Pnp => "PNP BJT",
             Self::Nmos => "NMOS",
+            Self::Pmos => "PMOS",
             Self::AndGate => "AND",
             Self::OrGate => "OR",
             Self::NotGate => "NOT",
@@ -363,7 +397,9 @@ impl NodeKind {
             Self::Junction => "circ",
             Self::OpAmp => "op amp",
             Self::Npn => "npn",
+            Self::Pnp => "pnp",
             Self::Nmos => "nmos",
+            Self::Pmos => "pmos",
             Self::AndGate => "and port",
             Self::OrGate => "or port",
             Self::NotGate => "not port",
@@ -456,6 +492,15 @@ pub struct CircuitComponent {
     pub start_terminal: Terminal,
     #[serde(default)]
     pub end_terminal: Terminal,
+    /// How the source spelled this part, such as `sD` for a diode or `pR` for a resistor.
+    #[serde(default)]
+    pub token: String,
+    /// Options the canvas doesn't draw (`mirror`, `color=red`), written back unchanged.
+    #[serde(default)]
+    pub extras: String,
+    /// The label, current and voltage keys as written (`l_`, `i<`, `v^`); empty for the default.
+    #[serde(default)]
+    pub keys: [String; 3],
 }
 
 impl CircuitComponent {
@@ -469,8 +514,42 @@ impl CircuitComponent {
             voltage: String::new(),
             start_terminal: Terminal::None,
             end_terminal: Terminal::None,
+            token: String::new(),
+            extras: String::new(),
+            keys: Default::default(),
         }
     }
+
+    /// The CircuiTikZ name to write: the original spelling while the kind is unchanged.
+    fn latex_name(&self) -> &str {
+        if ComponentKind::from_token(&self.token) == Some(self.kind) {
+            &self.token
+        } else {
+            self.kind.latex_token()
+        }
+    }
+
+    fn key<'a>(&'a self, index: usize, default: &'a str) -> &'a str {
+        if self.keys[index].is_empty() {
+            default
+        } else {
+            &self.keys[index]
+        }
+    }
+}
+
+/// An explicit TikZ path has its own dimensions, independent of its label.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Outline {
+    Circle {
+        radius: f32,
+        white_fill: bool,
+    },
+    Rectangle {
+        size: [f32; 2],
+        dashed: bool,
+        gray: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -485,6 +564,14 @@ pub struct CircuitNode {
     pub name: String,
     #[serde(default)]
     pub anchor: LabelAnchor,
+    #[serde(default)]
+    pub outline: Option<Outline>,
+    /// How the source spelled this symbol, such as `vee` or `ocirc`.
+    #[serde(default)]
+    pub token: String,
+    /// Options the canvas doesn't draw, written back unchanged.
+    #[serde(default)]
+    pub extras: String,
 }
 
 impl CircuitNode {
@@ -511,7 +598,45 @@ impl CircuitNode {
             rotation: 0,
             name: String::new(),
             anchor: LabelAnchor::Center,
+            outline: None,
+            token: String::new(),
+            extras: String::new(),
         }
+    }
+
+    /// The TikZ options to write: the original spelling while the kind is unchanged.
+    fn latex_name(&self) -> String {
+        let known = !self.token.is_empty() && node_options(&self.token).kind == self.kind;
+        let mut name = if known {
+            &self.token
+        } else {
+            self.kind.latex_token()
+        }
+        .to_owned();
+        if !self.extras.is_empty() {
+            if !name.is_empty() {
+                name.push_str(", ");
+            }
+            name.push_str(&self.extras);
+        }
+        name
+    }
+
+    fn box_size(&self) -> [f32; 2] {
+        let text = display_label(&self.label);
+        let columns = text
+            .lines()
+            .map(|line| line.chars().count())
+            .max()
+            .unwrap_or_default();
+        [
+            (columns as f32 * 0.15 + 0.55).clamp(1.3, 3.6),
+            0.76 + 0.28 * text.lines().count().saturating_sub(1) as f32,
+        ]
+    }
+
+    pub fn is_caption(&self) -> bool {
+        self.kind == NodeKind::Text && self.label.trim_start().starts_with("\\scriptsize")
     }
 
     /// Resolve a CircuiTikZ named pin anchor (e.g. `in 1`, `in 2`, `out`, `+`, `-`).
@@ -546,6 +671,23 @@ impl CircuitNode {
                 "e" | "s" | "emitter" | "source" => [0.25, -0.75],
                 _ => return None,
             },
+            // P-type devices are drawn with the emitter or source on top.
+            NodeKind::Pnp | NodeKind::Pmos => match key.as_str() {
+                "b" | "g" | "base" | "gate" => [-0.75, 0.0],
+                "e" | "s" | "emitter" | "source" => [0.25, 0.75],
+                "c" | "d" | "collector" | "drain" => [0.25, -0.75],
+                _ => return None,
+            },
+            NodeKind::Box => {
+                let [w, h] = self.box_size();
+                match key.as_str() {
+                    "east" => [w / 2., 0.],
+                    "west" => [-w / 2., 0.],
+                    "north" => [0., h / 2.],
+                    "south" => [0., -h / 2.],
+                    _ => return None,
+                }
+            }
             _ => match key.as_str() {
                 "east" => [0.6, 0.0],
                 "west" => [-0.6, 0.0],
@@ -562,32 +704,29 @@ impl CircuitNode {
         ]))
     }
 
-    /// Standard pin world points for connectivity checking in the linter.
-    pub fn pin_points(&self) -> Vec<[f32; 2]> {
+    /// Names accepted by CircuiTikZ, in physical pin order.
+    pub fn pin_names(&self) -> &'static [&'static str] {
         match self.kind {
-            NodeKind::AndGate
-            | NodeKind::OrGate
-            | NodeKind::NandGate
-            | NodeKind::NorGate
-            | NodeKind::XorGate
-            | NodeKind::XnorGate => ["in 1", "in 2", "out"]
-                .into_iter()
-                .filter_map(|p| self.pin_position(p))
-                .collect(),
-            NodeKind::NotGate | NodeKind::BufferGate => ["in", "out"]
-                .into_iter()
-                .filter_map(|p| self.pin_position(p))
-                .collect(),
-            NodeKind::OpAmp => ["-", "+", "out"]
-                .into_iter()
-                .filter_map(|p| self.pin_position(p))
-                .collect(),
-            NodeKind::Npn | NodeKind::Nmos => ["b", "c", "e"]
-                .into_iter()
-                .filter_map(|p| self.pin_position(p))
-                .collect(),
-            _ => vec![self.pos],
+            NodeKind::NotGate | NodeKind::BufferGate => &["in", "out"],
+            kind if kind.is_logic_gate() => &["in 1", "in 2", "out"],
+            NodeKind::OpAmp => &["-", "+", "out"],
+            NodeKind::Npn | NodeKind::Pnp => &["B", "C", "E"],
+            NodeKind::Nmos | NodeKind::Pmos => &["G", "D", "S"],
+            _ => &[],
         }
+    }
+
+    pub fn pin_points(&self) -> Vec<[f32; 2]> {
+        if matches!(self.outline, Some(Outline::Rectangle { .. })) {
+            return Vec::new();
+        }
+        if self.pin_names().is_empty() {
+            return vec![self.pos];
+        }
+        self.pin_names()
+            .iter()
+            .filter_map(|pin| self.pin_position(pin))
+            .collect()
     }
 }
 
@@ -670,7 +809,7 @@ pub const TEMPLATES: &[CircuitTemplate] = &[
     CircuitTemplate {
         name: "Inverting Op-Amp",
         kind: DiagramKind::Circuitikz,
-        source: "\\begin{circuitikz}\n  \\draw (0,2.5) to[R, l=$R_{in}$, o-*] (3,2.5);\n  \\draw (3,2.5) -- (3,4);\n  \\draw (3,4) to[R, l=$R_f$] (6,4);\n  \\draw (6,4) to[short, -*] (6,2);\n  \\draw (4,2) node[op amp] {};\n  \\draw (3,1.5) -- (3,0.5);\n  \\draw (3,0.5) node[ground] {};\n  \\draw (6,2) to[short, -o] (7.5,2);\n  \\node at (-0.5,2.5) {$V_{in}$};\n  \\node at (8,2) {$V_{out}$};\n\\end{circuitikz}",
+        source: "\\begin{circuitikz}\n  \\draw (0,2.5) to[R, l=$R_{in}$, o-*] (3,2.5);\n  \\draw (3,2.5) -- (3,4);\n  \\draw (3,4) to[R, l=$R_f$] (6,4);\n  \\draw (6,4) to[short, -*] (6,2);\n  \\draw (4,2) node[op amp] (A) {};\n  \\draw (A.out) -- (6,2);\n  \\draw (3,1.5) -- (3,0.5);\n  \\draw (3,0.5) node[ground] {};\n  \\draw (6,2) to[short, -o] (7.5,2);\n  \\node at (-0.5,2.5) {$V_{in}$};\n  \\node at (8,2) {$V_{out}$};\n\\end{circuitikz}",
     },
     CircuitTemplate {
         name: "RLC Series Circuit",
@@ -706,6 +845,119 @@ pub const TEMPLATES: &[CircuitTemplate] = &[
         name: "Cloud Web Cluster (Network)",
         kind: DiagramKind::Tikz,
         source: "\\begin{tikzpicture}\n  \\draw (0,2) node[cloud] (net) {Internet};\n  \\draw (3,2) node[router] (lb) {Edge LB};\n  \\draw (6,3.2) node[server] (app1) {Node 1};\n  \\draw (6,0.8) node[server] (app2) {Node 2};\n  \\draw (9,2) node[database] (db) {Primary DB};\n  \\draw[->] (0.9,2) -- (2.3,2);\n  \\draw[->] (3.7,2.2) -- (5.2,3.2);\n  \\draw[->] (3.7,1.8) -- (5.2,0.8);\n  \\draw[dashed, ->] (6.8,3.0) -- (8.3,2.2);\n  \\draw[dashed, ->] (6.8,1.0) -- (8.3,1.8);\n\\end{tikzpicture}",
+    },
+    CircuitTemplate {
+        name: "Commutative square",
+        kind: DiagramKind::Tikz,
+        source: r"\begin{tikzpicture}
+\node at (0,3) {$A$};
+\node at (4,3) {$B$};
+\node at (0,0) {$C$};
+\node at (4,0) {$D$};
+\draw[->] (0.35,3) -- node[midway, above] {$f$} (3.65,3);
+\draw[->] (0.35,0) -- node[midway, above] {$g$} (3.65,0);
+\draw[->] (0,2.65) -- (0,0.35);
+\draw[->] (4,2.65) -- (4,0.35);
+\node at (-0.32,1.5) {$u$};
+\node at (4.32,1.5) {$v$};
+\end{tikzpicture}",
+    },
+    CircuitTemplate {
+        name: "Binary decision tree",
+        kind: DiagramKind::Tikz,
+        source: r"\begin{tikzpicture}
+\node[draw, rectangle] at (3,4) {Test};
+\node[draw, rectangle] at (1,2) {Review};
+\node[draw, rectangle] at (5,2) {Accept};
+\node[draw, rectangle] at (0,0) {Reject};
+\node[draw, rectangle] at (2,0) {Accept};
+\draw[->] (3,3.62) -- (1,2.38);
+\draw[->] (3,3.62) -- (5,2.38);
+\draw[->] (1,1.62) -- (0,0.38);
+\draw[->] (1,1.62) -- (2,0.38);
+\node at (1.6,3.2) {No};
+\node at (4.4,3.2) {Yes};
+\end{tikzpicture}",
+    },
+    CircuitTemplate {
+        name: "State machine",
+        kind: DiagramKind::Tikz,
+        source: r"\begin{tikzpicture}
+\node[draw, circle] at (0,1) {$S_0$};
+\node[draw, circle] at (4,1) {$S_1$};
+\draw[->] (-1.8,1) -- (-0.5,1);
+\draw[->] (0.46,1.2) -- node[midway, above] {start} (3.54,1.2);
+\draw[->] (3.54,0.8) -- (0.46,0.8);
+\node at (2,0.52) {reset};
+\end{tikzpicture}",
+    },
+    CircuitTemplate {
+        name: "Quantum · Bell pair",
+        kind: DiagramKind::Tikz,
+        source: r"\begin{tikzpicture}
+\node at (0,2) {$|0\rangle$};
+\node at (0,0) {$|0\rangle$};
+\draw (0.5,2) -- (1.35,2);
+\node[draw, rectangle] at (2,2) {H};
+\draw (2.65,2) -- (4,2) -- (6,2);
+\draw (4,2) node[circ] {};
+\draw (4,2) -- (4,0.42);
+\node[draw, circle] at (4,0) {$+$};
+\draw (0.5,0) -- (3.58,0);
+\draw (4.42,0) -- (6,0);
+\end{tikzpicture}",
+    },
+    CircuitTemplate {
+        name: "Digital timing",
+        kind: DiagramKind::Tikz,
+        source: r"\begin{tikzpicture}
+\node at (-0.6,2.5) {CLK};
+\node at (-0.6,0.5) {Q};
+\draw (0,2) -- (1,2) -- (1,3) -- (2,3) -- (2,2) -- (3,2) -- (3,3) -- (4,3) -- (4,2) -- (5,2) -- (5,3) -- (6,3) -- (6,2) -- (7,2);
+\draw (0,0) -- (1,0) -- (1,1) -- (3,1) -- (3,0) -- (5,0) -- (5,1) -- (7,1);
+\draw[dashed] (1,3.3) -- (1,-0.3);
+\draw[dashed] (3,3.3) -- (3,-0.3);
+\draw[dashed] (5,3.3) -- (5,-0.3);
+\end{tikzpicture}",
+    },
+    CircuitTemplate {
+        name: "3D · wireframe cube",
+        kind: DiagramKind::Tikz,
+        source: r"\begin{tikzpicture}
+\draw (0,0) -- (3,0) -- (3,3) -- (0,3) -- (0,0);
+\draw (0,3) -- (1.5,4) -- (4.5,4) -- (3,3);
+\draw (3,0) -- (4.5,1) -- (4.5,4);
+\draw[dashed] (0,0) -- (1.5,1) -- (4.5,1);
+\draw[dashed] (1.5,1) -- (1.5,4);
+\end{tikzpicture}",
+    },
+    CircuitTemplate {
+        name: "Chemistry · benzene",
+        kind: DiagramKind::Tikz,
+        source: r"\begin{tikzpicture}
+\draw (0,2) -- (1,3.73) -- (3,3.73) -- (4,2) -- (3,0.27) -- (1,0.27) -- (0,2);
+\draw (1.15,3.48) -- (2.85,3.48);
+\draw (3.71,2) -- (2.86,0.53);
+\draw (1.14,0.53) -- (0.29,2);
+\end{tikzpicture}",
+    },
+    CircuitTemplate {
+        name: "Karnaugh map · XOR",
+        kind: DiagramKind::Tikz,
+        source: r"\begin{tikzpicture}
+\draw (0,0) -- (3,0) -- (3,2) -- (0,2) -- (0,0);
+\draw (1.5,0) -- (1.5,2);
+\draw (0,1) -- (3,1);
+\node at (-0.5,2.5) {A / B};
+\node at (0.75,2.5) {0};
+\node at (2.25,2.5) {1};
+\node at (-0.5,1.5) {0};
+\node at (-0.5,0.5) {1};
+\node at (0.75,1.5) {0};
+\node at (2.25,1.5) {1};
+\node at (0.75,0.5) {1};
+\node at (2.25,0.5) {0};
+\end{tikzpicture}",
     },
 ];
 
@@ -843,8 +1095,12 @@ impl CircuitDiagram {
                 }
                 diagram.nodes.push(node);
             } else if let Some((comps, nodes)) =
-                parse_draw_statement(trimmed, &diagram.nodes, &named_nodes, &named_coords)
+                parse_draw_statement(trimmed, &diagram.nodes, &named_nodes, &mut named_coords)
             {
+                if diagram.element_count() + comps.len() + nodes.len() > MAX_ELEMENTS {
+                    diagram.raw_lines.push(trimmed.to_owned());
+                    continue;
+                }
                 for comp in comps {
                     if diagram.element_count() < MAX_ELEMENTS {
                         diagram.components.push(comp);
@@ -885,65 +1141,19 @@ impl CircuitDiagram {
         } else {
             let _ = writeln!(out, "\\begin{{{env}}}[{}]", self.env_options.trim());
         }
-        for comp in &self.components {
-            let x1 = fmt_coord(comp.from[0]);
-            let y1 = fmt_coord(comp.from[1]);
-            let x2 = fmt_coord(comp.to[0]);
-            let y2 = fmt_coord(comp.to[1]);
-            match comp.kind {
-                ComponentKind::Arrow
-                | ComponentKind::BidirectionalArrow
-                | ComponentKind::DashedLine
-                | ComponentKind::DashedArrow
-                | ComponentKind::DimensionLine => {
-                    let style = comp.kind.latex_token();
-                    if comp.label.trim().is_empty() {
-                        let _ = writeln!(out, "  \\draw[{style}] ({x1},{y1}) -- ({x2},{y2});");
-                    } else {
-                        let _ = writeln!(
-                            out,
-                            "  \\draw[{style}] ({x1},{y1}) -- node[midway, above] {{{}}} ({x2},{y2});",
-                            comp.label.trim()
-                        );
-                    }
-                }
-                ComponentKind::Wire
-                    if comp.label.trim().is_empty()
-                        && comp.current.trim().is_empty()
-                        && comp.voltage.trim().is_empty()
-                        && comp.start_terminal == Terminal::None
-                        && comp.end_terminal == Terminal::None =>
-                {
-                    let _ = writeln!(out, "  \\draw ({x1},{y1}) -- ({x2},{y2});");
-                }
-                _ => {
-                    let mut opts = vec![comp.kind.latex_token().to_owned()];
-                    if !comp.label.trim().is_empty() {
-                        opts.push(format!("l={}", format_option_value(&comp.label)));
-                    }
-                    if !comp.current.trim().is_empty() {
-                        opts.push(format!("i={}", format_option_value(&comp.current)));
-                    }
-                    if !comp.voltage.trim().is_empty() {
-                        opts.push(format!("v={}", format_option_value(&comp.voltage)));
-                    }
-                    if comp.start_terminal != Terminal::None || comp.end_terminal != Terminal::None
-                    {
-                        opts.push(format!(
-                            "{}-{}",
-                            comp.start_terminal.code(),
-                            comp.end_terminal.code()
-                        ));
-                    }
-                    let _ = writeln!(
-                        out,
-                        "  \\draw ({x1},{y1}) to[{}] ({x2},{y2});",
-                        opts.join(", ")
-                    );
-                }
-            }
+        // A filled shape would cover the labels on it, so it goes first where it can.
+        let (below, rest): (Vec<&String>, Vec<&String>) =
+            self.raw_lines.iter().partition(|line| is_backdrop(line));
+        for line in below {
+            let _ = writeln!(out, "  {line}");
         }
-        for node in &self.nodes {
+        // Write named pins before paths. A TeX renderer can choose its own symbol
+        // dimensions and still terminate the wires exactly on the pin.
+        let mut pins = HashMap::new();
+        let key = |p: [f32; 2]| p.map(|x| (x * 100.).round() as i32);
+        let mut reserved: std::collections::HashSet<String> =
+            self.nodes.iter().map(|n| n.name.clone()).collect();
+        for (index, node) in self.nodes.iter().enumerate() {
             let x = fmt_coord(node.pos[0]);
             let y = fmt_coord(node.pos[1]);
             let rot = if node.rotation.rem_euclid(360) != 0 {
@@ -951,18 +1161,71 @@ impl CircuitDiagram {
             } else {
                 String::new()
             };
-            let name_part = if node.name.trim().is_empty() {
+            let mut name = node.name.trim().to_owned();
+            if !node.pin_names().is_empty() {
+                if name.is_empty() {
+                    name = format!("flowpin{index}");
+                    while !reserved.insert(name.clone()) {
+                        name.push('x');
+                    }
+                }
+                for pin in node.pin_names() {
+                    if let Some(p) = node.pin_position(pin) {
+                        pins.insert(key(p), format!("{name}.{pin}"));
+                    }
+                }
+            }
+            let name_part = if name.is_empty() {
                 String::new()
             } else {
-                format!(" ({})", node.name.trim())
+                format!(" ({name})")
             };
             let label = node.label.trim();
+            if let Some(outline) = &node.outline {
+                match outline {
+                    Outline::Circle { radius, white_fill } => {
+                        let cmd = if *white_fill {
+                            "filldraw[white]"
+                        } else {
+                            "draw"
+                        };
+                        let _ =
+                            writeln!(out, "  \\{cmd} ({x},{y}) circle ({});", fmt_coord(*radius));
+                    }
+                    Outline::Rectangle {
+                        size: [w, h],
+                        dashed,
+                        gray,
+                    } => {
+                        let style = match (dashed, gray) {
+                            (true, true) => "[dashed,gray]",
+                            (true, false) => "[dashed]",
+                            (false, true) => "[gray]",
+                            _ => "",
+                        };
+                        let _ = writeln!(
+                            out,
+                            "  \\draw{style} ({},{}) rectangle ({},{});",
+                            fmt_coord(node.pos[0] - w / 2.),
+                            fmt_coord(node.pos[1] - h / 2.),
+                            fmt_coord(node.pos[0] + w / 2.),
+                            fmt_coord(node.pos[1] + h / 2.)
+                        );
+                    }
+                }
+                continue;
+            }
             match node.kind {
                 NodeKind::Box | NodeKind::Circle => {
-                    let tok = node.kind.latex_token();
+                    let tok = node.latex_name();
+                    let align = if label.contains(r"\\") && !tok.contains("align=") {
+                        ", align=center"
+                    } else {
+                        ""
+                    };
                     let _ = writeln!(
                         out,
-                        "  \\node[{tok}{rot}]{name_part} at ({x},{y}) {{{label}}};"
+                        "  \\node[{tok}{rot}{align}]{name_part} at ({x},{y}) {{{label}}};"
                     );
                 }
                 NodeKind::Text => {
@@ -972,6 +1235,9 @@ impl CircuitDiagram {
                     }
                     if node.rotation.rem_euclid(360) != 0 {
                         opts.push(format!("rotate={}", node.rotation.rem_euclid(360)));
+                    }
+                    if !node.extras.is_empty() {
+                        opts.push(node.extras.clone());
                     }
                     if opts.is_empty() {
                         let _ = writeln!(out, "  \\node{name_part} at ({x},{y}) {{{label}}};");
@@ -984,7 +1250,7 @@ impl CircuitDiagram {
                     }
                 }
                 _ => {
-                    let tok = node.kind.latex_token();
+                    let tok = node.latex_name();
                     let _ = writeln!(
                         out,
                         "  \\draw ({x},{y}) node[{tok}{rot}]{name_part} {{{label}}};"
@@ -992,7 +1258,80 @@ impl CircuitDiagram {
                 }
             }
         }
-        for line in &self.raw_lines {
+        let coord = |p: [f32; 2]| {
+            pins.get(&key(p))
+                .cloned()
+                .unwrap_or_else(|| format!("{},{}", fmt_coord(p[0]), fmt_coord(p[1])))
+        };
+        for comp in &self.components {
+            let from = coord(comp.from);
+            let to = coord(comp.to);
+            match comp.kind {
+                ComponentKind::Arrow
+                | ComponentKind::BidirectionalArrow
+                | ComponentKind::DashedLine
+                | ComponentKind::DashedArrow
+                | ComponentKind::DimensionLine => {
+                    let style = comp.kind.latex_token();
+                    if comp.label.trim().is_empty() {
+                        let _ = writeln!(out, "  \\draw[{style}] ({from}) -- ({to});");
+                    } else {
+                        let _ = writeln!(
+                            out,
+                            "  \\draw[{style}] ({from}) -- node[midway, above] {{{}}} ({to});",
+                            comp.label.trim()
+                        );
+                    }
+                }
+                ComponentKind::Wire
+                    if comp.label.trim().is_empty()
+                        && comp.current.trim().is_empty()
+                        && comp.voltage.trim().is_empty()
+                        && comp.extras.is_empty()
+                        && comp.start_terminal == Terminal::None
+                        && comp.end_terminal == Terminal::None =>
+                {
+                    let _ = writeln!(out, "  \\draw ({from}) -- ({to});");
+                }
+                _ => {
+                    let mut opts = vec![comp.latex_name().to_owned()];
+                    if !comp.label.trim().is_empty() {
+                        opts.push(format!(
+                            "{}={}",
+                            comp.key(0, "l"),
+                            format_option_value(&comp.label)
+                        ));
+                    }
+                    if !comp.current.trim().is_empty() {
+                        opts.push(format!(
+                            "{}={}",
+                            comp.key(1, "i"),
+                            format_option_value(&comp.current)
+                        ));
+                    }
+                    if !comp.voltage.trim().is_empty() {
+                        opts.push(format!(
+                            "{}={}",
+                            comp.key(2, "v"),
+                            format_option_value(&comp.voltage)
+                        ));
+                    }
+                    if comp.start_terminal != Terminal::None || comp.end_terminal != Terminal::None
+                    {
+                        opts.push(format!(
+                            "{}-{}",
+                            comp.start_terminal.code(),
+                            comp.end_terminal.code()
+                        ));
+                    }
+                    if !comp.extras.is_empty() {
+                        opts.push(comp.extras.clone());
+                    }
+                    let _ = writeln!(out, "  \\draw ({from}) to[{}] ({to});", opts.join(", "));
+                }
+            }
+        }
+        for line in rest {
             let trimmed = line.trim();
             if !trimmed.is_empty() {
                 let _ = writeln!(out, "  {trimmed}");
@@ -1035,12 +1374,26 @@ impl CircuitDiagram {
             include(comp.to[0], comp.to[1], 0.55, 0.55);
         }
         for node in &self.nodes {
+            if let Some(outline) = &node.outline {
+                match outline {
+                    Outline::Circle { radius, .. } => {
+                        include(node.pos[0], node.pos[1], *radius, *radius)
+                    }
+                    Outline::Rectangle { size, .. } => {
+                        include(node.pos[0], node.pos[1], size[0] * 0.5, size[1] * 0.5)
+                    }
+                }
+                continue;
+            }
             let (px, py) = match node.kind {
                 NodeKind::OpAmp | NodeKind::Box | NodeKind::Cloud => (1.15, 0.85),
                 k if k.is_logic_gate() || k.is_network() => (1.10, 0.75),
-                NodeKind::Npn | NodeKind::Nmos | NodeKind::Circle | NodeKind::Triangle => {
-                    (0.85, 0.85)
-                }
+                NodeKind::Npn
+                | NodeKind::Pnp
+                | NodeKind::Nmos
+                | NodeKind::Pmos
+                | NodeKind::Circle
+                | NodeKind::Triangle => (0.85, 0.85),
                 NodeKind::Text | NodeKind::PointMarker => (0.45, 0.35),
                 _ => (0.60, 0.65),
             };
@@ -1052,6 +1405,86 @@ impl CircuitDiagram {
         ([min_x, min_y], [max_x, max_y])
     }
 
+    /// Place small captions beside the lead they describe. Never rewrite the
+    /// source coordinate, as the user may be editing the original TikZ too.
+    pub fn draw_node(&self, node: &CircuitNode, out: &mut Vec<DrawCmd>) {
+        let first = out.len();
+        node_primitives(node, out);
+        if node.kind != NodeKind::Text {
+            return;
+        }
+        let Some(DrawCmd::Text {
+            pos,
+            size,
+            align,
+            style,
+            ..
+        }) = out.get_mut(first)
+        else {
+            return;
+        };
+        if matches!(node.anchor, LabelAnchor::Left | LabelAnchor::Right) {
+            let side = if node.anchor == LabelAnchor::Left {
+                -1.
+            } else {
+                1.
+            };
+            for border in &self.nodes {
+                if let Some(Outline::Rectangle { size, .. }) = border.outline
+                    && (border.pos[1] - pos[1]).abs() <= size[1] / 2.
+                {
+                    let edge = border.pos[0] + side * size[0] / 2.;
+                    if (pos[0] - edge).abs() < 0.33 {
+                        pos[0] = edge + side * 0.16;
+                    }
+                }
+            }
+        }
+        if !node.is_caption() {
+            return;
+        }
+        *size = 0.205;
+        *style = StrokeStyle::Secondary;
+        if node.anchor != LabelAnchor::Center {
+            if matches!(node.anchor, LabelAnchor::Left | LabelAnchor::Right) {
+                pos[1] += 0.17;
+            }
+            return;
+        }
+        if let Some(gate) = self
+            .nodes
+            .iter()
+            .find(|n| n.kind.is_logic_gate() && n.pos == node.pos)
+        {
+            if matches!(gate.kind, NodeKind::NotGate | NodeKind::BufferGate) {
+                pos[0] -= 0.16;
+                *size = 0.155;
+            }
+            return;
+        }
+        // A label beside a vertical bus is aligned away from its nearest line.
+        let [x, y] = node.pos;
+        if let Some(wire) = self
+            .components
+            .iter()
+            .filter(|c| {
+                c.kind == ComponentKind::Wire
+                    && c.from[0] == c.to[0]
+                    && (x - c.from[0]).abs() < 0.48
+                    && (c.from[1].min(c.to[1])..=c.from[1].max(c.to[1])).contains(&y)
+            })
+            .min_by(|a, b| (x - a.from[0]).abs().total_cmp(&(x - b.from[0]).abs()))
+        {
+            let left = x < wire.from[0];
+            *align = if left {
+                TextAlign::Right
+            } else {
+                TextAlign::Left
+            };
+            pos[0] = wire.from[0] + if left { -0.15 } else { 0.15 };
+        }
+    }
+
     /// Emit all schematic vector drawing commands in TikZ world coordinates.
     pub fn primitives(&self) -> Vec<DrawCmd> {
         let mut out = Vec::with_capacity(self.components.len() * 6 + self.nodes.len() * 8);
@@ -1059,7 +1492,7 @@ impl CircuitDiagram {
             component_primitives(comp, &mut out);
         }
         for node in &self.nodes {
-            node_primitives(node, &mut out);
+            self.draw_node(node, &mut out);
         }
         out
     }
@@ -1079,7 +1512,7 @@ impl CircuitDiagram {
         let pad = 0.45;
         let world_w = (max[0] - min[0] + pad * 2.0).max(3.5);
         let world_h = (max[1] - min[1] + pad * 2.0).max(1.8);
-        let scale = 60.0_f32;
+        let scale = 60.0_f32.min(3200.0 / world_w).min(2400.0 / world_h);
         let width = (world_w * scale).clamp(220.0, 3200.0);
         let height = (world_h * scale).clamp(110.0, 2400.0);
         let origin_x = (-min[0] + pad) * scale;
@@ -1220,7 +1653,7 @@ impl CircuitDiagram {
                     style,
                 } => {
                     let (x, y) = map(pos);
-                    let px = (size * scale * 0.85).clamp(10.0, 26.0);
+                    let px = (size * scale * 0.85).clamp(if size < 0.2 { 7.5 } else { 10.0 }, 26.0);
                     let anchor = match align {
                         TextAlign::Center => "middle",
                         TextAlign::Left => "start",
@@ -1231,7 +1664,24 @@ impl CircuitDiagram {
                         "<text x=\"{x:.2}\" y=\"{:.2}\" fill=\"{}\" font-size=\"{px:.1}\" text-anchor=\"{anchor}\">{}</text>",
                         y + px * 0.35,
                         stroke_color(style),
-                        crate::diagrams::escape_xml(&text)
+                        label_runs(&text)
+                            .iter()
+                            .map(|(run, level)| {
+                                let run = crate::diagrams::escape_xml(run);
+                                // Shift with dy, which every SVG renderer supports.
+                                match level {
+                                    0 => run,
+                                    level => {
+                                        let dy = -f32::from(*level) * px * 0.3;
+                                        let small = px * 0.72;
+                                        format!(
+                                            "<tspan dy=\"{dy:.1}\" font-size=\"{small:.1}\">{run}</tspan><tspan dy=\"{:.1}\">\u{200b}</tspan>",
+                                            -dy
+                                        )
+                                    }
+                                }
+                            })
+                            .collect::<String>()
                     );
                 }
             }
@@ -1484,7 +1934,7 @@ pub fn component_primitives(comp: &CircuitComponent, out: &mut Vec<DrawCmd>) {
             }
             symbol_half_height = 0.16;
         }
-        ComponentKind::Resistor => {
+        ComponentKind::Resistor | ComponentKind::VariableResistor => {
             out.push(DrawCmd::Line {
                 a: comp.from,
                 b: pt(-half, 0.0),
@@ -1516,8 +1966,79 @@ pub fn component_primitives(comp: &CircuitComponent, out: &mut Vec<DrawCmd>) {
                 fill: None,
                 stroke: Some(StrokeStyle::Component),
             });
+            if comp.kind == ComponentKind::VariableResistor {
+                let (a, b) = (pt(-half * 0.7, -amp - 0.12), pt(half * 0.7, amp + 0.14));
+                out.push(DrawCmd::Line {
+                    a,
+                    b,
+                    width: 1.6,
+                    style: StrokeStyle::Component,
+                });
+                out.push(arrow_head(a, b, 0.15));
+                symbol_half_height = amp + 0.14;
+            }
         }
-        ComponentKind::Capacitor => {
+        ComponentKind::Fuse => {
+            let h = 0.13;
+            symbol_half_height = h;
+            out.push(DrawCmd::Polyline {
+                points: vec![pt(-half, -h), pt(half, -h), pt(half, h), pt(-half, h)],
+                width: 2.0,
+                closed: true,
+                fill: Some(FillStyle::Background),
+                stroke: Some(StrokeStyle::Component),
+            });
+            out.push(DrawCmd::Line {
+                a: comp.from,
+                b: comp.to,
+                width: 1.8,
+                style: StrokeStyle::Wire,
+            });
+        }
+        ComponentKind::ControlledVoltage | ComponentKind::ControlledCurrent => {
+            let r = (half * 0.85).clamp(0.24, 0.42);
+            symbol_half_height = r;
+            for (a, b) in [(comp.from, pt(-r, 0.)), (pt(r, 0.), comp.to)] {
+                out.push(DrawCmd::Line {
+                    a,
+                    b,
+                    width: 1.8,
+                    style: StrokeStyle::Wire,
+                });
+            }
+            out.push(DrawCmd::Polyline {
+                points: vec![pt(-r, 0.), pt(0., r), pt(r, 0.), pt(0., -r)],
+                width: 2.0,
+                closed: true,
+                fill: Some(FillStyle::Background),
+                stroke: Some(StrokeStyle::Component),
+            });
+            if comp.kind == ComponentKind::ControlledCurrent {
+                let (a, b) = (pt(-r * 0.55, 0.), pt(r * 0.6, 0.));
+                out.push(DrawCmd::Line {
+                    a,
+                    b,
+                    width: 1.8,
+                    style: StrokeStyle::Component,
+                });
+                out.push(arrow_head(a, b, 0.13));
+            } else {
+                let (s, p) = (r * 0.2, r * 0.48);
+                for (a, b) in [
+                    (pt(p - s, 0.), pt(p + s, 0.)),
+                    (pt(p, -s), pt(p, s)),
+                    (pt(-p, -s), pt(-p, s)),
+                ] {
+                    out.push(DrawCmd::Line {
+                        a,
+                        b,
+                        width: 1.6,
+                        style: StrokeStyle::Component,
+                    });
+                }
+            }
+        }
+        ComponentKind::Capacitor | ComponentKind::Electrolytic => {
             let gap = 0.09_f32.min(len * 0.12);
             let plate = 0.30_f32;
             symbol_half_height = plate;
@@ -1545,6 +2066,34 @@ pub fn component_primitives(comp: &CircuitComponent, out: &mut Vec<DrawCmd>) {
                 width: 2.3,
                 style: StrokeStyle::Component,
             });
+            if comp.kind == ComponentKind::Electrolytic {
+                // The second plate curves away and a plus marks the first one.
+                out.pop();
+                out.push(DrawCmd::Polyline {
+                    points: (-6..=6)
+                        .map(|i| {
+                            let n = i as f32 / 6.;
+                            pt(gap + 0.1 * n * n, n * plate)
+                        })
+                        .collect(),
+                    width: 2.3,
+                    closed: false,
+                    fill: None,
+                    stroke: Some(StrokeStyle::Component),
+                });
+                let (t, n) = (-gap - 0.17, 0.2);
+                for (a, b) in [
+                    (pt(t - 0.06, n), pt(t + 0.06, n)),
+                    (pt(t, n - 0.06), pt(t, n + 0.06)),
+                ] {
+                    out.push(DrawCmd::Line {
+                        a,
+                        b,
+                        width: 1.4,
+                        style: StrokeStyle::Component,
+                    });
+                }
+            }
         }
         ComponentKind::Inductor => {
             out.push(DrawCmd::Line {
@@ -1732,7 +2281,7 @@ pub fn component_primitives(comp: &CircuitComponent, out: &mut Vec<DrawCmd>) {
                 style: StrokeStyle::Component,
             });
         }
-        ComponentKind::Diode | ComponentKind::Led => {
+        ComponentKind::Diode | ComponentKind::Zener | ComponentKind::Led => {
             let d = (half * 0.55).clamp(0.16, 0.25);
             symbol_half_height = d;
             out.push(DrawCmd::Line {
@@ -1760,6 +2309,16 @@ pub fn component_primitives(comp: &CircuitComponent, out: &mut Vec<DrawCmd>) {
                 width: 2.3,
                 style: StrokeStyle::Component,
             });
+            if comp.kind == ComponentKind::Zener {
+                for side in [-1., 1.] {
+                    out.push(DrawCmd::Line {
+                        a: pt(d, d * side),
+                        b: pt(d + 0.09 * side, d * side + 0.06 * side),
+                        width: 2.0,
+                        style: StrokeStyle::Component,
+                    });
+                }
+            }
             if comp.kind == ComponentKind::Led {
                 for offset in [-0.08_f32, 0.12] {
                     let s = pt(offset, d + 0.08);
@@ -1842,23 +2401,37 @@ pub fn component_primitives(comp: &CircuitComponent, out: &mut Vec<DrawCmd>) {
     } else {
         1.0
     };
+    // Text beside an upright part starts at its edge, so long labels never cross it.
+    let place = |gap: f32| {
+        let side = nx * gap;
+        if nx.abs() > 0.75 {
+            let align = if side > 0.0 {
+                TextAlign::Left
+            } else {
+                TextAlign::Right
+            };
+            (pt(0.0, gap - 0.14 * gap.signum()), align)
+        } else {
+            (pt(0.0, gap), TextAlign::Center)
+        }
+    };
     if !comp.label.trim().is_empty() {
-        let offset = (symbol_half_height + 0.28) * label_sign;
+        let (pos, align) = place((symbol_half_height + 0.28) * label_sign);
         out.push(DrawCmd::Text {
-            pos: pt(0.0, offset),
+            pos,
             text: display_label(&comp.label),
             size: 0.25,
-            align: TextAlign::Center,
+            align,
             style: StrokeStyle::Label,
         });
     }
     if !comp.voltage.trim().is_empty() {
-        let offset = -(symbol_half_height + 0.28) * label_sign;
+        let (pos, align) = place(-(symbol_half_height + 0.28) * label_sign);
         out.push(DrawCmd::Text {
-            pos: pt(0.0, offset),
+            pos,
             text: display_label(&comp.voltage),
             size: 0.22,
-            align: TextAlign::Center,
+            align,
             style: StrokeStyle::Secondary,
         });
     }
@@ -1886,6 +2459,25 @@ pub fn component_primitives(comp: &CircuitComponent, out: &mut Vec<DrawCmd>) {
     }
 }
 
+/// A filled arrow head at `b`, pointing away from `a`.
+fn arrow_head(a: [f32; 2], b: [f32; 2], size: f32) -> DrawCmd {
+    let length = (b[0] - a[0]).hypot(b[1] - a[1]).max(1e-4);
+    let (ux, uy) = ((b[0] - a[0]) / length, (b[1] - a[1]) / length);
+    let side = |sign: f32| {
+        [
+            b[0] - ux * size - uy * size * 0.45 * sign,
+            b[1] - uy * size + ux * size * 0.45 * sign,
+        ]
+    };
+    DrawCmd::Polyline {
+        points: vec![b, side(1.), side(-1.)],
+        width: 1.,
+        closed: true,
+        fill: Some(FillStyle::Ink),
+        stroke: Some(StrokeStyle::Component),
+    }
+}
+
 fn quad_bezier(p0: [f32; 2], p1: [f32; 2], p2: [f32; 2], steps: usize) -> Vec<[f32; 2]> {
     (0..=steps)
         .map(|i| {
@@ -1909,6 +2501,60 @@ pub fn node_primitives(node: &CircuitNode, out: &mut Vec<DrawCmd>) {
         ]
     };
 
+    if let Some(outline) = &node.outline {
+        match outline {
+            Outline::Circle { radius, white_fill } => out.push(DrawCmd::Circle {
+                center: node.pos,
+                radius: *radius,
+                width: 1.3,
+                fill: white_fill.then_some(FillStyle::Background),
+                stroke: (!white_fill).then_some(StrokeStyle::Component),
+            }),
+            Outline::Rectangle {
+                size: [w, h],
+                dashed,
+                gray,
+            } => {
+                let [x, y] = node.pos;
+                let (a, b) = (w / 2., h / 2.);
+                let corners = [
+                    [x - a, y - b],
+                    [x + a, y - b],
+                    [x + a, y + b],
+                    [x - a, y + b],
+                    [x - a, y - b],
+                ];
+                let style = if *gray {
+                    StrokeStyle::Secondary
+                } else {
+                    StrokeStyle::Component
+                };
+                for edge in corners.windows(2) {
+                    let [dx, dy] = [0, 1].map(|axis| edge[1][axis] - edge[0][axis]);
+                    let count = if *dashed {
+                        (dx.hypot(dy) / 0.25).ceil().clamp(1., 256.) as usize
+                    } else {
+                        1
+                    };
+                    let at = |t: f32| {
+                        [
+                            edge[0][0] + dx * t / count as f32,
+                            edge[0][1] + dy * t / count as f32,
+                        ]
+                    };
+                    for n in 0..count {
+                        out.push(DrawCmd::Line {
+                            a: at(n as f32),
+                            b: at(n as f32 + if *dashed { 0.55 } else { 1. }),
+                            width: 1.,
+                            style,
+                        });
+                    }
+                }
+            }
+        }
+        return;
+    }
     match node.kind {
         NodeKind::Ground => {
             out.push(DrawCmd::Line {
@@ -2227,7 +2873,7 @@ pub fn node_primitives(node: &CircuitNode, out: &mut Vec<DrawCmd>) {
                 });
             }
         }
-        NodeKind::Npn => {
+        NodeKind::Npn | NodeKind::Pnp => {
             out.push(DrawCmd::Circle {
                 center: node.pos,
                 radius: 0.48,
@@ -2272,7 +2918,12 @@ pub fn node_primitives(node: &CircuitNode, out: &mut Vec<DrawCmd>) {
                 style: StrokeStyle::Wire,
             });
             out.push(DrawCmd::Polyline {
-                points: vec![pt(0.22, -0.43), pt(0.05, -0.42), pt(0.14, -0.27)],
+                points: if node.kind == NodeKind::Npn {
+                    vec![pt(0.22, -0.43), pt(0.05, -0.42), pt(0.14, -0.27)]
+                } else {
+                    // The emitter is on top and its arrow points at the base.
+                    vec![pt(-0.12, 0.18), pt(0.05, 0.18), pt(-0.04, 0.33)]
+                },
                 width: 1.0,
                 closed: true,
                 fill: Some(FillStyle::Ink),
@@ -2288,7 +2939,8 @@ pub fn node_primitives(node: &CircuitNode, out: &mut Vec<DrawCmd>) {
                 });
             }
         }
-        NodeKind::Nmos => {
+        NodeKind::Nmos | NodeKind::Pmos => {
+            let gate_bubble = node.kind == NodeKind::Pmos;
             out.push(DrawCmd::Circle {
                 center: node.pos,
                 radius: 0.48,
@@ -2297,11 +2949,20 @@ pub fn node_primitives(node: &CircuitNode, out: &mut Vec<DrawCmd>) {
                 stroke: Some(StrokeStyle::Secondary),
             });
             out.push(DrawCmd::Line {
-                a: pt(-0.75, -0.22),
-                b: pt(-0.26, -0.22),
+                a: pt(-0.75, 0.0),
+                b: pt(if gate_bubble { -0.38 } else { -0.26 }, 0.0),
                 width: 1.8,
                 style: StrokeStyle::Wire,
             });
+            if gate_bubble {
+                out.push(DrawCmd::Circle {
+                    center: pt(-0.32, 0.0),
+                    radius: 0.06,
+                    width: 1.6,
+                    fill: Some(FillStyle::Background),
+                    stroke: Some(StrokeStyle::Component),
+                });
+            }
             out.push(DrawCmd::Line {
                 a: pt(-0.26, -0.26),
                 b: pt(-0.26, 0.26),
@@ -2350,8 +3011,7 @@ pub fn node_primitives(node: &CircuitNode, out: &mut Vec<DrawCmd>) {
         }
         NodeKind::Box => {
             let pretty = display_label(&node.label);
-            let width = ((pretty.chars().count() as f32 * 0.15) + 0.55).clamp(1.3, 3.6);
-            let height = 0.76;
+            let [width, height] = node.box_size();
             out.push(DrawCmd::Rect {
                 center: node.pos,
                 size: [width, height],
@@ -2360,10 +3020,11 @@ pub fn node_primitives(node: &CircuitNode, out: &mut Vec<DrawCmd>) {
                 fill: Some(FillStyle::Surface),
                 stroke: Some(StrokeStyle::Component),
             });
-            if !pretty.is_empty() {
+            let center = pretty.lines().count().saturating_sub(1) as f32 / 2.;
+            for (i, line) in pretty.lines().enumerate() {
                 out.push(DrawCmd::Text {
-                    pos: node.pos,
-                    text: pretty,
+                    pos: [node.pos[0], node.pos[1] + (center - i as f32) * 0.32],
+                    text: line.to_owned(),
                     size: 0.24,
                     align: TextAlign::Center,
                     style: StrokeStyle::Label,
@@ -2722,7 +3383,22 @@ pub fn display_label(raw: &str) -> String {
     if s.is_empty() {
         return s;
     }
-    s = s.replace('$', "");
+    s = s.replace('$', "").replace(r"\\", "\n");
+    // Size directives control the presentation. Keep them in the original TeX.
+    for command in [
+        r"\scriptsize",
+        r"\footnotesize",
+        r"\tiny",
+        r"\small",
+        r"\normalsize",
+        r"\large",
+    ] {
+        if let Some(text) = s.trim_start().strip_prefix(command)
+            && !text.starts_with(|c: char| c.is_ascii_alphabetic())
+        {
+            s = text.trim_start().to_owned();
+        }
+    }
     for macro_name in ["\\text{", "\\mathrm{", "\\mathbf{", "\\mathit{"] {
         while let Some(pos) = s.find(macro_name) {
             let content_start = pos + macro_name.len();
@@ -2735,6 +3411,8 @@ pub fn display_label(raw: &str) -> String {
         }
     }
     for (from, to) in [
+        ("\\rangle", "⟩"),
+        ("\\langle", "⟨"),
         ("\\Omega", "Ω"),
         ("\\omega", "ω"),
         ("\\Delta", "Δ"),
@@ -2807,10 +3485,11 @@ pub fn display_label(raw: &str) -> String {
             if let Some(pretty) = converted {
                 out.push_str(&pretty);
             } else {
+                // No Unicode form for the whole group: keep it for `label_runs`.
                 out.push(chars[i]);
-                for &ch in group {
-                    out.push(ch);
-                }
+                out.push('{');
+                out.extend(group.iter().filter(|ch| !matches!(ch, '{' | '}')));
+                out.push('}');
             }
             i = next_i;
             continue;
@@ -2821,6 +3500,30 @@ pub fn display_label(raw: &str) -> String {
         i += 1;
     }
     out.trim().to_owned()
+}
+
+/// Splits a `display_label` into runs at the baseline (0), raised (1) or lowered (-1).
+pub fn label_runs(text: &str) -> Vec<(String, i8)> {
+    let mut runs = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find(['_', '^']) {
+        let level = if rest[at..].starts_with('_') { -1 } else { 1 };
+        let Some((group, tail)) = rest[at + 1..]
+            .strip_prefix('{')
+            .and_then(|group| group.split_once('}'))
+        else {
+            break;
+        };
+        if at > 0 {
+            runs.push((rest[..at].to_owned(), 0));
+        }
+        runs.push((group.to_owned(), level));
+        rest = tail;
+    }
+    if !rest.is_empty() || runs.is_empty() {
+        runs.push((rest.to_owned(), 0));
+    }
+    runs
 }
 
 fn find_matching_brace(s: &str) -> Option<usize> {
@@ -2904,6 +3607,17 @@ fn to_superscript(ch: char) -> Option<char> {
 // ---------------------------------------------------------------------------
 // CircuiTikZ / TikZ Parser Internals
 // ---------------------------------------------------------------------------
+
+/// A filled path between plain coordinates, which needs nothing the drawing names.
+fn is_backdrop(statement: &str) -> bool {
+    let command = statement.starts_with("\\fill")
+        || (statement.starts_with("\\draw[") && statement.contains("fill="));
+    let plain = statement.split('(').skip(1).all(|part| {
+        let inside = part.split(')').next().unwrap_or_default();
+        !inside.contains(|c: char| c.is_ascii_alphabetic() || c == '\\')
+    });
+    command && plain
+}
 
 fn extract_environment(
     source: &str,
@@ -3179,8 +3893,14 @@ fn split_top_level_commas(input: &str) -> Vec<&str> {
     let mut brace_depth = 0usize;
     let mut paren_depth = 0usize;
     let mut start = 0usize;
+    let mut escaped = false;
     for (idx, ch) in input.char_indices() {
+        if std::mem::take(&mut escaped) {
+            // `\,` is a thin space, not a separator.
+            continue;
+        }
         match ch {
+            '\\' => escaped = true,
             '{' => brace_depth += 1,
             '}' => brace_depth = brace_depth.saturating_sub(1),
             '(' if brace_depth == 0 => paren_depth += 1,
@@ -3199,7 +3919,17 @@ fn split_top_level_commas(input: &str) -> Vec<&str> {
     parts
 }
 
-fn parse_node_kind_and_meta(opts: &str) -> (NodeKind, i16, LabelAnchor) {
+struct NodeOptions {
+    kind: NodeKind,
+    rotation: i16,
+    anchor: LabelAnchor,
+    token: String,
+    extras: String,
+}
+
+fn node_options(opts: &str) -> NodeOptions {
+    let mut token = String::new();
+    let mut extras = String::new();
     let mut kind = NodeKind::Text;
     let mut has_draw = false;
     let mut rotation = 0i16;
@@ -3211,9 +3941,13 @@ fn parse_node_kind_and_meta(opts: &str) -> (NodeKind, i16, LabelAnchor) {
                 && let Ok(deg) = v.trim().parse::<f32>()
             {
                 rotation = (deg.round() as i32).rem_euclid(360) as i16;
+            } else {
+                push_option(&mut extras, part);
             }
             continue;
         }
+        let before = kind;
+        let mut known = true;
         match lower.as_str() {
             "ground" | "tlground" | "rground" | "sground" | "eground" | "cground" => {
                 kind = NodeKind::Ground;
@@ -3221,8 +3955,10 @@ fn parse_node_kind_and_meta(opts: &str) -> (NodeKind, i16, LabelAnchor) {
             "vcc" | "vee" => kind = NodeKind::Vcc,
             "circ" | "ocirc" | "bullet" => kind = NodeKind::Junction,
             "op amp" => kind = NodeKind::OpAmp,
-            "npn" | "pnp" => kind = NodeKind::Npn,
-            "nmos" | "pmos" | "nigfete" | "pigfete" => kind = NodeKind::Nmos,
+            "npn" => kind = NodeKind::Npn,
+            "pnp" => kind = NodeKind::Pnp,
+            "nmos" | "nigfete" | "nfet" => kind = NodeKind::Nmos,
+            "pmos" | "pigfete" | "pfet" => kind = NodeKind::Pmos,
             "and port" | "ieee and port" | "american and port" | "european and port" => {
                 kind = NodeKind::AndGate;
             }
@@ -3264,13 +4000,26 @@ fn parse_node_kind_and_meta(opts: &str) -> (NodeKind, i16, LabelAnchor) {
             "right" => anchor = LabelAnchor::Right,
             "above" => anchor = LabelAnchor::Above,
             "below" => anchor = LabelAnchor::Below,
-            _ => {}
+            "" => {}
+            _ => {
+                known = false;
+                push_option(&mut extras, part);
+            }
+        }
+        if known && kind != before && !matches!(kind, NodeKind::Box | NodeKind::Circle) {
+            token = part.trim().to_owned();
         }
     }
     if kind == NodeKind::Text && has_draw {
         kind = NodeKind::Box;
     }
-    (kind, rotation, anchor)
+    NodeOptions {
+        kind,
+        rotation,
+        anchor,
+        token,
+        extras,
+    }
 }
 
 fn parse_coordinate_statement(
@@ -3330,14 +4079,17 @@ fn parse_node_statement(
     if !cur.rest().is_empty() {
         return None;
     }
-    let (kind, rotation, anchor) = parse_node_kind_and_meta(opts);
+    let options = node_options(opts);
     Some(CircuitNode {
-        kind,
+        kind: options.kind,
         pos,
         label,
-        rotation,
+        rotation: options.rotation,
         name,
-        anchor,
+        anchor: options.anchor,
+        outline: None,
+        token: options.token,
+        extras: options.extras,
     })
 }
 
@@ -3368,6 +4120,13 @@ fn parse_terminal_spec(spec: &str) -> Option<(Terminal, Terminal)> {
     None
 }
 
+fn push_option(options: &mut String, part: &str) {
+    if !options.is_empty() {
+        options.push_str(", ");
+    }
+    options.push_str(part.trim());
+}
+
 fn parse_to_spec(spec: &str, from: [f32; 2], to: [f32; 2]) -> Option<CircuitComponent> {
     let mut comp = CircuitComponent::new(ComponentKind::Wire, from, to);
     let mut found_kind = false;
@@ -3378,18 +4137,36 @@ fn parse_to_spec(spec: &str, from: [f32; 2], to: [f32; 2]) -> Option<CircuitComp
         if let Some((key, val)) = part.split_once('=') {
             let k = key.trim();
             let v = unwrap_braces(val).trim().to_owned();
-            match k {
-                "l" | "l_" | "l^" | "a" | "a_" | "a^" => comp.label = v,
-                "i" | "i_" | "i^" | "i>_" | "i>^" | "i<_" | "i<^" | "f" | "f_" | "f^" => {
-                    comp.current = v
+            let written = |default: &str| {
+                if k == default {
+                    String::new()
+                } else {
+                    k.to_owned()
                 }
-                "v" | "v_" | "v^" | "v>_" | "v>^" | "v<_" | "v<^" => comp.voltage = v,
+            };
+            match k {
+                "l" | "l_" | "l^" | "a" | "a_" | "a^" => {
+                    comp.keys[0] = written("l");
+                    comp.label = v;
+                }
+                "i" | "i>" | "i<" | "i_" | "i^" | "i>_" | "i>^" | "i<_" | "i<^" | "f" | "f_"
+                | "f^" => {
+                    comp.keys[1] = written("i");
+                    comp.current = v;
+                }
+                "v" | "v>" | "v<" | "v_" | "v^" | "v>_" | "v>^" | "v<_" | "v<^" => {
+                    comp.keys[2] = written("v");
+                    comp.voltage = v;
+                }
                 _ => {
                     // CircuiTikZ shorthand: `to[R=$R_1$]`, `to[V=$5\text{V}$]`, `to[C=$C_1$]`
                     if let Some(kind) = ComponentKind::from_token(k) {
                         comp.kind = kind;
+                        comp.token = k.to_owned();
                         comp.label = v;
                         found_kind = true;
+                    } else {
+                        push_option(&mut comp.extras, part);
                     }
                 }
             }
@@ -3402,12 +4179,14 @@ fn parse_to_spec(spec: &str, from: [f32; 2], to: [f32; 2]) -> Option<CircuitComp
         }
         if let Some(kind) = ComponentKind::from_token(part) {
             comp.kind = kind;
+            comp.token = part.trim().to_owned();
             found_kind = true;
             continue;
         }
         if !found_kind {
             return None;
         }
+        push_option(&mut comp.extras, part);
     }
     Some(comp)
 }
@@ -3416,13 +4195,17 @@ fn parse_draw_statement(
     stmt: &str,
     existing_nodes: &[CircuitNode],
     named: &HashMap<String, usize>,
-    coords: &HashMap<String, [f32; 2]>,
+    coords: &mut HashMap<String, [f32; 2]>,
 ) -> Option<(Vec<CircuitComponent>, Vec<CircuitNode>)> {
     let mut cur = Cursor::new(stmt);
-    if !cur.eat_keyword("\\draw") && !cur.eat_keyword("\\path") {
+    let fill = cur.eat_keyword("\\filldraw");
+    if !fill && !cur.eat_keyword("\\draw") && !cur.eat_keyword("\\path") {
         return None;
     }
     let draw_opts = cur.parse_brackets().unwrap_or("");
+    if fill && draw_opts.trim() != "white" {
+        return None;
+    }
     let mut arrow_mode = 0u8; // 0 = plain, 1 = ->, 2 = <->
     let mut dashed = false;
     let mut reverse_arrow = false;
@@ -3439,6 +4222,7 @@ fn parse_draw_statement(
                 arrow_mode = 1;
                 reverse_arrow = true;
             }
+            "white" if fill => {}
             "dashed" | "dotted" | "densely dashed" | "loosely dashed" => {
                 dashed = true;
             }
@@ -3457,6 +4241,10 @@ fn parse_draw_statement(
     };
 
     let mut pos = cur.parse_coord(None, existing_nodes, named, coords)?;
+    if fill && !cur.rest().trim_start().starts_with("circle") {
+        return None;
+    }
+    let mut inline_coords = Vec::new();
     let mut comps = Vec::new();
     let mut nodes = Vec::new();
 
@@ -3465,9 +4253,16 @@ fn parse_draw_statement(
         if cur.eat(";") {
             cur.skip_ws();
             if cur.rest().is_empty() && (!comps.is_empty() || !nodes.is_empty()) {
+                coords.extend(inline_coords);
                 return Some((comps, nodes));
             }
             return None;
+        }
+        // A bare coordinate begins another subpath without adding a line
+        // between it and the previous point. The Markdown insert uses this.
+        if cur.rest().starts_with('(') {
+            pos = cur.parse_coord(Some(pos), existing_nodes, named, coords)?;
+            continue;
         }
         if cur.eat_keyword("to") {
             let spec = cur.parse_brackets().unwrap_or("");
@@ -3522,44 +4317,65 @@ fn parse_draw_statement(
             pos = next;
             continue;
         }
+        if cur.eat_keyword("coordinate") {
+            let name = cur.parse_optional_node_name();
+            if name.is_empty() {
+                return None;
+            }
+            inline_coords.push((name, pos));
+            continue;
+        }
         if cur.eat_keyword("rectangle") {
             let other = cur.parse_coord(Some(pos), existing_nodes, named, coords)?;
-            let mid = [(pos[0] + other[0]) * 0.5, (pos[1] + other[1]) * 0.5];
-            nodes.push(CircuitNode {
-                kind: NodeKind::Box,
-                pos: clamp_point(mid),
-                label: String::new(),
-                rotation: 0,
-                name: String::new(),
-                anchor: LabelAnchor::Center,
+            let center = [0, 1].map(|i| (pos[i] + other[i]) * 0.5);
+            let size = [0, 1].map(|i| (pos[i] - other[i]).abs());
+            let mut rect = CircuitNode::new(NodeKind::Box, center);
+            rect.label.clear();
+            rect.outline = Some(Outline::Rectangle {
+                size,
+                dashed,
+                gray: draw_opts.contains("gray"),
             });
+            nodes.push(rect);
             pos = other;
             continue;
         }
         if cur.eat_keyword("circle") {
-            let _ = cur.parse_parens().or_else(|| cur.parse_brackets());
-            nodes.push(CircuitNode {
-                kind: NodeKind::Circle,
-                pos,
-                label: String::new(),
-                rotation: 0,
-                name: String::new(),
-                anchor: LabelAnchor::Center,
+            let dim = cur.parse_parens().or_else(|| cur.parse_brackets())?.trim();
+            let radius = dim
+                .strip_prefix("radius=")
+                .unwrap_or(dim)
+                .trim_end_matches("cm")
+                .trim()
+                .parse::<f32>()
+                .ok()?;
+            if !radius.is_finite() || radius <= 0. || radius > MAX_COORD {
+                return None;
+            }
+            let mut circle = CircuitNode::new(NodeKind::Circle, pos);
+            circle.label.clear();
+            circle.outline = Some(Outline::Circle {
+                radius,
+                white_fill: fill,
             });
+            nodes.push(circle);
             continue;
         }
         if cur.eat_keyword("node") {
             let opts = cur.parse_brackets().unwrap_or("");
             let name = cur.parse_optional_node_name();
             let label = cur.parse_braces()?.trim().to_owned();
-            let (kind, rotation, anchor) = parse_node_kind_and_meta(opts);
+            let options = node_options(opts);
             nodes.push(CircuitNode {
-                kind,
+                kind: options.kind,
                 pos,
                 label,
-                rotation,
+                rotation: options.rotation,
                 name,
-                anchor,
+                anchor: options.anchor,
+                outline: None,
+                token: options.token,
+                extras: options.extras,
             });
             continue;
         }
@@ -3849,6 +4665,39 @@ mod tests {
     }
 
     #[test]
+    fn visual_edits_keep_part_spelling_direction_and_extra_options() {
+        let source = r"\begin{circuitikz}
+\draw (0,0) node[pnp, xscale=-1] (Q) {};
+\draw (3,0) node[pmos] (M) {};
+\draw (6,0) node[vee] {-5V};
+\draw (0,3) to[zD, l_=$D_1$, i<=$I$, mirror] (2,3);
+\draw (2,3) to[eC, v<=$V$, color=red] (4,3);
+\draw (4,3) to[pR=$P$] (6,3);
+\draw (6,3) to[vR] (8,3);
+\end{circuitikz}";
+        let diagram = CircuitDiagram::parse(DiagramKind::Circuitikz, source);
+        assert!(diagram.raw_lines.is_empty(), "{:?}", diagram.raw_lines);
+        let latex = diagram.to_latex();
+        for kept in [
+            "node[pnp, xscale=-1]",
+            "node[pmos]",
+            "node[vee]",
+            "to[zD, l_=$D_1$, i<=$I$, mirror]",
+            "to[eC, v<=$V$, color=red]",
+            "to[pR, l=$P$]",
+            "to[vR]",
+        ] {
+            assert!(latex.contains(kept), "{kept}\n{latex}");
+        }
+        let again = CircuitDiagram::parse(DiagramKind::Circuitikz, &latex);
+        assert_eq!(again.to_latex(), latex);
+        assert_eq!(diagram.nodes[0].pin_position("E"), Some([0.25, 0.75]));
+        let mut changed = diagram.clone();
+        changed.components[0].kind = ComponentKind::Resistor;
+        assert!(changed.to_latex().contains("to[R, l_="));
+    }
+
+    #[test]
     fn preserves_unsupported_tikz_lines_without_data_loss() {
         let src = r#"\begin{tikzpicture}
   % Keep this comment
@@ -3868,6 +4717,102 @@ mod tests {
         let latex = diagram.to_latex();
         assert!(latex.contains("\\draw[dashed, red] (0,0) parabola (3,2);"));
         assert!(latex.contains("% Keep this comment"));
+    }
+
+    #[test]
+    fn circuit_captions_and_decoration_keep_their_source_geometry() {
+        let src = r"\draw (0,0) node[and port] (A) {};
+\node at (A.in 1) {\scriptsize a};
+\filldraw[white] (0.8,2.8) circle (0.06);
+\draw (0.8,2.8) circle (0.06);
+\draw[dashed,gray] (-0.2,-3.4) rectangle (9.8,3.4);
+\node[draw,align=center] (callout) at (11.5,1.5) {gate\\interface};";
+        let diagram = CircuitDiagram::parse(DiagramKind::Circuitikz, src);
+        assert!(diagram.raw_lines.is_empty(), "{:?}", diagram.raw_lines);
+        let svg = diagram.to_svg(false).unwrap();
+        assert!(!svg.contains("scriptsize"));
+        assert!(svg.contains(">a<") && svg.contains(">gate<") && svg.contains(">interface<"));
+        assert!(svg.contains("r=\"3.60\""));
+        assert!(diagram.bounds().0[1] <= -3.4);
+        assert!(diagram.nodes[4].pin_points().is_empty());
+        let latex = diagram.to_latex();
+        assert!(latex.contains(r"\scriptsize a"));
+        assert!(latex.contains("rectangle (9.8,3.4)"));
+        assert_eq!(
+            CircuitDiagram::parse(diagram.kind, &latex).to_latex(),
+            latex
+        );
+    }
+
+    #[test]
+    fn full_size_export_fits_the_view_box() {
+        let diagram =
+            CircuitDiagram::parse(DiagramKind::Circuitikz, r"\draw (-200,-200) -- (200,200);");
+        let svg = diagram.to_svg(false).unwrap();
+        for attr in ["x1", "y1", "x2", "y2"] {
+            let value = svg
+                .split_once(&format!("{attr}=\""))
+                .unwrap()
+                .1
+                .split('"')
+                .next()
+                .unwrap()
+                .parse::<f32>()
+                .unwrap();
+            assert!((0.0..2400.).contains(&value), "{attr} is clipped in {svg}");
+        }
+    }
+
+    #[test]
+    fn every_device_pin_touches_a_drawn_lead_and_survives_latex_export() {
+        for &kind in NodeKind::ALL {
+            for angle in [0, 90, 180, 270] {
+                let mut node = CircuitNode::new(kind, [1.5, -2.]);
+                if node.pin_names().is_empty() {
+                    continue;
+                }
+                node.rotation = angle;
+                let mut cmds = vec![];
+                node_primitives(&node, &mut cmds);
+                let mut diagram = CircuitDiagram::default();
+                for pin in node.pin_points() {
+                    assert!(cmds.iter().any(|cmd|matches!(cmd,DrawCmd::Line{a,b,..} if clamp_point(*a)==pin||clamp_point(*b)==pin)),"{kind:?} at {angle}° missing {pin:?}");
+                    diagram.components.push(CircuitComponent::new(
+                        ComponentKind::Wire,
+                        pin,
+                        [5., pin[1]],
+                    ));
+                }
+                diagram.nodes.push(node);
+                let tex = diagram.to_latex();
+                let reopened = CircuitDiagram::parse(diagram.kind, &tex);
+                assert_eq!(diagram.components, reopened.components, "{tex}");
+                assert_eq!(tex, reopened.to_latex());
+            }
+        }
+    }
+
+    #[test]
+    fn restarting_a_path_never_bridges_disconnected_wires() {
+        let d = CircuitDiagram::parse(
+            DiagramKind::Circuitikz,
+            r"\draw (0,0) to[V] (0,2) (0,2) to[R] (3,2) (3,2) to[R] (3,0) (3,0) -- (0,0)
+               (8,0) -- (8,1);",
+        );
+        assert!(d.raw_lines.is_empty());
+        assert_eq!(d.components.len(), 5);
+        assert_eq!(d.components[4].from, [8., 0.]);
+    }
+
+    #[test]
+    fn named_coordinate_in_a_path_is_available_to_later_branches() {
+        let d = CircuitDiagram::parse(
+            DiagramKind::Circuitikz,
+            r"\draw (0,0) to[R] (2,0) coordinate (branch) -- (3,0);
+\draw (branch) to[C] (2,-2);",
+        );
+        assert!(d.raw_lines.is_empty());
+        assert_eq!(d.components[2].from, d.components[0].to);
     }
 
     #[test]
@@ -3891,6 +4836,10 @@ mod tests {
                 template.name,
                 parsed.raw_lines
             );
+            let latex = parsed.to_latex();
+            let reopened = CircuitDiagram::parse(template.kind, &latex);
+            assert_eq!(reopened.components, parsed.components, "{}", template.name);
+            assert_eq!(reopened.to_latex(), latex, "{}", template.name);
             let svg = parsed.to_svg(false).unwrap();
             assert!(svg.starts_with("<svg ") && svg.ends_with("</svg>"));
         }
@@ -3926,5 +4875,14 @@ mod tests {
         let found = find_fenced_diagram_at_char(md, inside_char).unwrap();
         assert_eq!(found.kind, DiagramKind::Circuitikz);
         assert!(find_fenced_diagram_at_char(md, 2).is_none());
+    }
+    #[test]
+    fn filled_shapes_stay_below_the_labels_on_them() {
+        let source = "\\draw[fill=gray!20] (0,1) -- (0,-1) -- (2,0) -- cycle;\n\\node at (0.8,0) {Mux};\n\\node[draw] (a) at (4,0) {A};\n\\fill (a.north) circle (0.1);";
+        let latex = CircuitDiagram::parse(DiagramKind::Circuitikz, source).to_latex();
+        let place = |part: &str| latex.find(part).expect(part);
+        assert!(place("cycle") < place("Mux"));
+        assert!(place("(a.north)") > place("(a)"));
+        assert_eq!(latex.matches("cycle").count(), 1);
     }
 }

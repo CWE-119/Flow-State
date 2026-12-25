@@ -15,6 +15,20 @@ pub enum SettingsSection {
     Updates,
 }
 
+/// A titled card on a page of several.
+fn section(ui: &mut egui::Ui, title: &str, blurb: &str, add: impl FnOnce(&mut egui::Ui)) {
+    crate::theme::card(ui, 16).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(RichText::new(title).strong().size(16.));
+        if !blurb.is_empty() {
+            ui.label(RichText::new(blurb).small().weak());
+        }
+        ui.add_space(6.);
+        add(ui);
+    });
+    ui.add_space(8.);
+}
+
 impl App {
     pub fn study(&mut self, ui: &mut egui::Ui) {
         if !self.plugin_enabled(FeaturePlugin::LearningIntelligence) {
@@ -82,8 +96,11 @@ impl App {
             if before != self.learning.recall_workspace {
                 self.reveal_card = false;
             }
-            if ui.button("Manage cards").clicked() {
-                self.learning.manage_cards = true;
+            if ui
+                .selectable_label(self.learning.manage_cards, "Manage cards")
+                .clicked()
+            {
+                self.learning.manage_cards = !self.learning.manage_cards;
             }
         });
         let open = std::mem::take(&mut self.open_recall_form).then_some(true);
@@ -193,7 +210,50 @@ impl App {
             RichText::new("Take your work with you. Choose exactly what to share.")
                 .color(ui.visuals().weak_text_color()),
         );
-        ui.add_space(12.);
+        ui.add_space(10.);
+        egui::ScrollArea::vertical()
+            .id_salt("sharing-page")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.set_max_width(ui.available_width().min(980.));
+                section(
+                    ui,
+                    "Share notes",
+                    "Bundles contain selected note text, tags, and annotations. External images remain URLs. Credentials are excluded. Duplicate titles stop the import without partial writes.",
+                    |ui| self.share_notes(ui),
+                );
+                section(
+                    ui,
+                    "Encrypted backups & sync",
+                    "Snapshots on this device, portable files, and a private GitHub repository when you ask for one.",
+                    |ui| self.backups(ui),
+                );
+                section(
+                    ui,
+                    "Whole workspace",
+                    "Full database backups preserve all tables, including data from the existing app. Keep backups private.",
+                    |ui| self.database_backups(ui),
+                );
+                section(ui, "Recent changes", "", |ui| {
+                    if ui.button("Refresh history").clicked() {
+                        self.send(Command::Changes);
+                    }
+                    egui::ScrollArea::vertical()
+                        .id_salt("change_history")
+                        .max_height(220.)
+                        .show(ui, |ui| {
+                            for change in &self.changes {
+                                ui.label(format!(
+                                    "{} · {} {} · {}",
+                                    change.at, change.entity, change.entity_id, change.action
+                                ));
+                            }
+                        });
+                });
+            });
+    }
+
+    fn share_notes(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             if ui.button("Select all notes").clicked() {
                 self.selected_shares = self.workspace.notes.iter().map(|n| n.id).collect();
@@ -258,7 +318,6 @@ impl App {
                 }
             });
         });
-        ui.label(RichText::new("Bundles contain selected note text, tags, and annotations. External images remain URLs. Credentials are excluded. Duplicate titles stop the import without partial writes.").small().color(ui.visuals().weak_text_color()));
         egui::ScrollArea::vertical()
             .max_height(240.)
             .show(ui, |ui| {
@@ -273,12 +332,9 @@ impl App {
                     }
                 }
             });
-        ui.separator();
-        ui.heading("Protect your workspace");
-        ui.label("Full database backups preserve all tables, including data from the existing app. Keep backups private.");
-        if ui.button("Encrypted backups & sync").clicked() {
-            self.continuity.open = true;
-        }
+    }
+
+    fn database_backups(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             if ui.button("Create verified backup").clicked()
                 && let Some(path) = rfd::FileDialog::new()
@@ -329,23 +385,8 @@ impl App {
                 }
             }
         });
-        ui.add_space(16.);
-        ui.heading("Recent changes");
-        if ui.button("Refresh history").clicked() {
-            self.send(Command::Changes);
-        }
-        egui::ScrollArea::vertical()
-            .id_salt("change_history")
-            .max_height(220.)
-            .show(ui, |ui| {
-                for change in &self.changes {
-                    ui.label(format!(
-                        "{} · {} {} · {}",
-                        change.at, change.entity, change.entity_id, change.action
-                    ));
-                }
-            });
     }
+
     pub fn plugin_view(&mut self, ui: &mut egui::Ui) {
         ui.heading("Plugins");
         ui.label(
@@ -369,8 +410,7 @@ impl App {
                     ui.separator();
                     ui.label(RichText::new("Presets:").small().weak());
                     for preset in PluginPreset::ALL {
-                        if ui
-                            .small_button(preset.label())
+                        if crate::widgets::small_button(ui, preset.label())
                             .on_hover_text(preset.description())
                             .clicked()
                         {

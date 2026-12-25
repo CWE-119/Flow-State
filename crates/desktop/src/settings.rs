@@ -33,8 +33,8 @@ const SECTIONS: &[Section] = &[
         id: SettingsSection::Notes,
         icon: Icon::File,
         title: "Notes",
-        blurb: "Reading view and paper",
-        keywords: "highlight headings bullets paper lined grid dots reader",
+        blurb: "Paper, type and headings",
+        keywords: "highlight headings bullets paper lined grid dots reader colour pattern page design font tables grain cornell graph millimetre",
     },
     Section {
         id: SettingsSection::Editor,
@@ -68,13 +68,13 @@ const SECTIONS: &[Section] = &[
         id: SettingsSection::Updates,
         icon: Icon::History,
         title: "Updates & data",
-        blurb: "Version, database, shortcuts",
-        keywords: "update version release database path backup shortcuts commands",
+        blurb: "Notes folder, storage, version",
+        keywords: "update version release database path backup shortcuts commands folder files markdown sync storage space history size obsidian vault",
     },
 ];
 
 /// A titled card that groups related rows.
-fn group(ui: &mut egui::Ui, title: &str, blurb: &str, add: impl FnOnce(&mut egui::Ui)) {
+pub(crate) fn group(ui: &mut egui::Ui, title: &str, blurb: &str, add: impl FnOnce(&mut egui::Ui)) {
     ui.add_space(4.);
     theme::card(ui, 16).show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -89,7 +89,7 @@ fn group(ui: &mut egui::Ui, title: &str, blurb: &str, add: impl FnOnce(&mut egui
 }
 
 /// One option: what it is on the left, the control on the right.
-fn row(ui: &mut egui::Ui, title: &str, hint: &str, control: impl FnOnce(&mut egui::Ui)) {
+pub(crate) fn row(ui: &mut egui::Ui, title: &str, hint: &str, control: impl FnOnce(&mut egui::Ui)) {
     let width = ui.available_width();
     if width < 480. {
         ui.label(RichText::new(title).strong());
@@ -100,10 +100,15 @@ fn row(ui: &mut egui::Ui, title: &str, hint: &str, control: impl FnOnce(&mut egu
         return;
     }
     ui.horizontal(|ui| {
+        // One width for every label, so the controls line up down the card.
+        let label = (width * 0.42).min(300.);
+        let height = if hint.is_empty() { 18. } else { 35. };
         ui.allocate_ui_with_layout(
-            egui::vec2((width * 0.45).min(320.), 0.),
+            egui::vec2(label, height),
             Layout::top_down(Align::Min),
             |ui| {
+                ui.set_width(label);
+                ui.spacing_mut().item_spacing.y = 2.;
                 ui.label(RichText::new(title).strong());
                 if !hint.is_empty() {
                     ui.add(egui::Label::new(RichText::new(hint).small().weak()).wrap());
@@ -209,6 +214,28 @@ pub struct SettingsState {
     /// The connection form is open (new or editing).
     pub editing_connection: bool,
     pub confirm_remove: Option<usize>,
+    /// How the workspace file's space is used, once measured.
+    pub usage: Option<flowstate_storage::Usage>,
+    measuring: bool,
+    pub confirm_compact: bool,
+    /// The folder that holds every note as a file, if one was chosen.
+    pub folder: Option<std::path::PathBuf>,
+    pub folder_problem: Option<String>,
+}
+
+/// Shows a folder in the system's file manager.
+fn open_folder(path: &std::path::Path) -> std::io::Result<()> {
+    let program = if cfg!(target_os = "windows") {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    std::process::Command::new(program)
+        .arg(path)
+        .spawn()
+        .map(|_| ())
 }
 
 impl App {
@@ -245,6 +272,18 @@ impl App {
                 egui::Stroke::new(1_f32, ui.visuals().widgets.noninteractive.bg_stroke.color),
             );
             content.min.x = nav.right() + 18.;
+        }
+        // Page design shows a sample beside its controls, or above them in a narrow window.
+        if self.settings_section == SettingsSection::Notes {
+            let mut sample = content;
+            if content.width() >= 860. {
+                sample.min.x = content.right() - (content.width() * 0.42).min(560.);
+                content.max.x = sample.left() - 18.;
+            } else {
+                sample.max.y = sample.top() + (content.height() * 0.32).clamp(120., 230.);
+                content.min.y = sample.bottom() + 10.;
+            }
+            self.page_sample(ui, sample);
         }
         let mut body = ui.new_child(egui::UiBuilder::new().max_rect(content));
         egui::ScrollArea::vertical()
@@ -437,43 +476,7 @@ impl App {
     }
 
     fn note_settings(&mut self, ui: &mut egui::Ui) {
-        group(
-            ui,
-            "Reading view",
-            "How notes look when you read them.",
-            |ui| {
-                let mut highlight = !self.reader.plain_headings;
-                row(
-                    ui,
-                    "Highlight headings and bullets",
-                    "Colour bands for sections and coloured list markers, like the web app.",
-                    |ui| {
-                        if widgets::switch(ui, &mut highlight).changed() {
-                            self.toggle_highlight();
-                        }
-                    },
-                );
-                divider(ui);
-                row(
-                    ui,
-                    "Paper",
-                    "A background pattern for writing and reading.",
-                    |ui| {
-                        for (paper, label, key) in crate::reader::Paper::ALL {
-                            if ui
-                                .selectable_value(&mut self.reader.paper, paper, label)
-                                .changed()
-                            {
-                                self.send(Command::SetSetting {
-                                    key: "ui.note.paper".into(),
-                                    value: key.into(),
-                                });
-                            }
-                        }
-                    },
-                );
-            },
-        );
+        self.page_design(ui);
         group(
             ui,
             "Diagrams and circuits",
@@ -922,7 +925,132 @@ impl App {
         );
     }
 
+    fn folder_settings(&mut self, ui: &mut egui::Ui) {
+        group(
+            ui,
+            "Notes folder",
+            "Keeps every note as a Markdown file in a folder too, and follows what other programs change there.",
+            |ui| {
+                let folder = self.settings_state.folder.clone();
+                let mut choose = false;
+                match &folder {
+                    None => row(
+                        ui,
+                        "Not in use",
+                        "Markdown files already in the folder become notes.",
+                        |ui| choose = ui.button("Choose folder…").clicked(),
+                    ),
+                    Some(path) => {
+                        let shown = path.display().to_string();
+                        row(ui, "Folder", &shown, |ui| {
+                            if ui.button("Open").clicked()
+                                && let Err(error) = open_folder(path)
+                            {
+                                self.fail(format!("Could not open the folder: {error}"));
+                            }
+                            if ui.button("Sync now").clicked() {
+                                self.send(Command::SyncFolder);
+                                self.send(Command::Usage);
+                            }
+                            choose = ui.button("Change…").clicked();
+                            if ui
+                                .button("Stop using")
+                                .on_hover_text("The files stay where they are")
+                                .clicked()
+                            {
+                                self.send(Command::SetNotesFolder(None));
+                            }
+                        });
+                        ui.add_space(6.);
+                        match &self.settings_state.folder_problem {
+                            Some(problem) => {
+                                ui.colored_label(ui.visuals().error_fg_color, problem);
+                            }
+                            None => {
+                                ui.label(
+                                    RichText::new(
+                                        "Up to date. Deleting a file moves its note to Trash; if a note and \
+                                         its file change at the same time, both texts are kept.",
+                                    )
+                                    .small()
+                                    .weak(),
+                                );
+                            }
+                        }
+                    }
+                }
+                if choose && let Some(path) = rfd::FileDialog::new().pick_folder() {
+                    self.send(Command::SetNotesFolder(Some(path)));
+                }
+            },
+        );
+    }
+
+    fn storage_settings(&mut self, ui: &mut egui::Ui) {
+        group(ui, "Storage", "", |ui| {
+            let Some(usage) = self.settings_state.usage else {
+                // Measured once when the page opens, and again after every change made here.
+                if self.ready && !std::mem::replace(&mut self.settings_state.measuring, true) {
+                    self.send(Command::Usage);
+                }
+                ui.weak("Measuring…");
+                return;
+            };
+            let size = |bytes: u64| {
+                if bytes < 100_000 {
+                    format!("{:.0} KB", bytes as f64 / 1e3)
+                } else {
+                    format!("{:.1} MB", bytes as f64 / 1e6)
+                }
+            };
+            let details = format!(
+                "Notes {} · {} earlier versions {}",
+                size(usage.notes),
+                usage.versions,
+                size(usage.version_bytes)
+            );
+            row(
+                ui,
+                &format!("Workspace file: {}", size(usage.file)),
+                &details,
+                |ui| {
+                    if self.settings_state.confirm_compact {
+                        return;
+                    }
+                    if usage.spare_versions > 0 {
+                        if ui.button("Clean up history…").clicked() {
+                            self.settings_state.confirm_compact = true;
+                        }
+                    } else {
+                        ui.weak("Nothing to clean up");
+                    }
+                },
+            );
+            if self.settings_state.confirm_compact {
+                ui.add_space(8.);
+                ui.label(format!(
+                    "This permanently removes {} of {} earlier versions that lie close together. Every \
+                     note keeps its latest version, one for every five minutes of the last week, one an \
+                     hour for three months and one a day before that. Notes themselves don't change.",
+                    usage.spare_versions, usage.versions
+                ));
+                ui.add_space(6.);
+                ui.horizontal(|ui| {
+                    if ui.button("Remove them").clicked() {
+                        self.settings_state.confirm_compact = false;
+                        self.send(Command::Compact);
+                    }
+                    if ui.button("Keep everything").clicked() {
+                        self.settings_state.confirm_compact = false;
+                    }
+                });
+            }
+        });
+    }
+
     fn data_settings(&mut self, ui: &mut egui::Ui) {
+        self.folder_settings(ui);
+        self.storage_settings(ui);
         group(ui, "Updates", "", |ui| self.update_settings(ui));
         group(
             ui,

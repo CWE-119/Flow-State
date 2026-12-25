@@ -8,8 +8,8 @@ pub struct Tasks {
     pub filter: Option<String>,
     pub category: TaskCategory,
     pub categories_open: bool,
-    delete_task: Option<i64>,
-    delete_category: Option<String>,
+    pub(crate) delete_task: Option<i64>,
+    pub(crate) delete_category: Option<String>,
 }
 
 fn pick_category(
@@ -212,10 +212,17 @@ impl App {
         ui.heading("Tasks");
         ui.horizontal_wrapped(|ui| {
             self.task_category_filter(ui);
-            if ui.button("Manage categories").clicked() {
-                self.task_ui.categories_open = true;
+            if ui
+                .selectable_label(self.task_ui.categories_open, "Manage categories")
+                .clicked()
+            {
+                self.task_ui.categories_open = !self.task_ui.categories_open;
             }
         });
+        if self.task_ui.categories_open {
+            ui.add_space(6.);
+            self.category_editor(ui);
+        }
         ui.add_space(8.);
         crate::theme::card(ui, 12).show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -273,140 +280,96 @@ impl App {
         }
     }
 
-    pub fn task_dialogs(&mut self, ctx: &egui::Context) {
-        if self.task_ui.categories_open {
-            self.category_dialog(ctx);
-        }
-        if let Some(id) = self.task_ui.delete_task {
-            let title = self
-                .workspace
-                .tasks
-                .iter()
-                .find(|task| task.id == id)
-                .map(|task| task.title.clone());
-            if let Some(title) = title {
-                egui::Window::new("Delete task?")
-                    .collapsible(false)
-                    .resizable(false)
-                    .show(ctx, |ui| {
-                        ui.label(title);
-                        ui.horizontal(|ui| {
-                            if ui.button("Cancel").clicked() {
-                                self.task_ui.delete_task = None;
-                            }
-                            if ui.button("Delete").clicked() {
-                                self.send(Command::DeleteTask(id));
-                                self.task_ui.delete_task = None;
-                                if self.task.id == id {
-                                    self.task = Task::default();
-                                }
-                            }
-                        });
-                    });
-            } else {
-                self.task_ui.delete_task = None;
-            }
-        }
-    }
-
-    fn category_dialog(&mut self, ctx: &egui::Context) {
-        let mut open = self.task_ui.categories_open;
-        egui::Window::new("Task categories")
-            .open(&mut open)
-            .default_width(365.)
-            .collapsible(false)
-            .show(ctx, |ui| {
-                let form = ui
-                    .horizontal_wrapped(|ui| {
-                        let category = &mut self.task_ui.category;
-                        ui.add(
-                            crate::widgets::field(&mut category.name)
-                                .hint_text("Category name")
-                                .desired_width(160.),
-                        );
-                        let mut color = Color32::from_hex(&category.color)
-                            .unwrap_or(Color32::from_rgb(92, 168, 224));
-                        if egui::color_picker::color_edit_button_srgba(
-                            ui,
-                            &mut color,
-                            egui::color_picker::Alpha::Opaque,
-                        )
-                        .changed()
-                        {
-                            category.color =
-                                format!("#{:02x}{:02x}{:02x}", color.r(), color.g(), color.b());
-                        }
-                        let label = if category.id.is_empty() {
-                            "Add"
-                        } else {
-                            "Save"
-                        };
-                        if ui
-                            .add_enabled(
-                                !self.pending_forms.contains(&FormKind::TaskCategory),
-                                egui::Button::new(label),
-                            )
-                            .clicked()
-                        {
-                            if category.color.is_empty() {
-                                category.color = "#5ca8e0".into();
-                            }
-                            Some(Form::TaskCategory(category.clone()))
-                        } else {
-                            None
-                        }
-                    })
-                    .inner;
-                if let Some(form) = form {
-                    self.submit_form(form);
+    /// Add, rename, recolour and remove categories, inside the tasks page.
+    fn category_editor(&mut self, ui: &mut egui::Ui) {
+        let mut form = None;
+        let mut edit = None;
+        let mut remove = None;
+        crate::theme::card(ui, 12).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.strong("Task categories");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if crate::widgets::icon_button(
+                        ui,
+                        crate::widgets::Icon::Close,
+                        "Close categories",
+                    )
+                    .clicked()
+                    {
+                        self.task_ui.categories_open = false;
+                    }
+                });
+            });
+            ui.horizontal_wrapped(|ui| {
+                let category = &mut self.task_ui.category;
+                ui.add(
+                    crate::widgets::field(&mut category.name)
+                        .hint_text("Category name")
+                        .desired_width(200.),
+                );
+                let mut color =
+                    Color32::from_hex(&category.color).unwrap_or(Color32::from_rgb(92, 168, 224));
+                if egui::color_picker::color_edit_button_srgba(
+                    ui,
+                    &mut color,
+                    egui::color_picker::Alpha::Opaque,
+                )
+                .changed()
+                {
+                    category.color =
+                        format!("#{:02x}{:02x}{:02x}", color.r(), color.g(), color.b());
                 }
-                ui.separator();
-                egui::ScrollArea::vertical()
-                    .max_height(230.)
-                    .show(ui, |ui| {
-                        for category in &self.workspace.task_categories {
-                            ui.push_id(&category.id, |ui| {
-                                ui.horizontal(|ui| {
-                                    let color = Color32::from_hex(&category.color)
-                                        .unwrap_or(ui.visuals().weak_text_color());
-                                    ui.colored_label(color, "●");
-                                    ui.label(&category.name);
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            if ui.small_button("Remove…").clicked() {
-                                                self.task_ui.delete_category =
-                                                    Some(category.id.clone());
-                                            }
-                                            if ui.small_button("Edit").clicked() {
-                                                self.task_ui.category = category.clone();
-                                            }
-                                        },
-                                    );
-                                });
-                            });
-                        }
-                    });
-                if let Some(id) = self.task_ui.delete_category.clone() {
-                    ui.separator();
-                    ui.label("Remove this category? Its tasks will become uncategorized.");
-                    ui.horizontal(|ui| {
-                        if ui.button("Cancel").clicked() {
-                            self.task_ui.delete_category = None;
-                        }
-                        if ui.button("Remove category").clicked() {
-                            self.send(Command::DeleteTaskCategory(id.clone()));
-                            self.task_ui.delete_category = None;
-                            if self.task_ui.category.id == id {
-                                self.task_ui.category = TaskCategory::default();
-                            }
-                        }
-                    });
+                let editing = !category.id.is_empty();
+                if ui
+                    .add_enabled(
+                        !self.pending_forms.contains(&FormKind::TaskCategory),
+                        egui::Button::new(if editing { "Save" } else { "Add" }),
+                    )
+                    .clicked()
+                {
+                    if category.color.is_empty() {
+                        category.color = "#5ca8e0".into();
+                    }
+                    form = Some(Form::TaskCategory(category.clone()));
+                }
+                if editing && ui.button("Cancel").clicked() {
+                    *category = TaskCategory::default();
                 }
             });
-        self.task_ui.categories_open = open;
-        if !open {
-            self.task_ui.delete_category = None;
+            egui::ScrollArea::vertical()
+                .id_salt("category-rows")
+                .max_height(210.)
+                .show(ui, |ui| {
+                    for category in &self.workspace.task_categories {
+                        ui.push_id(&category.id, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.colored_label(category_color(ui, category), "●");
+                                ui.label(&category.name);
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if crate::widgets::small_button(ui, "Remove…").clicked() {
+                                            remove = Some(category.id.clone());
+                                        }
+                                        if crate::widgets::small_button(ui, "Edit").clicked() {
+                                            edit = Some(category.clone());
+                                        }
+                                    },
+                                );
+                            });
+                        });
+                    }
+                });
+        });
+        if let Some(form) = form {
+            self.submit_form(form);
+        }
+        if let Some(category) = edit {
+            self.task_ui.category = category;
+        }
+        if remove.is_some() {
+            self.task_ui.delete_category = remove;
         }
     }
 }

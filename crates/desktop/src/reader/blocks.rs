@@ -45,6 +45,8 @@ fn parse(text: &str) -> Vec<Span> {
     let mut spans = vec![];
     let mut depth = 0;
     let (mut byte, mut character) = (0, 0);
+    // Properties at the top aren't Markdown and never move.
+    let text = &*flowstate_domain::note_query::blank_front_matter(text);
     for (event, raw) in document::markdown(text).into_offset_iter() {
         let top_level = depth == 0;
         match event {

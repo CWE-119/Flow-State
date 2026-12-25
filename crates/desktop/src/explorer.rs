@@ -1,9 +1,9 @@
 use crate::{
-    app::App,
+    app::{App, Page},
     shortcuts, theme,
     widgets::{self, Icon, icon_button},
 };
-use eframe::egui::{self, Color32, Pos2, Rect, RichText, Stroke, Vec2};
+use eframe::egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use flowstate_application::{Command, Form, FormKind};
 use flowstate_domain::{Folder, Workspace};
 use std::collections::{HashMap, HashSet};
@@ -359,6 +359,14 @@ impl Explorer {
             self.open = true;
         }
     }
+    /// A folder's name and how many notes it holds, subfolders included.
+    pub(crate) fn folder_summary(&self, id: i64) -> Option<(String, usize)> {
+        let folder = self.tree.folders.get(&id)?;
+        Some((
+            folder.name.clone(),
+            self.tree.counts.get(&id).copied().unwrap_or(0),
+        ))
+    }
     pub fn close_drawer(&mut self) {
         self.compact_open = false;
     }
@@ -410,154 +418,164 @@ enum Action {
 struct DraggedNote(i64);
 
 impl App {
-    pub fn folder_dialogs(&mut self, ctx: &egui::Context) {
-        if let Some(mut folder) = self.explorer.edit_folder.take() {
-            let mut open = true;
-            let mut submit = false;
-            egui::Window::new("Folder properties")
-                .open(&mut open)
-                .resizable(false)
-                .show(ctx, |ui| {
-                    ui.add(
-                        crate::widgets::field(&mut folder.name)
-                            .hint_text("Folder name")
-                            .desired_width(250.),
-                    );
-                    ui.horizontal(|ui| {
-                        let mut color = folder
-                            .color
-                            .as_deref()
-                            .and_then(|value| Color32::from_hex(value).ok())
-                            .unwrap_or(ui.visuals().hyperlink_color);
-                        if egui::color_picker::color_edit_button_srgba(
-                            ui,
-                            &mut color,
-                            egui::color_picker::Alpha::Opaque,
-                        )
-                        .changed()
-                        {
-                            folder.color = Some(format!(
-                                "#{:02x}{:02x}{:02x}",
-                                color.r(),
-                                color.g(),
-                                color.b()
-                            ));
-                        }
-                        if folder.color.is_some() && ui.button("Default color").clicked() {
-                            folder.color = None;
-                        }
-                    });
-                    let path = self.explorer.folder_path(folder.parent_id);
-                    egui::ComboBox::from_id_salt("folder-parent")
-                        .selected_text(if path.is_empty() {
-                            "Workspace root".into()
-                        } else {
-                            path
-                        })
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut folder.parent_id, None, "Workspace root");
-                            for candidate in &self.workspace.folders {
-                                if !self
-                                    .explorer
-                                    .tree
-                                    .ancestors(Some(candidate.id))
-                                    .any(|a| a.id == folder.id)
-                                {
-                                    ui.selectable_value(
-                                        &mut folder.parent_id,
-                                        Some(candidate.id),
-                                        self.explorer.folder_path(Some(candidate.id)),
-                                    );
-                                }
-                            }
-                        });
-                    submit = ui
-                        .add_enabled(
-                            !self.pending_forms.contains(&FormKind::EditFolder),
-                            egui::Button::new("Save folder"),
-                        )
-                        .clicked();
+    /// Name, colour and place of a folder, edited where the folder is listed.
+    fn folder_properties(&mut self, ui: &mut egui::Ui) {
+        let Some(mut folder) = self.explorer.edit_folder.take() else {
+            return;
+        };
+        let mut keep = true;
+        let mut submit = false;
+        theme::card(ui, 10).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Folder properties").strong());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if icon_button(ui, Icon::Close, "Close folder properties").clicked() {
+                        keep = false;
+                    }
                 });
-            if submit {
-                self.submit_form(Form::EditFolder(folder.clone()));
-            }
-            if open {
-                self.explorer.edit_folder = Some(folder);
-            }
-        }
-        if let Some(id) = self.explorer.remove_folder {
-            let Some(title) = self
-                .explorer
-                .tree
-                .folders
-                .get(&id)
-                .map(|folder| folder.name.clone())
-            else {
-                self.explorer.remove_folder = None;
-                return;
-            };
-            let notes = self.explorer.tree.counts.get(&id).copied().unwrap_or(0);
-            let detail = match notes {
-                0 => "The folder and its subfolders will be removed. This can't be undone.".into(),
-                1 => "The folder and its subfolders will be removed. Its note moves to Trash, and restoring it returns it to the workspace root.".into(),
-                n => format!("The folder and its subfolders will be removed. Its {n} notes move to Trash, and restoring them returns them to the workspace root."),
-            };
-            match widgets::confirm_delete(
-                ctx,
-                egui::Id::new("confirm-remove-folder"),
-                "Delete folder?",
-                &title,
-                &detail,
-                "Delete folder",
-                self.can_replace_editor(),
-            ) {
-                Some(true) => {
-                    self.explorer.remove_folder = None;
-                    self.deleting_note = true;
-                    self.send(Command::RemoveFolder(id));
+            });
+            ui.add(
+                crate::widgets::field(&mut folder.name)
+                    .hint_text("Folder name")
+                    .desired_width(ui.available_width() - FIELD_PADDING),
+            );
+            let path = self.explorer.folder_path(folder.parent_id);
+            egui::ComboBox::from_id_salt("folder-parent")
+                .width(ui.available_width() - 8.)
+                .truncate()
+                .selected_text(if path.is_empty() {
+                    "Workspace root".into()
+                } else {
+                    path
+                })
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut folder.parent_id, None, "Workspace root");
+                    for candidate in &self.workspace.folders {
+                        if !self
+                            .explorer
+                            .tree
+                            .ancestors(Some(candidate.id))
+                            .any(|a| a.id == folder.id)
+                        {
+                            ui.selectable_value(
+                                &mut folder.parent_id,
+                                Some(candidate.id),
+                                self.explorer.folder_path(Some(candidate.id)),
+                            );
+                        }
+                    }
+                });
+            ui.horizontal_wrapped(|ui| {
+                submit = ui
+                    .add_enabled(
+                        !self.pending_forms.contains(&FormKind::EditFolder),
+                        egui::Button::new("Save folder"),
+                    )
+                    .clicked();
+                let mut color = folder
+                    .color
+                    .as_deref()
+                    .and_then(|value| Color32::from_hex(value).ok())
+                    .unwrap_or(ui.visuals().hyperlink_color);
+                if egui::color_picker::color_edit_button_srgba(
+                    ui,
+                    &mut color,
+                    egui::color_picker::Alpha::Opaque,
+                )
+                .on_hover_text("Folder colour")
+                .changed()
+                {
+                    folder.color = Some(format!(
+                        "#{:02x}{:02x}{:02x}",
+                        color.r(),
+                        color.g(),
+                        color.b()
+                    ));
                 }
-                Some(false) => self.explorer.remove_folder = None,
-                None => {}
-            }
-        }
-        if let Some(id) = self.explorer.delete_note {
-            let open = self.has_editor && self.editor.id == id;
-            let note = if open {
-                Some((self.editor.title.clone(), self.editor.revision))
-            } else {
-                self.workspace
-                    .notes
-                    .iter()
-                    .find(|note| note.id == id)
-                    .map(|note| (note.title.clone(), note.revision))
-            };
-            let Some((title, revision)) = note else {
-                self.explorer.delete_note = None;
-                return;
-            };
-            let busy = open && (self.dirty() || self.saving);
-            let detail = if busy {
-                "Wait for the note to finish saving, then delete it."
-            } else {
-                "It moves to Trash with its links, cards and annotations, and you can restore it from there."
-            };
-            match widgets::confirm_delete(
-                ctx,
-                egui::Id::new("confirm-delete-note"),
-                "Delete note?",
-                &title,
-                detail,
-                "Move to Trash",
-                !busy && !self.deleting_note,
-            ) {
-                Some(true) => {
-                    self.explorer.delete_note = None;
-                    self.deleting_note |= open;
-                    self.send(Command::DeleteNote { id, revision });
+                if folder.color.is_some() && ui.button("Default colour").clicked() {
+                    folder.color = None;
                 }
-                Some(false) => self.explorer.delete_note = None,
-                None => {}
-            }
+            });
+        });
+        ui.add_space(8.);
+        if submit {
+            self.submit_form(Form::EditFolder(folder.clone()));
+        }
+        if keep {
+            self.explorer.edit_folder = Some(folder);
+        }
+    }
+
+    /// Notes that were deleted, with their history and links intact.
+    pub fn trash_page(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Trash");
+        ui.label(
+            RichText::new(
+                "Notes stay here with their annotations, revisions and workspace links until you restore them.",
+            )
+            .weak(),
+        );
+        ui.add_space(12.);
+        if self.trash.is_empty() {
+            let (rect, _) = ui.allocate_exact_size(
+                Vec2::new(ui.available_width().min(760.), 120.),
+                Sense::hover(),
+            );
+            let weak = ui.visuals().weak_text_color();
+            widgets::dashed_rect(ui.painter(), rect.shrink(1.), weak);
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "Trash is empty",
+                egui::FontId::proportional(14.),
+                weak,
+            );
+            return;
+        }
+        let mut restore = None;
+        egui::ScrollArea::vertical()
+            .id_salt("trash-page")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.set_max_width(ui.available_width().min(760.));
+                for note in &self.trash {
+                    theme::card(ui, 12).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            let room = ui.available_width() - 100.;
+                            ui.vertical(|ui| {
+                                ui.set_width(room);
+                                ui.spacing_mut().item_spacing.y = 3.;
+                                ui.add(
+                                    egui::Label::new(RichText::new(&note.title).strong())
+                                        .truncate(),
+                                );
+                                let line = note
+                                    .content
+                                    .lines()
+                                    .map(|line| line.trim_start_matches(['#', '>', '-', ' ']))
+                                    .find(|line| !line.is_empty())
+                                    .unwrap_or("Empty note");
+                                ui.add(
+                                    egui::Label::new(RichText::new(line).small().weak()).truncate(),
+                                );
+                            });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui.button("Restore").clicked() {
+                                        restore = Some((note.id, note.revision));
+                                    }
+                                },
+                            );
+                        });
+                    });
+                    ui.add_space(2.);
+                }
+            });
+        if let Some((id, revision)) = restore {
+            self.send(Command::RestoreNote { id, revision });
         }
     }
 
@@ -579,22 +597,20 @@ impl App {
         }
     }
 
-    pub fn notes_sidebar(&mut self, ctx: &egui::Context) {
+    /// Draws the Explorer. True means a narrow window gave it the whole page.
+    pub fn notes_sidebar(&mut self, ctx: &egui::Context) -> bool {
         let width = ctx.content_rect().width();
         if width < COMPACT_WIDTH {
             if self.explorer.compact_open {
-                let mut open = true;
-                egui::Window::new("Explorer")
-                    .open(&mut open)
-                    .title_bar(false)
-                    .collapsible(false)
-                    .default_pos(egui::pos2(8., 52.))
-                    .default_width((width - 32.).clamp(210., 320.))
-                    .default_height((ctx.content_rect().height() - 110.).max(190.))
+                egui::CentralPanel::default()
+                    .frame(
+                        egui::Frame::new()
+                            .inner_margin(12)
+                            .fill(ctx.style().visuals.panel_fill),
+                    )
                     .show(ctx, |ui| self.explorer_contents(ui));
-                self.explorer.compact_open &= open;
             }
-            return;
+            return self.explorer.compact_open;
         }
         let fill = theme::surface(
             ctx.style().visuals.panel_fill,
@@ -611,7 +627,7 @@ impl App {
                         .fill(fill),
                 )
                 .show(ctx, |ui| self.explorer_button(ui, false));
-            return;
+            return false;
         }
         egui::SidePanel::left("workspace-explorer")
             .default_width(280.)
@@ -630,6 +646,7 @@ impl App {
                 let used = contents.min_rect().intersect(rect);
                 ui.advance_cursor_after_rect(used);
             });
+        false
     }
     fn explorer_contents(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
@@ -680,6 +697,7 @@ impl App {
         self.explorer_tags(ui);
         ui.add_space(8.);
         self.explorer_folder_form(ui);
+        self.folder_properties(ui);
         ui.horizontal(|ui| {
             theme::tracking(ui, "WORKSPACE", 10., 1.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -742,7 +760,7 @@ impl App {
             }
         }
         if ui.add(egui::Button::new("Trash").frame(false)).clicked() {
-            self.trash_open = true;
+            self.page = Page::Trash;
             self.send(Command::Trash);
         }
     }

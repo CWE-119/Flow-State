@@ -386,10 +386,10 @@ fn start(
     let shared = shared.clone();
     let ctx = ctx.clone();
     std::thread::spawn(move || {
-        let result = match engine {
+        let result = steady(|| match engine {
             Engine::Preview => build_preview(&program, resolution, &cancel),
             Engine::OpenScad => build_exact(&program, &cancel),
-        };
+        });
         let Ok(mut state) = shared.lock() else {
             return;
         };
@@ -411,6 +411,17 @@ fn start(
         }
         ctx.request_repaint();
     });
+}
+
+/// Runs `build`, once more if it breaks down, and reports a second breakdown as an error. A
+/// panic would otherwise end the thread and leave the block waiting for its model forever.
+fn steady<T>(build: impl Fn() -> anyhow::Result<T>) -> anyhow::Result<T> {
+    let attempt = || std::panic::catch_unwind(std::panic::AssertUnwindSafe(&build));
+    attempt().or_else(|_| attempt()).unwrap_or_else(|_| {
+        Err(anyhow::anyhow!(
+            "Building this model broke down twice. A crash report is next to your workspace file. Change the code or the resolution to try again"
+        ))
+    })
 }
 
 fn mass_text(grams: f64) -> String {
@@ -535,7 +546,7 @@ fn header(ui: &mut egui::Ui, state: &mut State) {
             };
             ui.label(RichText::new(text).small().weak());
             if running.engine == Engine::OpenScad {
-                if ui.small_button("Stop").clicked() {
+                if crate::widgets::small_button(ui, "Stop").clicked() {
                     running.cancel.store(true, Ordering::Relaxed);
                 }
                 ui.ctx().request_repaint_after(Duration::from_millis(500));
@@ -736,16 +747,22 @@ fn viewport(ui: &mut egui::Ui, state: &mut State, width: f32) {
                 },
             ),
         ] {
-            if ui.small_button(label).clicked() {
+            if crate::widgets::small_button(ui, label).clicked() {
                 state.view = view;
             }
         }
         if let view::View::Orbit { zoom, .. } = &mut state.view {
             ui.separator();
-            if ui.small_button("−").on_hover_text("Zoom out").clicked() {
+            if crate::widgets::small_button(ui, "−")
+                .on_hover_text("Zoom out")
+                .clicked()
+            {
                 *zoom = (*zoom / 1.25).max(0.2);
             }
-            if ui.small_button("+").on_hover_text("Zoom in").clicked() {
+            if crate::widgets::small_button(ui, "+")
+                .on_hover_text("Zoom in")
+                .clicked()
+            {
                 *zoom = (*zoom * 1.25).min(12.);
             }
         }
@@ -1459,6 +1476,19 @@ difference() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_build_that_breaks_down_is_tried_again_and_then_reported() {
+        let tries = std::cell::Cell::new(0);
+        let once = steady(|| {
+            tries.set(tries.get() + 1);
+            assert!(tries.get() > 1, "a passing fault");
+            Ok(7)
+        });
+        assert_eq!(once.unwrap(), 7);
+        let always = steady(|| -> anyhow::Result<()> { panic!("a lasting fault") });
+        assert!(always.unwrap_err().to_string().contains("broke down twice"));
+    }
 
     #[test]
     fn materials_and_values_round_trip_through_the_code() {

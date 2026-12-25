@@ -21,7 +21,6 @@ struct Preferences {
 }
 
 pub struct Connections {
-    pub open: bool,
     pub saved: Vec<Connection>,
     pub editing: Connection,
     pub credential: String,
@@ -41,7 +40,6 @@ pub struct Connections {
 impl Default for Connections {
     fn default() -> Self {
         Self {
-            open: false,
             saved: vec![],
             editing: Connection::default(),
             credential: String::new(),

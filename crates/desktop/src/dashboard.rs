@@ -24,9 +24,12 @@ pub struct Dashboard {
     pub expanded: Option<PlanningCard>,
     pub quick_task: String,
     focus_task: bool,
+    focus_reminder: bool,
     scroll_to_card: bool,
-    delete_reminder: Option<i64>,
+    pub(crate) delete_reminder: Option<i64>,
     reminders_all: bool,
+    /// Bring the chosen day's details into view once.
+    scroll_to_day: bool,
 }
 
 enum ReminderAction {
@@ -44,6 +47,11 @@ fn secondary_title(page: Page) -> Option<&'static str> {
         Page::Sharing => Some("Share & backups"),
         Page::Plugins => Some("Plugins"),
         Page::Settings => Some("Settings"),
+        Page::Help => Some("Help"),
+        Page::Glossary => Some("Glossary"),
+        Page::Templates => Some("Templates"),
+        Page::Handwriting => Some("Handwriting"),
+        Page::Trash => Some("Trash"),
         Page::Home | Page::Notes | Page::Graph | Page::Study | Page::Canvas | Page::Learning => {
             None
         }
@@ -172,29 +180,17 @@ impl App {
                         {
                             self.assistant.open = !self.assistant.open;
                         }
-                        if icon_button(
-                            ui,
-                            Icon::Search,
-                            if notes {
-                                "Find a note"
-                            } else {
-                                "Find a command or note"
-                            },
-                        )
-                        .clicked()
-                        {
-                            if notes {
-                                self.explorer.focus_search(ctx.content_rect().width());
-                            } else {
-                                self.open_palette(false);
-                            }
-                        }
                         if notes && icon_button(ui, Icon::Graph, "Note graph").clicked() {
                             self.page = if self.page == Page::Graph {
                                 Page::Notes
                             } else {
                                 Page::Graph
                             };
+                        }
+                        let search = search_box(ui, &shortcuts::hint(ctx, Action::Commands));
+                        self.command_palette.anchor = Some(search.rect);
+                        if search.clicked() {
+                            self.open_palette(false);
                         }
                     });
                 });
@@ -215,6 +211,7 @@ impl App {
             ("Canvas", Page::Canvas, show_canvas),
             ("ASCII diagrams", Page::Diagrams, show_diagrams),
             ("Tasks", Page::Tasks, true),
+            ("Glossary", Page::Glossary, true),
             ("Share & backups", Page::Sharing, true),
             ("Plugins", Page::Plugins, true),
         ] {
@@ -236,15 +233,11 @@ impl App {
             self.open_palette(false);
             ui.close();
         }
-        if ui.button("Glossary").clicked() {
-            self.glossary.open = true;
-            ui.close();
-        }
         if ui
             .add(egui::Button::new("Help").shortcut_text(shortcuts::hint(ui.ctx(), Action::Help)))
             .clicked()
         {
-            self.help_open = true;
+            self.page = Page::Help;
             ui.close();
         }
         if ui.button("Daily note").clicked() {
@@ -615,7 +608,7 @@ impl App {
             ui.set_width(ui.available_width());ui.set_min_height(310.);
             ui.horizontal(|ui|{theme::tracking(ui,"CURRENT TIME",12.,1.2);ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{theme::tracking(ui,&format!("{} UPCOMING",self.workspace.deadlines.len()),10.,1.);});});
             ui.add_space(10.);ui.label(theme::display(Local::now().format("%H:%M").to_string(),48.));ui.label(theme::accent(Local::now().format("%A, %B %-d").to_string(),18.).color(ui.visuals().weak_text_color()));
-            ui.add_space(12.);ui.separator();ui.horizontal(|ui|{theme::tracking(ui,"END DATES",10.,1.);ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{if ui.add(egui::Button::new("Connections").frame(false)).clicked(){self.calendar.open=true;}});});
+            ui.add_space(12.);ui.separator();ui.horizontal(|ui|{theme::tracking(ui,"END DATES",10.,1.);ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{if ui.add(egui::Button::new("Connections").frame(false)).clicked(){self.open_calendar_settings();}});});
             egui::ScrollArea::vertical().id_salt("end_dates").max_height(132.).show(ui,|ui|{
                 if self.workspace.deadlines.is_empty(){ui.add_space(26.);ui.label(RichText::new("No upcoming dates. Add a connection to import your calendar and assignments.").size(12.).color(ui.visuals().weak_text_color()));}
                 for deadline in self.workspace.deadlines.clone().into_iter().filter(|d|d.due_at().is_some_and(|at|at>Utc::now()-Days::days(7))).take(50){
@@ -651,9 +644,11 @@ impl App {
                             self.audio.error = e.to_string();
                         }
                     }
-                    if ui
-                        .small_button(if self.audio.fire { "Bars" } else { "ASCII" })
-                        .clicked()
+                    if crate::widgets::small_button(
+                        ui,
+                        if self.audio.fire { "Bars" } else { "ASCII" },
+                    )
+                    .clicked()
                     {
                         self.audio.fire = !self.audio.fire;
                     }
@@ -787,8 +782,7 @@ impl App {
                     } else {
                         "Next 7 days"
                     };
-                    if ui
-                        .small_button(filter)
+                    if crate::widgets::small_button(ui, filter)
                         .on_hover_text("Switch reminder date filter")
                         .clicked()
                     {
@@ -809,11 +803,14 @@ impl App {
                         })
                 })
                 .collect();
+            // The form takes its room from the list, so the card keeps its size.
+            let form = if self.reminder_open { 148. } else { 0. };
+            let list = (height - 126. - form).max(40.);
             egui::ScrollArea::vertical()
                 .id_salt("dashboard_reminders")
-                .max_height(height - 126.)
+                .max_height(list)
                 .show(ui, |ui| {
-                    ui.set_min_height(height - 126.);
+                    ui.set_min_height(list);
                     if reminders.is_empty() {
                         ui.add_space(32.);
                         ui.vertical_centered(|ui| {
@@ -827,7 +824,9 @@ impl App {
                         self.reminder_row(ui, reminder, &mut action);
                     }
                 });
-            if ui
+            if self.reminder_open {
+                self.reminder_form(ui);
+            } else if ui
                 .add_sized(
                     [ui.available_width(), 36.],
                     egui::Button::new("+  Add Reminder"),
@@ -840,6 +839,74 @@ impl App {
         self.handle_reminder_action(action);
     }
 
+    /// Adds or changes a reminder, inside the reminders card.
+    fn reminder_form(&mut self, ui: &mut egui::Ui) {
+        let editing = self.reminder.id != 0;
+        let mut save = false;
+        let mut close = false;
+        let width = ui.available_width();
+        ui.label(
+            RichText::new(if editing {
+                "Edit reminder"
+            } else {
+                "New reminder"
+            })
+            .strong(),
+        );
+        let title = ui.add(
+            crate::widgets::field(&mut self.reminder.title)
+                .hint_text("What to remember")
+                .desired_width(width - 16.),
+        );
+        if std::mem::take(&mut self.dashboard.focus_reminder) {
+            title.request_focus();
+            title.scroll_to_me(Some(egui::Align::Center));
+        }
+        save |= title.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.;
+            ui.add(
+                crate::widgets::field(&mut self.reminder.due_date)
+                    .hint_text("Due YYYY-MM-DD")
+                    .desired_width((width - 230.).clamp(96., 190.)),
+            )
+            .on_hover_text("A date, or an ISO timestamp for an exact time");
+            let today = Local::now().date_naive();
+            for (label, days) in [("Today", 0), ("Tomorrow", 1), ("Next week", 7)] {
+                let day = (today + Days::days(days)).to_string();
+                if ui
+                    .add(
+                        egui::Button::new(RichText::new(label).small())
+                            .selected(self.reminder.due_date == day),
+                    )
+                    .clicked()
+                {
+                    self.reminder.due_date = day;
+                }
+            }
+        });
+        ui.add(
+            egui::TextEdit::multiline(&mut self.reminder.description)
+                .hint_text("Details")
+                .desired_rows(2)
+                .desired_width(f32::INFINITY),
+        );
+        ui.horizontal(|ui| {
+            let ready = !self.pending_forms.contains(&FormKind::Reminder);
+            save |= ui
+                .add_enabled(ready, egui::Button::new("Save reminder"))
+                .clicked()
+                && ready;
+            close = ui.button("Cancel").clicked();
+        });
+        if save {
+            self.submit_form(Form::Reminder(self.reminder.clone()));
+        }
+        if close {
+            self.reminder_open = false;
+        }
+    }
+
     pub fn open_new_reminder(&mut self) {
         if !self.reminder_open {
             if self.reminder.id != 0 {
@@ -847,6 +914,18 @@ impl App {
             }
             self.reminder_open = true;
         }
+        self.page = Page::Home;
+        if self.dashboard.expanded == Some(PlanningCard::Tasks) {
+            self.dashboard.expanded = None;
+        }
+        self.dashboard.focus_reminder = true;
+    }
+
+    /// Calendar and assignment connections live in Settings.
+    fn open_calendar_settings(&mut self) {
+        self.page = Page::Settings;
+        self.settings_state.search.clear();
+        self.settings_section = crate::views::SettingsSection::Calendars;
     }
 
     fn reminder_row(
@@ -929,6 +1008,7 @@ impl App {
                 } else {
                     self.reminder = reminder;
                     self.reminder_open = true;
+                    self.dashboard.focus_reminder = true;
                 }
             }
             Some(ReminderAction::Delete(id)) => self.dashboard.delete_reminder = Some(id),
@@ -1039,11 +1119,11 @@ impl App {
             ui.horizontal(|ui| {
                 theme::tracking(ui, "ACTIVITY", 12., 1.2);
                 ui.add_space(100.);
-                if ui.small_button("‹").clicked() {
+                if crate::widgets::small_button(ui, "‹").clicked() {
                     self.activity_year -= 1;
                 }
                 ui.label(self.activity_year.to_string());
-                if ui.small_button("›").clicked() {
+                if crate::widgets::small_button(ui, "›").clicked() {
                     self.activity_year += 1;
                 }
             });
@@ -1098,6 +1178,14 @@ impl App {
                                 if reminders > 0 {
                                     col.painter().circle_filled(cell.right_center() - egui::vec2(3., 0.), 1.5, col.visuals().hyperlink_color);
                                 }
+                                if self.selected_date.as_ref() == Some(&key) {
+                                    col.painter().rect_stroke(
+                                        cell.expand(1.5),
+                                        1.,
+                                        egui::Stroke::new(1.5_f32, col.visuals().text_color()),
+                                        egui::StrokeKind::Outside,
+                                    );
+                                }
                                 let response = col
                                     .interact(
                                         cell,
@@ -1114,136 +1202,136 @@ impl App {
                 });
                 ui.add_space(12.);
             }
+            self.activity_day(ui);
         });
     }
+
+    /// The chosen day's sessions, deadlines and reminders, under the heat map.
+    fn activity_day(&mut self, ui: &mut egui::Ui) {
+        let Some(date) = self.selected_date.clone() else {
+            return;
+        };
+        let selected = NaiveDate::parse_from_str(&date, "%Y-%m-%d").ok();
+        let mut action = None;
+        ui.separator();
+        ui.horizontal(|ui| {
+            let title = selected.map_or_else(
+                || date.clone(),
+                |day| day.format("%A, %B %-d, %Y").to_string(),
+            );
+            let title = ui.label(RichText::new(title).strong().size(16.));
+            if std::mem::take(&mut self.dashboard.scroll_to_day) {
+                title.scroll_to_me(Some(egui::Align::Center));
+            }
+            let minutes = self
+                .workspace
+                .activity
+                .iter()
+                .find(|day| day.date == date)
+                .map_or(0, |day| day.minutes);
+            ui.label(RichText::new(format!("{minutes} focused minutes")).weak());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if icon_button(ui, Icon::Close, "Close day").clicked() {
+                    self.selected_date = None;
+                }
+            });
+        });
+        let mut empty = true;
+        for session in &self.day_sessions {
+            empty = false;
+            ui.label(format!("{} · {} min", session.title, session.minutes));
+        }
+        for deadline in self
+            .workspace
+            .deadlines
+            .iter()
+            .filter(|item| item.due_day().is_some_and(|day| Some(day) == selected))
+        {
+            empty = false;
+            ui.horizontal_wrapped(|ui| {
+                crate::widgets::inline_icon(ui, Icon::Calendar, ui.visuals().weak_text_color());
+                ui.strong(&deadline.title);
+                ui.label(RichText::new(format!("{} · {}", deadline.context, deadline.end)).weak());
+                if let Some(url) = &deadline.url {
+                    ui.hyperlink_to("Open source", url);
+                }
+            });
+        }
+        for reminder in self
+            .workspace
+            .reminders
+            .iter()
+            .filter(|item| item.due_day().is_some_and(|day| Some(day) == selected))
+        {
+            empty = false;
+            self.reminder_row(ui, reminder, &mut action);
+        }
+        if empty {
+            ui.label(RichText::new("Nothing recorded or due on this day.").weak());
+        }
+        self.handle_reminder_action(action);
+    }
+
     fn open_activity_day(&mut self, day: String) {
+        self.dashboard.scroll_to_day = true;
         self.day_sessions.clear();
         self.selected_date = Some(day.clone());
         self.send(Command::DaySessions(day));
     }
+}
 
-    pub fn dashboard_dialogs(&mut self, ctx: &egui::Context) {
-        if self.reminder_open {
-            let mut open = true;
-            let title = if self.reminder.id == 0 {
-                "Add reminder"
-            } else {
-                "Edit reminder"
-            };
-            egui::Window::new(title)
-                .id(egui::Id::new("reminder-form"))
-                .open(&mut open)
-                .default_width(430.)
-                .show(ctx, |ui| {
-                    ui.add(crate::widgets::field(&mut self.reminder.title));
-                    ui.add(
-                        crate::widgets::field(&mut self.reminder.due_date)
-                            .hint_text("Due date or ISO timestamp"),
-                    );
-                    ui.add(
-                        egui::TextEdit::multiline(&mut self.reminder.description)
-                            .hint_text("Details"),
-                    );
-                    if ui
-                        .add_enabled(
-                            !self.pending_forms.contains(&FormKind::Reminder),
-                            egui::Button::new("Save reminder"),
-                        )
-                        .clicked()
-                    {
-                        self.submit_form(Form::Reminder(self.reminder.clone()));
-                    }
-                });
-            if !open {
-                self.reminder_open = false;
-            }
-        }
-        if let Some(date) = self.selected_date.clone() {
-            let mut open = true;
-            let mut action = None;
-            egui::Window::new(format!("Activity · {date}"))
-                .open(&mut open)
-                .default_width(550.)
-                .show(ctx, |ui| {
-                    let minutes = self
-                        .workspace
-                        .activity
-                        .iter()
-                        .find(|d| d.date == date)
-                        .map(|d| d.minutes)
-                        .unwrap_or(0);
-                    ui.heading(format!("{minutes} focused minutes"));
-                    for session in &self.day_sessions {
-                        ui.label(format!("{} · {} min", session.title, session.minutes));
-                    }
-                    let selected = NaiveDate::parse_from_str(&date, "%Y-%m-%d").ok();
-                    for d in self
-                        .workspace
-                        .deadlines
-                        .iter()
-                        .filter(|d| d.due_day().is_some_and(|day| Some(day) == selected))
-                    {
-                        ui.separator();
-                        ui.strong(&d.title);
-                        ui.label(format!("{} · {}", d.context, d.end));
-                        if let Some(url) = &d.url {
-                            ui.hyperlink_to("Open source", url);
-                        }
-                    }
-                    for r in self
-                        .workspace
-                        .reminders
-                        .iter()
-                        .filter(|r| r.due_day().is_some_and(|day| Some(day) == selected))
-                    {
-                        self.reminder_row(ui, r, &mut action);
-                    }
-                });
-            self.handle_reminder_action(action);
-            if !open {
-                self.selected_date = None;
-            }
-        }
-        if let Some(id) = self.dashboard.delete_reminder {
-            if let Some(reminder) = self
-                .workspace
-                .reminders
-                .iter()
-                .find(|reminder| reminder.id == id)
-            {
-                let title = reminder.title.clone();
-                egui::Window::new("Delete reminder?")
-                    .collapsible(false)
-                    .resizable(false)
-                    .show(ctx, |ui| {
-                        ui.label(title);
-                        ui.horizontal(|ui| {
-                            if ui.button("Cancel").clicked() {
-                                self.dashboard.delete_reminder = None;
-                            }
-                            if ui.button("Delete").clicked() {
-                                self.send(Command::DeleteReminder(id));
-                                self.dashboard.delete_reminder = None;
-                                if self.reminder.id == id {
-                                    self.reminder = Reminder::default();
-                                    self.reminder_open = false;
-                                }
-                            }
-                        });
-                    });
-            } else {
-                self.dashboard.delete_reminder = None;
-            }
-        }
-        if self.calendar.open {
-            let mut open = true;
-            egui::Window::new("Calendar & assignment connections")
-                .open(&mut open)
-                .default_width(620.)
-                .show(ctx, |ui| self.connection_settings(ui));
-            self.calendar.open = open;
-        }
+/// The header's search box. It looks like a field and opens the search list in its place.
+/// Narrow windows show only the magnifier.
+fn search_box(ui: &mut egui::Ui, keys: &str) -> egui::Response {
+    const HINT: &str = "Find a command or note";
+    let room = ui.available_width() - 14.;
+    if room < 170. {
+        return icon_button(ui, Icon::Search, HINT);
     }
+    let size = egui::vec2(room.min(300.), 30.);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), HINT));
+    if ui.is_rect_visible(rect) {
+        let visuals = ui.visuals();
+        let ink = visuals.text_color();
+        let weak = visuals.weak_text_color();
+        let hot = response.hovered() || response.has_focus();
+        let painter = ui.painter();
+        painter.rect(
+            rect,
+            7.,
+            theme::surface(visuals.panel_fill, ink, if hot { 0.05 } else { 0.025 }),
+            visuals.widgets.noninteractive.bg_stroke,
+            egui::StrokeKind::Inside,
+        );
+        let icon = egui::Rect::from_center_size(
+            rect.left_center() + egui::vec2(16., 0.),
+            egui::vec2(14., 14.),
+        );
+        crate::widgets::draw(ui, icon, Icon::Search, weak);
+        let keys = painter.text(
+            rect.right_center() - egui::vec2(10., 0.),
+            egui::Align2::RIGHT_CENTER,
+            keys,
+            egui::FontId::proportional(11.),
+            weak,
+        );
+        let words = egui::Rect::from_min_max(
+            rect.left_top() + egui::vec2(30., 0.),
+            egui::pos2(keys.left() - 6., rect.bottom()),
+        );
+        painter.with_clip_rect(words).text(
+            words.left_center(),
+            egui::Align2::LEFT_CENTER,
+            "Search notes and commands",
+            egui::FontId::proportional(13.),
+            weak,
+        );
+    }
+    response
+        .on_hover_cursor(egui::CursorIcon::Text)
+        .on_hover_text(HINT)
 }
 
 fn dashboard_column(ui: &mut egui::Ui, id: &str, top: egui::Pos2, width: f32) -> egui::Ui {

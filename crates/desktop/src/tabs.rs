@@ -14,7 +14,7 @@ pub struct Tabs {
     pub open: Vec<i64>,
     /// A note shown read-only beside the editor.
     pub beside: Option<i64>,
-    beside_doc: Option<(i64, i64, Arc<Document>)>,
+    pub(crate) beside_doc: Option<(i64, i64, Arc<Document>)>,
     beside_collapsed: HashSet<usize>,
     /// Tabs and active note from the last session, applied once notes have loaded.
     restore: Option<(Vec<i64>, Option<i64>)>,
@@ -235,8 +235,14 @@ impl App {
                 doc.clone()
             }
             _ => {
-                let mut doc = Document::parse(&note.content);
-                doc.apply_glossary(&self.glossary.index);
+                let doc = crate::reader::linked_document(
+                    &note.content,
+                    id,
+                    &self.glossary.index,
+                    &mut self.graph,
+                    &self.workspace,
+                    &self.explorer,
+                );
                 let doc = Arc::new(doc);
                 self.tabs.beside_doc = Some((id, revision, doc.clone()));
                 doc
@@ -249,47 +255,86 @@ impl App {
             .resizable(true)
             .default_width(width * 0.45)
             .width_range(300.0..=(width - 400.).min(width * 0.7))
-            .frame(
-                egui::Frame::new()
-                    .inner_margin(egui::Margin::symmetric(18, 12))
-                    .fill(theme::surface(
-                        ui.visuals().panel_fill,
-                        ui.visuals().text_color(),
-                        0.02,
-                    )),
-            )
+            .frame(egui::Frame::new())
             .show_inside(ui, |ui| {
-                ui.horizontal(|ui| {
-                    theme::tracking(ui, "SIDE BY SIDE", 10., 1.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        close = widgets::toggle_icon(
-                            ui,
-                            false,
-                            widgets::Icon::Close,
-                            "Close side view",
-                        )
-                        .clicked();
-                        swap = ui
-                            .button("Edit")
-                            .on_hover_text(
-                                "Open this note in the editor and show the current one here",
-                            )
-                            .clicked();
-                    });
-                });
-                ui.add(
-                    egui::Label::new(RichText::new(&title).heading())
-                        .truncate()
-                        .selectable(true),
-                );
-                ui.add_space(6.);
-                egui::ScrollArea::vertical()
-                    .id_salt(("beside-scroll", id))
-                    .auto_shrink([false, false])
+                ui.spacing_mut().item_spacing.y = 0.;
+                // The same bar as over the note itself, so both pages start at one height.
+                egui::Frame::new()
+                    .inner_margin(egui::Margin {
+                        left: 18,
+                        right: 14,
+                        top: 5,
+                        bottom: 5,
+                    })
                     .show(ui, |ui| {
-                        let highlight = !self.reader.plain_headings;
-                        link = doc.show(ui, &mut self.tabs.beside_collapsed, None, true, highlight);
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(ui.available_width(), 34.),
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                close = widgets::toggle_icon(
+                                    ui,
+                                    false,
+                                    widgets::Icon::Close,
+                                    "Close side view",
+                                )
+                                .clicked();
+                                swap = ui
+                                    .button("Edit")
+                                    .on_hover_text(
+                                        "Open this note in the editor and show the current one \
+                                         here",
+                                    )
+                                    .clicked();
+                                ui.with_layout(
+                                    egui::Layout::left_to_right(egui::Align::Center),
+                                    |ui| theme::tracking(ui, "SIDE BY SIDE", 10., 1.0),
+                                );
+                            },
+                        );
                     });
+                ui.add(egui::Separator::default().spacing(1.));
+                ui.spacing_mut().item_spacing.y = 8.;
+                let style = self.reader.style;
+                let highlight = !self.reader.plain_headings;
+                // Beside the editor a reference stays plain too.
+                let pattern = (!self.reader.editing).then_some(self.reader.paper);
+                let cue = pattern == Some(crate::paper::Pattern::Cornell);
+                let caps = crate::document::RenderCapabilities {
+                    style,
+                    cue,
+                    ..crate::document::RenderCapabilities::from_plugins(&self.feature_plugins)
+                };
+                crate::paper::page(
+                    ui,
+                    &style,
+                    pattern,
+                    cue || doc.has_side_notes(),
+                    egui::ScrollArea::vertical()
+                        .id_salt(("beside-scroll", id))
+                        .auto_shrink([false, false]),
+                    |ui| {
+                        ui.add_space(20.);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&title)
+                                    .font(crate::note_style::heading_font(ui, style.size * 1.7)),
+                            )
+                            .wrap()
+                            .selectable(true),
+                        );
+                        ui.add_space(8.);
+                        link = doc.show_with_circuit(
+                            ui,
+                            &mut self.tabs.beside_collapsed,
+                            None,
+                            true,
+                            highlight,
+                            caps,
+                            None,
+                        );
+                        ui.add_space(24.);
+                    },
+                );
             });
         if close {
             self.tabs.beside = None;
@@ -297,18 +342,7 @@ impl App {
             self.swap_reference(id);
         }
         if let Some(destination) = link {
-            let title = destination
-                .split_once('#')
-                .map_or(destination.as_str(), |(t, _)| t);
-            if let Some(target) = self
-                .workspace
-                .notes
-                .iter()
-                .find(|note| note.title.eq_ignore_ascii_case(title.trim()))
-                .map(|note| note.id)
-            {
-                self.open_note(target);
-            }
+            self.follow_link(&destination, ui.ctx());
         }
     }
 

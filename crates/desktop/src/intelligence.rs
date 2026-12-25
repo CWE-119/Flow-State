@@ -603,7 +603,7 @@ impl App {
                         }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("Close").clicked() {
+                        if crate::widgets::small_button(ui, "Close").clicked() {
                             self.intelligence.active_question_id = None;
                             self.intelligence.last_validation = None;
                         }
@@ -848,7 +848,7 @@ impl App {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if ui.small_button("Delete").clicked() {
+                                    if crate::widgets::small_button(ui, "Delete").clicked() {
                                         delete_id = Some(q.id.clone());
                                     }
                                     if ui.button("Practice").clicked() {
@@ -1000,7 +1000,7 @@ impl App {
                                     .color(Color32::from_rgb(65, 160, 95)),
                             );
                         }
-                        if ui.small_button("Inspect in graph").clicked() {
+                        if crate::widgets::small_button(ui, "Inspect in graph").clicked() {
                             self.intelligence.selected_graph_concept = Some(cid);
                             self.intelligence.tab = StudySubTab::PrerequisiteGraph;
                         }
@@ -1101,11 +1101,11 @@ impl App {
                             .weak(),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.small_button("Remove").clicked() {
+                            if crate::widgets::small_button(ui, "Remove").clicked() {
                                 remove_id = Some(c.id.clone());
                             }
                             if let Some(nid) = c.note_id
-                                && ui.small_button("Open note").clicked()
+                                && crate::widgets::small_button(ui, "Open note").clicked()
                             {
                                 open_note_id = Some(nid);
                             }
@@ -1339,16 +1339,16 @@ impl App {
                             );
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.small_button("Delete").clicked() {
+                            if crate::widgets::small_button(ui, "Delete").clicked() {
                                 delete_mistake = Some(m.id.clone());
                             }
                             let toggle_label = if m.resolved { "Reopen" } else { "Resolve" };
-                            if ui.small_button(toggle_label).clicked() {
+                            if crate::widgets::small_button(ui, toggle_label).clicked() {
                                 m.resolved = !m.resolved;
                                 changed = true;
                             }
                             if let Some(qid) = m.question_id.clone()
-                                && ui.small_button("Retry question").clicked()
+                                && crate::widgets::small_button(ui, "Retry question").clicked()
                             {
                                 retry_question = Some(qid);
                             }
@@ -1682,7 +1682,7 @@ impl App {
                                 concept_title(&self.intelligence.store.concepts, Some(&pre)),
                                 concept_title(&self.intelligence.store.concepts, Some(&dep))
                             ));
-                            if ui.small_button("Remove").clicked() {
+                            if crate::widgets::small_button(ui, "Remove").clicked() {
                                 remove_edge = Some((pre, dep));
                             }
                         });

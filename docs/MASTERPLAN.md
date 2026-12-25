@@ -120,4 +120,41 @@ only used when they are installed and the user clicks a button.
 - `cargo fmt`, `cargo clippy -D warnings`, and `cargo test --workspace` stay green.
 - Help (F1) and `docs/NATIVE.md` describe the feature the day it ships.
 
+## Note page. Done
+
+- [x] Page design in Settings and a drop-down menu, with eight presets, 20 paper colours, 14 patterns, four typefaces, size, width, tint, grain, paper, margin
+      line, numbered headings and table styles.
+- [x] Properties, embeds with a loop guard, link previews, highlights, inline tags, folded
+      callouts and margin notes.
+- [x] `notes` query blocks as a table, list or board.
+- [x] `question` blocks with on-device checking, and Ask beside a paragraph.
+- [x] Vectors, implicit curves and regions in plots.
+- [x] Graphs from equations and tables, with sliders, best fits, 3D views and **Keep in note**.
+- [x] Annotations anywhere on the page that follow the text they belong to.
+- [x] No floating windows: questions, settings and tools have a place in the page.
+- [x] Two-way notes folder with Markdown files, and version history that stays small.
+- [ ] Editing table cells and board cards in Preview.
+- [ ] Inserting a figure from a code cell into the note.
+
+## Diagram studio
+
+Use [DiagramTeX](https://diagramtex.com/) as the reference for what a student should be
+able to draw and export. Keep the diagram editable inside the note, with local files,
+keyboard controls, immediate feedback, and a narrow layout for split-screen studying.
+
+| Workflow | Available in the inline editor | Still to implement |
+| --- | --- | --- |
+| Circuits | Pin and wire snapping, bent routes, junctions, connected moves, rotation, numeric positioning, wiring checks, DC operating point, SPICE netlist | Net highlighting, obstacle avoidance, configurable component libraries, transistor models, AC and transient analysis |
+| Drawing | Searchable symbols, arrows, labels, four grid layouts, box selection, group move, rotate, copy and paste, undo | Saved groups, alignment, layers, constraints, curves, fills, and per-object style controls |
+| Study diagrams | Editable examples for a commutative square, binary tree, state machine, Bell pair, timing trace, wireframe cube, benzene, and Karnaugh map | Domain-specific editing, validation and package exports for each, plus Feynman diagrams |
+| Data | Interactive plots and surfaces in separate plot blocks, signal descriptions in WaveDrom | Editable chart data, plot and solid objects inside a mixed diagram, and a table designer |
+| Documents | Each diagram lives in a Markdown note and can be moved between notes as source | Multi-page canvases, print margins, artboards, and shared objects across pages |
+| Interchange | Bounded TeX import, source and image copy, SVG, PNG, standalone TeX and optional PDF | Preserve arbitrary TikZ macros and original command order (part spelling, direction and options are kept) through visual edits |
+
+For verification, use the [wiring exercise](NATIVE.md#wire-and-edit-a-schematic) on a
+fresh note. Move the same part several times and undo it. Reopen the note and check both
+ends of every lead. Repeat with two identical diagrams in the note, editing only the second.
+Capture both editor widths with the ignored `capture_circuit` test and a fresh
+`FLOWSTATE_SCREENSHOT_DIR` directory.
+
 <!-- FlowState · crafted by I.E.S.S.A.C -->

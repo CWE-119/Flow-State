@@ -370,7 +370,7 @@ impl App {
                             ))
                             .small(),
                         );
-                        if ui.small_button("Remove").clicked() {
+                        if crate::widgets::small_button(ui, "Remove").clicked() {
                             remove_c = Some(c.id.clone());
                         }
                     });
@@ -494,7 +494,7 @@ impl App {
                                     .color(ui.visuals().hyperlink_color),
                                 );
                                 if !w.goal_id.starts_with("deadline:")
-                                    && ui.small_button("Remove").clicked()
+                                    && crate::widgets::small_button(ui, "Remove").clicked()
                                 {
                                     remove_goal = Some(w.goal_id.clone());
                                 }

@@ -23,6 +23,10 @@ pub struct LinterUi {
     pub show_suggestions: bool,
     rules_rev: u64,
     note_key: (u64, u64, u64),
+    /// The note `note_diagnostics` belong to.
+    checked_note: i64,
+    /// Names a note can refer to, with the workspace revision they were gathered from.
+    names: Option<(u64, WorkspaceIndex)>,
     note_diagnostics: Vec<Diagnostic>,
     workspace_key: (u64, u64, u64),
     workspace_diagnostics: Vec<Diagnostic>,
@@ -42,6 +46,8 @@ impl Default for LinterUi {
             show_suggestions: true,
             rules_rev: 1,
             note_key: (0, 0, 0),
+            checked_note: 0,
+            names: None,
             note_diagnostics: Vec::new(),
             workspace_key: (0, 0, 0),
             workspace_diagnostics: Vec::new(),
@@ -212,8 +218,12 @@ fn host_validators() -> ExternalValidators<'static> {
     }
 }
 
+#[cfg(test)]
 pub fn lint_note(engine: &LintEngine, workspace: &Workspace, note: &Note) -> Vec<Diagnostic> {
-    let index = build_workspace_index(workspace, Some(note));
+    lint_with(engine, &build_workspace_index(workspace, Some(note)), note)
+}
+
+fn lint_with(engine: &LintEngine, index: &WorkspaceIndex, note: &Note) -> Vec<Diagnostic> {
     let ctx = LintContext {
         note_id: note.id,
         note_title: &note.title,
@@ -296,11 +306,36 @@ impl App {
             return;
         }
         let key = (self.workspace_rev, self.editor_rev, self.linter.rules_rev);
-        if self.linter.note_key != key {
-            self.linter.note_diagnostics =
-                lint_note(&self.linter.engine, &self.workspace, &self.editor);
-            self.linter.note_key = key;
+        if self.linter.note_key == key {
+            return;
         }
+        // Checking a long note takes longer than a keystroke may, so it waits for a pause.
+        if self.linter.checked_note == self.editor.id
+            && self.linter.note_key != (0, 0, 0)
+            && self.editor.content.len() > crate::reader::LONG_NOTE
+            && self.last_edit.elapsed() < 2 * crate::reader::PAUSE
+        {
+            return;
+        }
+        if self
+            .linter
+            .names
+            .as_ref()
+            .is_none_or(|(rev, _)| *rev != self.workspace_rev)
+        {
+            let index = build_workspace_index(&self.workspace, None);
+            self.linter.names = Some((self.workspace_rev, index));
+        }
+        if let Some((_, index)) = &mut self.linter.names {
+            // The open note may have a title that isn't saved yet.
+            let title = self.editor.title.trim();
+            if !title.is_empty() {
+                index.known_notes.insert(title.to_ascii_lowercase());
+            }
+            self.linter.note_diagnostics = lint_with(&self.linter.engine, index, &self.editor);
+        }
+        self.linter.checked_note = self.editor.id;
+        self.linter.note_key = key;
     }
 
     fn refresh_workspace_lint(&mut self) {
@@ -476,7 +511,7 @@ impl App {
                     });
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("Close").clicked() {
+                        if crate::widgets::small_button(ui, "Close").clicked() {
                             self.linter.open = false;
                         }
                     });
@@ -539,8 +574,7 @@ impl App {
                                         diag.category,
                                         LinterCategory::CircuitTikZ | LinterCategory::TikZ
                                     )
-                                    && ui
-                                        .small_button("Canvas")
+                                    && crate::widgets::small_button(ui, "Canvas")
                                         .on_hover_text("Open this diagram in the inline canvas")
                                         .clicked()
                                 {
@@ -616,9 +650,7 @@ impl App {
             if self.reader.editing {
                 self.reader.editing = false;
             }
-            let doc = self
-                .reader
-                .document(&self.editor.content, &self.glossary.index);
+            let doc = self.note_document();
             if let Some(idx) = doc.circuit_block_index_for_text(&block.body) {
                 let diagram =
                     flowstate_domain::circuitikz::CircuitDiagram::parse(block.kind, &block.body);

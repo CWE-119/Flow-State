@@ -15,6 +15,8 @@ pub enum Action {
     Save,
     Explorer,
     Focus,
+    PageDesign,
+    Annotate,
     Assistant,
     Problems,
     Commands,
@@ -95,6 +97,8 @@ const COMMANDS: &[Command] = &[
     command(Action::Save, "Save note or canvas", CMD, Key::S),
     command(Action::Explorer, "Toggle Explorer", CMD, Key::B),
     command(Action::Focus, "Toggle reading focus", SHIFT, Key::F),
+    command(Action::PageDesign, "Page design", CMD, Key::G),
+    command(Action::Annotate, "Draw on the page", SHIFT, Key::A),
     command(Action::Handwriting, "Capture handwriting", SHIFT, Key::H),
     command(Action::Task, "Quick add task", SHIFT, Key::J),
     command(Action::Reminder, "New reminder", SHIFT, Key::R),
@@ -124,6 +128,8 @@ const COMMANDS: &[Command] = &[
     menu(Action::Page(Page::Tasks), "Manage tasks"),
     menu(Action::Page(Page::Sharing), "Share and backups"),
     menu(Action::Page(Page::Plugins), "Plugins"),
+    menu(Action::Page(Page::Templates), "Start from a template"),
+    menu(Action::Page(Page::Glossary), "Glossary"),
     menu(Action::AiConnections, "AI connections"),
     menu(Action::Page(Page::Features), "Explore features"),
     menu(Action::Page(Page::Tour), "Open editor tour"),
@@ -147,6 +153,17 @@ pub fn hint(ctx: &egui::Context, action: Action) -> String {
         .unwrap_or_default()
 }
 
+/// Every command that has keys, for the help page.
+pub fn table(ctx: &egui::Context) -> Vec<(&'static str, String)> {
+    COMMANDS
+        .iter()
+        .filter_map(|command| {
+            let keys = command.keys.as_ref()?;
+            Some((command.label, ctx.format_shortcut(keys)))
+        })
+        .collect()
+}
+
 #[derive(Clone, Copy)]
 enum Choice {
     Action(Action),
@@ -165,6 +182,10 @@ pub struct CommandPalette {
     query: String,
     focus: bool,
     selected: usize,
+    /// It was on screen last frame, so the click that opened it can't close it.
+    shown: bool,
+    /// The header's search box, which the list drops down from.
+    pub(crate) anchor: Option<egui::Rect>,
 }
 
 impl CommandPalette {
@@ -182,6 +203,7 @@ impl App {
                 PaletteMode::Commands
             }),
             focus: true,
+            anchor: self.command_palette.anchor,
             ..Default::default()
         };
     }
@@ -259,6 +281,13 @@ impl App {
             if self.command_palette.mode.take().is_some() {
                 return;
             }
+            if self.dock.asking {
+                self.dismiss_questions();
+                return;
+            }
+            if self.page == Page::Notes && self.annotations.escape() {
+                return;
+            }
             if self.page == Page::Notes && self.reader.circuit.is_open() {
                 if self.reader.circuit.handle_escape() && (self.dirty() || self.editor.id == 0) {
                     self.save();
@@ -275,8 +304,12 @@ impl App {
                 self.toggle_note_editing();
             } else if self.page == Page::Notes && self.reader.focus_mode {
                 self.reader.focus_mode = false;
-            } else if self.page == Page::Home && !self.reminder_open {
+            } else if self.page == Page::Home && self.reminder_open {
+                self.reminder_open = false;
+            } else if self.page == Page::Home && self.dashboard.expanded.is_some() {
                 self.dashboard.expanded = None;
+            } else if !typing && let Some(pane) = self.pane() {
+                self.close_pane(pane);
             }
         }
     }
@@ -317,6 +350,12 @@ impl App {
             }
             Action::Explorer => {}
             Action::Focus => self.toggle_reading_focus(),
+            Action::PageDesign => {
+                if self.page == Page::Notes {
+                    self.toggle_page_design();
+                }
+            }
+            Action::Annotate => self.toggle_annotating(),
             Action::Assistant => {
                 if self.plugin_enabled(flowstate_domain::FeaturePlugin::AiAssistant) {
                     self.reader.focus_mode = false;
@@ -334,7 +373,7 @@ impl App {
             }
             Action::Handwriting => {
                 if self.plugin_enabled(flowstate_domain::FeaturePlugin::AiAssistant) {
-                    self.handwriting.open = true;
+                    self.page = Page::Handwriting;
                 } else {
                     self.info("Enable AI Assistant plugin in More → Plugins");
                 }
@@ -354,7 +393,7 @@ impl App {
                 self.settings_state.search.clear();
                 self.settings_section = crate::views::SettingsSection::Editor;
             }
-            Action::Help => self.help_open = true,
+            Action::Help => self.page = Page::Help,
             Action::Back => self.go_back(),
             Action::Forward => self.go_forward(),
             Action::Settings => {
@@ -368,109 +407,40 @@ impl App {
         }
     }
 
+    /// The search box, dropped down from the header. Clicking elsewhere closes it.
     pub fn quick_open(&mut self, ctx: &egui::Context) {
         let Some(mode) = self.command_palette.mode else {
             return;
         };
         let notes_only = mode == PaletteMode::Notes;
-        let mut open = true;
         let mut choice = None;
-        let width = (ctx.content_rect().width() - 52.).clamp(180., 460.);
-        egui::Window::new(if notes_only {
-            "Open note"
-        } else {
-            "Commands & shortcuts"
-        })
-        .id(egui::Id::new("workspace-quick-open"))
-        .anchor(egui::Align2::CENTER_TOP, egui::vec2(0., 68.))
-        .open(&mut open)
-        .collapsible(false)
-        .resizable(false)
-        .default_width(width)
-        .max_width(width)
-        .show(ctx, |ui| {
-            let up = ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::ArrowUp));
-            let down = ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::ArrowDown));
-            let response = ui.add(
-                crate::widgets::field(&mut self.command_palette.query)
-                    .hint_text(if notes_only {
-                        "Find a note"
-                    } else {
-                        "Find a command, shortcut or note"
-                    })
-                    .char_limit(240)
-                    .desired_width(f32::INFINITY),
-            );
-            if std::mem::take(&mut self.command_palette.focus) {
-                response.request_focus();
-            }
-            let enter = (response.has_focus() || response.lost_focus())
-                && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));
-            let query = self.command_palette.query.trim().to_lowercase();
-            let matches = |value: &str| value.to_lowercase().contains(&query);
-            let mut rows = Vec::new();
-            if !notes_only {
-                for command in COMMANDS.iter().filter(|c| c.action != Action::Commands) {
-                    if matches!(command.action, Action::Block(_))
-                        && !(self.page == Page::Notes && self.has_editor && self.reader.editing)
-                    {
-                        continue;
-                    }
-                    let key = command.keys.as_ref().map(|keys| ctx.format_shortcut(keys));
-                    if matches(command.label) || key.as_deref().is_some_and(matches) {
-                        rows.push((Choice::Action(command.action), command.label, key));
-                    }
-                }
-            }
-            if notes_only || !query.is_empty() {
-                rows.extend(
-                    self.workspace
-                        .notes
-                        .iter()
-                        .filter(|n| matches(&n.title))
-                        .take(30)
-                        .map(|n| (Choice::Note(n.id), n.title.as_str(), None)),
-                );
-            }
-            if rows.is_empty() {
-                self.command_palette.selected = 0;
-                ui.label(RichText::new("No matches").weak());
-                return;
-            }
-            let index = &mut self.command_palette.selected;
-            if response.changed() {
-                *index = 0;
-            } else if up {
-                *index = index.saturating_sub(1);
-            } else if down {
-                *index += 1;
-            }
-            *index = (*index).min(rows.len() - 1);
-            if enter {
-                choice = Some(rows[*index].0);
-            }
-            egui::ScrollArea::vertical()
-                .max_height((ctx.content_rect().height() - 200.).clamp(120., 430.))
-                .show(ui, |ui| {
-                    for (row, (action, label, keys)) in rows.into_iter().enumerate() {
-                        let result = ui.add(
-                            egui::Button::new(label)
-                                .shortcut_text(keys.unwrap_or_default())
-                                .min_size(egui::vec2(ui.available_width(), 28.))
-                                .selected(row == *index)
-                                .frame(row == *index)
-                                .truncate(),
-                        );
-                        if row == *index && (up || down || response.changed()) {
-                            result.scroll_to_me(None);
-                        }
-                        if result.clicked() {
-                            choice = Some(action);
-                        }
-                    }
-                });
-        });
-        if !open || choice.is_some() {
+        let screen = ctx.content_rect();
+        let width = (screen.width() - 24.).clamp(180., 560.);
+        let anchor = self
+            .command_palette
+            .anchor
+            .filter(|anchor| screen.contains_rect(*anchor) && !self.reading_focus());
+        let top = anchor.map_or(screen.top() + 10., |anchor| anchor.top() - 1.);
+        let middle = anchor.map_or(screen.center().x, |anchor| anchor.center().x);
+        let left = (middle - width * 0.5).clamp(
+            screen.left() + 12.,
+            (screen.right() - width - 12.).max(screen.left() + 12.),
+        );
+        let area = egui::Area::new(egui::Id::new("workspace-quick-open"))
+            .order(egui::Order::Foreground)
+            .movable(false)
+            .constrain(true)
+            .fixed_pos(egui::pos2(left, top))
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style())
+                    .inner_margin(8)
+                    .show(ui, |ui| {
+                        ui.set_width(width - 18.);
+                        choice = self.palette_contents(ui, notes_only);
+                    });
+            });
+        let opened = std::mem::replace(&mut self.command_palette.shown, true);
+        if choice.is_some() || (opened && area.response.clicked_elsewhere()) {
             self.command_palette.mode = None;
         }
         match choice {
@@ -478,6 +448,112 @@ impl App {
             Some(Choice::Note(id)) => self.open_note(id),
             None => {}
         }
+    }
+
+    fn palette_contents(&mut self, ui: &mut egui::Ui, notes_only: bool) -> Option<Choice> {
+        let ctx = ui.ctx().clone();
+        let mut choice = None;
+        let up = ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::ArrowUp));
+        let down = ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::ArrowDown));
+        let response = ui.add(
+            crate::widgets::field(&mut self.command_palette.query)
+                .hint_text(if notes_only {
+                    "Find a note"
+                } else {
+                    "Search notes and commands"
+                })
+                .char_limit(240)
+                .desired_width(f32::INFINITY),
+        );
+        if std::mem::take(&mut self.command_palette.focus) {
+            response.request_focus();
+        }
+        let enter = (response.has_focus() || response.lost_focus())
+            && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));
+        let query = self.command_palette.query.trim().to_lowercase();
+        let matches = |value: &str| value.to_lowercase().contains(&query);
+        let folder = |note: &flowstate_domain::Note| {
+            let path = self.explorer.folder_path(note.folder_id);
+            (!path.is_empty()).then_some(path)
+        };
+        let mut rows = Vec::new();
+        if !notes_only && query.is_empty() {
+            // Before anything is typed, the notes you were just reading come first.
+            let mut recent: Vec<_> = self
+                .workspace
+                .notes
+                .iter()
+                .filter(|note| !note.last_viewed_at.is_empty())
+                .collect();
+            recent.sort_unstable_by(|a, b| b.last_viewed_at.cmp(&a.last_viewed_at));
+            rows.extend(
+                recent
+                    .into_iter()
+                    .take(4)
+                    .map(|note| (Choice::Note(note.id), note.title.as_str(), folder(note))),
+            );
+        }
+        if !notes_only {
+            for command in COMMANDS.iter().filter(|c| c.action != Action::Commands) {
+                if matches!(command.action, Action::Block(_))
+                    && !(self.page == Page::Notes && self.has_editor && self.reader.editing)
+                {
+                    continue;
+                }
+                let key = command.keys.as_ref().map(|keys| ctx.format_shortcut(keys));
+                if matches(command.label) || key.as_deref().is_some_and(matches) {
+                    rows.push((Choice::Action(command.action), command.label, key));
+                }
+            }
+        }
+        if notes_only || !query.is_empty() {
+            rows.extend(
+                self.workspace
+                    .notes
+                    .iter()
+                    .filter(|n| matches(&n.title))
+                    .take(30)
+                    .map(|n| (Choice::Note(n.id), n.title.as_str(), folder(n))),
+            );
+        }
+        if rows.is_empty() {
+            self.command_palette.selected = 0;
+            ui.label(RichText::new("No matches").weak());
+            return None;
+        }
+        let index = &mut self.command_palette.selected;
+        if response.changed() {
+            *index = 0;
+        } else if up {
+            *index = index.saturating_sub(1);
+        } else if down {
+            *index += 1;
+        }
+        *index = (*index).min(rows.len() - 1);
+        if enter {
+            choice = Some(rows[*index].0);
+        }
+        egui::ScrollArea::vertical()
+            .max_height((ctx.content_rect().height() - 200.).clamp(120., 430.))
+            .show(ui, |ui| {
+                for (row, (action, label, keys)) in rows.into_iter().enumerate() {
+                    let result = ui.add(
+                        egui::Button::new(label)
+                            .shortcut_text(keys.unwrap_or_default())
+                            .min_size(egui::vec2(ui.available_width(), 28.))
+                            .selected(row == *index)
+                            .frame(row == *index)
+                            .truncate(),
+                    );
+                    if row == *index && (up || down || response.changed()) {
+                        result.scroll_to_me(None);
+                    }
+                    if result.clicked() {
+                        choice = Some(action);
+                    }
+                }
+            });
+        choice
     }
 }
 

@@ -6,7 +6,7 @@ use crate::{
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use eframe::egui::{self, ColorImage, RichText};
 use flowstate_ai::{Cancellation, Event, Provider, handwriting::Mode};
-use flowstate_domain::{MAX_TEXT, Stroke};
+use flowstate_domain::{FeaturePlugin, MAX_TEXT, Stroke};
 use std::{io::Cursor, path::PathBuf, sync::mpsc, thread};
 
 struct Prepared {
@@ -30,7 +30,6 @@ enum Engine {
 }
 #[derive(Default)]
 pub struct Handwriting {
-    pub open: bool,
     engine: Engine,
     mode: Mode,
     preview_result: bool,
@@ -70,7 +69,7 @@ fn prepare(source: Source) -> anyhow::Result<Prepared> {
             }
             anyhow::ensure!(
                 left.is_finite(),
-                "Draw letters or equations on the canvas first"
+                "Draw letters or equations with the pen first"
             );
             let zoom = (1500. / (right - left).max(bottom - top).max(1.)).min(3.);
             let size = [
@@ -86,7 +85,7 @@ fn prepare(source: Source) -> anyhow::Result<Prepared> {
             )?;
             anyhow::ensure!(
                 ink.pixels.iter().any(|p| p.a() > 0),
-                "The canvas has no visible ink to transcribe"
+                "There is no visible ink to read"
             );
             let gray = ink
                 .pixels
@@ -111,7 +110,6 @@ impl Handwriting {
         if self.worker.is_some() {
             return;
         }
-        self.open = true;
         self.error.clear();
         let (tx, rx) = mpsc::channel();
         self.worker = Some(rx);
@@ -196,143 +194,213 @@ impl Handwriting {
 }
 impl App {
     pub fn capture_canvas_ink(&mut self, ctx: &egui::Context) {
-        self.handwriting
-            .prepare(ctx, Source::Ink(self.board.strokes.clone()));
+        self.read_ink(ctx, self.board.strokes.clone());
     }
-    pub fn handwriting_window(&mut self, ctx: &egui::Context) {
+
+    /// Opens the handwriting page with these strokes to turn into text.
+    pub fn read_ink(&mut self, ctx: &egui::Context, strokes: Vec<Stroke>) {
+        self.handwriting.prepare(ctx, Source::Ink(strokes));
+        self.page = Page::Handwriting;
+    }
+
+    pub fn poll_handwriting(&mut self, ctx: &egui::Context) {
         self.handwriting.poll(ctx);
-        if !self.handwriting.open {
+    }
+
+    pub fn handwriting_page(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Handwriting");
+        if !self.plugin_enabled(FeaturePlugin::AiAssistant) {
+            ui.label(RichText::new("The AI Assistant plugin reads handwriting. It is off.").weak());
+            if ui.button("Enable AI Assistant plugin").clicked() {
+                self.feature_plugins
+                    .set_enabled(FeaturePlugin::AiAssistant, true);
+                self.save_feature_plugins();
+            }
             return;
         }
-        let mut open = true;
-        let width = (ctx.content_rect().width() - 70.).clamp(360., 720.);
-        egui::Window::new("Handwriting capture")
-            .open(&mut open)
-            .default_width(width)
-            .max_width(width + 14.)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .collapsible(false)
-            .show(ctx, |ui| {
-                egui::ScrollArea::vertical()
-                    .max_height((ctx.content_rect().height() - 170.).max(240.))
-                    .show(ui, |ui| {
-                        ui.label(
-                            "Turn a photo or canvas ink into Markdown, LaTeX equations, and CircuiTikZ circuits. Local AI runs offline on this computer.",
-                        );
-                        if ui
-                            .add_enabled(
-                                self.handwriting.worker.is_none(),
-                                egui::Button::new("Choose photo"),
-                            )
-                            .clicked()
-                            && let Some(path) = rfd::FileDialog::new()
-                                .add_filter("Image", &["png", "jpg", "jpeg"])
-                                .pick_file()
-                        {
-                            self.handwriting.prepare(ctx, Source::Photo(path));
-                        }
-                        if let Some(preview) = &self.handwriting.preview {
-                            let size = preview.size_vec2();
-                            let scale = (260. / size.y).min(ui.available_width() / size.x).min(1.);
-                            ui.add(
-                                egui::Image::new(preview)
-                                    .fit_to_exact_size(size * scale)
-                                    .alt_text("Source handwriting"),
-                            );
-                        }
-                        ui.separator();
-                        self.recognition_controls(ui, ctx);
-                        if !self.handwriting.error.is_empty() {
-                            ui.colored_label(ui.visuals().error_fg_color, &self.handwriting.error);
-                        }
-                        if self.handwriting.result.is_empty() {
-                            return;
-                        }
-                        ui.separator();
-                        ui.strong("Review transcription");
-                        ui.label(
-                            RichText::new(
-                                "Compare uncertain words, equations, and units with the image.",
-                            )
-                            .weak(),
-                        );
-                        ui.horizontal(|ui| {
-                            ui.selectable_value(&mut self.handwriting.preview_result, false, "Markdown");
-                            ui.selectable_value(&mut self.handwriting.preview_result, true, "Preview");
-                        });
-                        if self.handwriting.preview_result {
-                            crate::theme::card(ui, 10).show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                crate::notes::markdown(ui, &self.handwriting.result);
-                            });
-                        } else {
-                            ui.add(
-                                egui::TextEdit::multiline(&mut self.handwriting.result)
-                                    .font(egui::TextStyle::Monospace)
-                                    .desired_width(f32::INFINITY)
-                                    .desired_rows(7),
-                            );
-                        }
-                        // Check the transcribed working before it goes into a note.
-                        let doc = crate::document::Document::parse(&self.handwriting.result);
-                        let (findings, equations) = doc.step_report();
-                        if let Some(first) = findings.first() {
-                            ui.horizontal_wrapped(|ui| {
-                                crate::widgets::inline_icon(
-                                    ui,
-                                    crate::widgets::Icon::Warning,
-                                    crate::theme::IMPORTANT,
-                                );
-                                ui.label(RichText::new("Step check:").strong());
-                                ui.label(&first.hint);
-                            })
-                            .response
-                            .on_hover_text(&first.why);
-                        } else if equations {
-                            ui.label(
-                                RichText::new("Step check: no slips found in the equations.")
-                                    .small()
-                                    .weak(),
-                            );
-                        }
-                        ui.horizontal_wrapped(|ui| {
-                            if ui.button("Copy Markdown").clicked() {
-                                ctx.copy_text(self.handwriting.result.clone());
-                            }
-                            if ui
-                                .add_enabled(
-                                    self.can_replace_editor(),
-                                    egui::Button::new("New note"),
-                                )
-                                .clicked()
-                            {
-                                self.open_note(0);
-                                self.editor.title = "Handwritten notes".into();
-                                self.editor.content = self.handwriting.result.clone();
-                                self.reader.editing = false;
-                                self.focus_title = false;
-                                self.changed();
-                                self.handwriting.open = false;
-                            }
-                            let insert = self.has_editor
-                                && !self.deleting_note
-                                && self.editor.content.len() + self.handwriting.result.len() + 25
-                                    <= MAX_TEXT;
-                            if ui
-                                .add_enabled(insert, egui::Button::new("Append to current note"))
-                                .on_hover_text(&self.editor.title)
-                                .clicked()
-                            {
-                                self.editor.content.push_str("\n\n## Handwritten notes\n\n");
-                                self.editor.content.push_str(&self.handwriting.result);
-                                self.page = Page::Notes;
-                                self.changed();
-                                self.handwriting.open = false;
-                            }
-                        });
+        ui.label(
+            RichText::new(
+                "Turn a photo, canvas ink or what you wrote on a note into Markdown, LaTeX equations and CircuiTikZ circuits. Local AI runs offline on this computer.",
+            )
+            .weak(),
+        );
+        ui.add_space(10.);
+        egui::ScrollArea::vertical()
+            .id_salt("handwriting-page")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let width = ui.available_width().min(1320.);
+                if width < 820. {
+                    ui.set_max_width(width);
+                    self.handwriting_source(ui);
+                    ui.add_space(12.);
+                    self.handwriting_review(ui);
+                    return;
+                }
+                ui.horizontal_top(|ui| {
+                    let side = (width * 0.42).floor();
+                    let column = egui::Layout::top_down(egui::Align::Min);
+                    ui.allocate_ui_with_layout(egui::vec2(side, 0.), column, |ui| {
+                        ui.set_width(side);
+                        self.handwriting_source(ui);
                     });
+                    ui.add_space(12.);
+                    let rest = width - side - 12. - ui.spacing().item_spacing.x * 2.;
+                    ui.allocate_ui_with_layout(egui::vec2(rest, 0.), column, |ui| {
+                        ui.set_width(rest);
+                        self.handwriting_review(ui);
+                    });
+                });
             });
-        self.handwriting.open &= open;
+    }
+
+    /// The page to read and how to read it.
+    fn handwriting_source(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        crate::theme::card(ui, 16).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.strong("Source");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let idle = self.handwriting.worker.is_none();
+                    if ui
+                        .add_enabled(idle, egui::Button::new("Choose photo"))
+                        .clicked()
+                        && let Some(path) = rfd::FileDialog::new()
+                            .add_filter("Image", &["png", "jpg", "jpeg"])
+                            .pick_file()
+                    {
+                        self.handwriting.prepare(&ctx, Source::Photo(path));
+                    }
+                    let ink = idle && !self.board.strokes.is_empty();
+                    if ui
+                        .add_enabled(ink, egui::Button::new("Use canvas ink"))
+                        .on_disabled_hover_text("Draw on the Canvas page first")
+                        .clicked()
+                    {
+                        self.capture_canvas_ink(&ctx);
+                    }
+                });
+            });
+            ui.add_space(6.);
+            let size = egui::vec2(ui.available_width(), 300.);
+            if let Some(preview) = &self.handwriting.preview {
+                let image = preview.size_vec2();
+                let scale = (size.y / image.y).min(size.x / image.x).min(1.);
+                ui.vertical_centered(|ui| {
+                    ui.add(
+                        egui::Image::new(preview)
+                            .fit_to_exact_size(image * scale)
+                            .alt_text("Source handwriting"),
+                    );
+                });
+            } else {
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(size.x, 170.), egui::Sense::hover());
+                let weak = ui.visuals().weak_text_color();
+                crate::widgets::dashed_rect(ui.painter(), rect.shrink(1.), weak);
+                ui.painter().text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "Choose a photo, or draw on the canvas and capture it",
+                    egui::FontId::proportional(13.),
+                    weak,
+                );
+            }
+            ui.add_space(8.);
+            self.recognition_controls(ui, &ctx);
+            if !self.handwriting.error.is_empty() {
+                ui.colored_label(ui.visuals().error_fg_color, &self.handwriting.error);
+            }
+        });
+    }
+
+    /// The transcription, to compare with the source before it goes into a note.
+    fn handwriting_review(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        crate::theme::card(ui, 16).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.strong("Review transcription");
+            if self.handwriting.result.is_empty() {
+                ui.label(
+                    RichText::new("The recognized text appears here, ready to check and correct.")
+                        .weak(),
+                );
+                return;
+            }
+            ui.label(
+                RichText::new("Compare uncertain words, equations, and units with the image.")
+                    .weak(),
+            );
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut self.handwriting.preview_result, false, "Markdown");
+                ui.selectable_value(&mut self.handwriting.preview_result, true, "Preview");
+            });
+            if self.handwriting.preview_result {
+                crate::theme::card(ui, 10).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    crate::notes::markdown(ui, &self.handwriting.result);
+                });
+            } else {
+                ui.add(
+                    egui::TextEdit::multiline(&mut self.handwriting.result)
+                        .font(egui::TextStyle::Monospace)
+                        .desired_width(f32::INFINITY)
+                        .desired_rows(12),
+                );
+            }
+            // Check the transcribed working before it goes into a note.
+            let doc = crate::document::Document::parse(&self.handwriting.result);
+            let (findings, equations) = doc.step_report();
+            if let Some(first) = findings.first() {
+                ui.horizontal_wrapped(|ui| {
+                    crate::widgets::inline_icon(
+                        ui,
+                        crate::widgets::Icon::Warning,
+                        crate::theme::IMPORTANT,
+                    );
+                    ui.label(RichText::new("Step check:").strong());
+                    ui.label(&first.hint);
+                })
+                .response
+                .on_hover_text(&first.why);
+            } else if equations {
+                ui.label(
+                    RichText::new("Step check: no slips found in the equations.")
+                        .small()
+                        .weak(),
+                );
+            }
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add_enabled(self.can_replace_editor(), egui::Button::new("New note"))
+                    .clicked()
+                {
+                    self.open_note(0);
+                    self.editor.title = "Handwritten notes".into();
+                    self.editor.content = self.handwriting.result.clone();
+                    self.reader.editing = false;
+                    self.focus_title = false;
+                    self.changed();
+                }
+                let insert = self.has_editor
+                    && !self.deleting_note
+                    && self.editor.content.len() + self.handwriting.result.len() + 25 <= MAX_TEXT;
+                if ui
+                    .add_enabled(insert, egui::Button::new("Append to current note"))
+                    .on_hover_text(&self.editor.title)
+                    .clicked()
+                {
+                    self.editor.content.push_str("\n\n## Handwritten notes\n\n");
+                    self.editor.content.push_str(&self.handwriting.result);
+                    self.page = Page::Notes;
+                    self.changed();
+                }
+                if ui.button("Copy Markdown").clicked() {
+                    ctx.copy_text(self.handwriting.result.clone());
+                }
+            });
+        });
     }
 }
 

@@ -37,7 +37,7 @@ pub struct Learning {
     pub availability: crate::study_availability::AvailabilityEditor,
     pub manage_cards: bool,
     resource_query: String,
-    resources_open: bool,
+    pub(crate) resources_open: bool,
     pub(crate) remove: Option<(StudyItem, String)>,
     pub coach: crate::coach::Coach,
 }
@@ -650,178 +650,127 @@ impl App {
         }));
     }
 
-    pub fn study_dialogs(&mut self, ctx: &egui::Context) {
-        self.citation_lookup_window(ctx);
-        self.move_study_dialog(ctx);
-        if self.learning.resources_open && !self.learning.selected.is_empty() {
-            self.study_resources_window(ctx);
-        }
-        if self.learning.manage_cards {
-            self.card_library(ctx);
-        }
-        if let Some((item, name)) = self.learning.remove.clone() {
-            egui::Window::new("Remove study item?").collapsible(false).resizable(false).show(ctx, |ui| {
-                ui.label(name);
-                if matches!(&item, StudyItem::Workspace(_)) {
-                    ui.label("Readings and planned blocks in this workspace will be removed. Source notes and recorded focus sessions stay available.");
-                }
-                ui.horizontal(|ui| {
-                    if ui.button("Cancel").clicked() {
-                        self.learning.remove = None;
-                    }
-                    if ui.button("Remove").clicked() {
-                        if let StudyItem::Workspace(id) = &item && *id == self.learning.selected {
-                            self.learning.selected.clear();
-                            self.learning.resources_open = false;
-                            self.learning.note_ids.clear();
-                        }
-                        self.send(Command::RemoveStudyItem(item));
-                        self.learning.remove = None;
-                    }
-                });
-            });
-        }
-    }
-
-    fn move_study_dialog(&mut self, ctx: &egui::Context) {
+    /// Gives a planned block a new date.
+    pub(crate) fn move_study_block(&mut self, ui: &mut egui::Ui) {
         let Some(request) = self.learning.block_move.as_mut() else {
             return;
         };
-        let mut open = true;
         let mut submitted = None;
         let pending = self.pending_forms.contains(&FormKind::MoveStudyBlock)
             || self.pending_forms.contains(&FormKind::StudyAvailability);
         let availability = &self.workspace.study_availability;
-        egui::Window::new("Move study block")
-            .open(&mut open)
-            .collapsible(false)
-            .show(ctx, |ui| {
-                if let Some(step) = self
-                    .workspace
-                    .study_steps
-                    .iter()
-                    .find(|step| step.id == request.id)
-                {
-                    ui.strong(&step.title);
-                    ui.label(format!(
-                        "{} minutes · Planned for {}",
-                        step.minutes, step.date
-                    ));
-                    let deadline = linked_deadline(step, &self.workspace.deadlines)
-                        .or_else(|| local_day(&step.target_end));
-                    if let Some(deadline) = deadline {
-                        ui.label(format!("Schedule before {}", deadline.format("%b %-d, %Y")));
-                    }
+        if let Some(step) = self
+            .workspace
+            .study_steps
+            .iter()
+            .find(|step| step.id == request.id)
+        {
+            ui.strong(&step.title);
+            ui.label(format!(
+                "{} minutes · Planned for {}",
+                step.minutes, step.date
+            ));
+            let deadline = linked_deadline(step, &self.workspace.deadlines)
+                .or_else(|| local_day(&step.target_end));
+            if let Some(deadline) = deadline {
+                ui.label(format!("Schedule before {}", deadline.format("%b %-d, %Y")));
+            }
+        }
+        ui.add_enabled_ui(!pending, |ui| {
+            ui.label("New study date");
+            ui.add(crate::widgets::field(&mut request.date).hint_text("YYYY-MM-DD"));
+            if availability.enabled {
+                if let Ok(day) = NaiveDate::parse_from_str(request.date.trim(), "%Y-%m-%d") {
+                    let key = day.to_string();
+                    let used = self
+                        .workspace
+                        .study_steps
+                        .iter()
+                        .filter(|step| !step.completed && step.id != request.id && step.date == key)
+                        .map(|step| step.minutes.max(0))
+                        .fold(0_i64, i64::saturating_add);
+                    let free = (availability.budget_on(day, request.budget) - used).max(0);
+                    ui.label(format!("{free} minutes available on this date"));
                 }
-                ui.add_enabled_ui(!pending, |ui| {
-                    ui.label("New study date");
-                    ui.add(crate::widgets::field(&mut request.date).hint_text("YYYY-MM-DD"));
-                    if availability.enabled {
-                        if let Ok(day) = NaiveDate::parse_from_str(request.date.trim(), "%Y-%m-%d")
-                        {
-                            let key = day.to_string();
-                            let used = self
-                                .workspace
-                                .study_steps
-                                .iter()
-                                .filter(|step| {
-                                    !step.completed && step.id != request.id && step.date == key
-                                })
-                                .map(|step| step.minutes.max(0))
-                                .fold(0_i64, i64::saturating_add);
-                            let free = (availability.budget_on(day, request.budget) - used).max(0);
-                            ui.label(format!("{free} minutes available on this date"));
-                        }
-                    } else {
-                        ui.add(
-                            egui::DragValue::new(&mut request.budget)
-                                .range(15..=480)
-                                .suffix(" min/day"),
-                        );
-                    }
-                    if ui.button("Save date").clicked() {
-                        submitted = Some(request.clone());
-                    }
-                });
-            });
+            } else {
+                ui.add(
+                    egui::DragValue::new(&mut request.budget)
+                        .range(15..=480)
+                        .suffix(" min/day"),
+                );
+            }
+            if ui.button("Save date").clicked() {
+                submitted = Some(request.clone());
+            }
+        });
         if let Some(request) = submitted {
             self.submit_form(Form::MoveStudyBlock(request));
-        } else if !open {
-            self.learning.block_move = None;
         }
     }
 
-    fn study_resources_window(&mut self, ctx: &egui::Context) {
-        let mut open = true;
+    /// Notes, deadlines and sessions that belong to the study workspace.
+    pub(crate) fn study_links(&mut self, ui: &mut egui::Ui) {
         let mut change = None;
-        egui::Window::new("Linked study items")
-            .open(&mut open)
-            .default_width(500.)
-            .show(ctx, |ui| {
-                ui.add(
-                    crate::widgets::field(&mut self.learning.resource_query)
-                        .hint_text("Filter linked items"),
-                );
-                let query = self.learning.resource_query.to_lowercase();
-                let matches = |text: &str| text.to_lowercase().contains(&query);
-                egui::ScrollArea::vertical()
-                    .max_height(420.)
-                    .show(ui, |ui| {
-                        ui.collapsing("Notes", |ui| {
-                            for note in self
-                                .workspace
-                                .notes
-                                .iter()
-                                .filter(|note| matches(&note.title))
-                            {
-                                let mut linked = self.learning.note_ids.contains(&note.id);
-                                if ui.checkbox(&mut linked, &note.title).changed() {
-                                    change = Some((StudyLink::Note(note.id), linked));
-                                }
-                            }
-                        });
-                        ui.collapsing("Deadlines", |ui| {
-                            for deadline in self
-                                .workspace
-                                .deadlines
-                                .iter()
-                                .filter(|deadline| matches(&deadline.title))
-                            {
-                                let mut linked =
-                                    self.learning.resources.deadlines.contains(&deadline.id);
-                                if ui.checkbox(&mut linked, &deadline.title).changed() {
-                                    change =
-                                        Some((StudyLink::Deadline(deadline.id.clone()), linked));
-                                }
-                            }
-                        });
-                        ui.collapsing("Recent focus sessions", |ui| {
-                            for session in self
-                                .learning
-                                .resources
-                                .recent_sessions
-                                .iter()
-                                .filter(|session| matches(&session.title) || matches(&session.date))
-                            {
-                                let mut linked =
-                                    self.learning.resources.sessions.contains(&session.id);
-                                if ui
-                                    .checkbox(
-                                        &mut linked,
-                                        format!(
-                                            "{} · {} · {} min",
-                                            session.date, session.title, session.minutes
-                                        ),
-                                    )
-                                    .changed()
-                                {
-                                    change = Some((StudyLink::Session(session.id), linked));
-                                }
-                            }
-                        });
-                    });
+        ui.add(
+            crate::widgets::field(&mut self.learning.resource_query)
+                .hint_text("Filter linked items")
+                .desired_width(f32::INFINITY),
+        );
+        let query = self.learning.resource_query.to_lowercase();
+        let matches = |text: &str| text.to_lowercase().contains(&query);
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.collapsing("Notes", |ui| {
+                    for note in self
+                        .workspace
+                        .notes
+                        .iter()
+                        .filter(|note| matches(&note.title))
+                    {
+                        let mut linked = self.learning.note_ids.contains(&note.id);
+                        if ui.checkbox(&mut linked, &note.title).changed() {
+                            change = Some((StudyLink::Note(note.id), linked));
+                        }
+                    }
+                });
+                ui.collapsing("Deadlines", |ui| {
+                    for deadline in self
+                        .workspace
+                        .deadlines
+                        .iter()
+                        .filter(|deadline| matches(&deadline.title))
+                    {
+                        let mut linked = self.learning.resources.deadlines.contains(&deadline.id);
+                        if ui.checkbox(&mut linked, &deadline.title).changed() {
+                            change = Some((StudyLink::Deadline(deadline.id.clone()), linked));
+                        }
+                    }
+                });
+                ui.collapsing("Recent focus sessions", |ui| {
+                    for session in self
+                        .learning
+                        .resources
+                        .recent_sessions
+                        .iter()
+                        .filter(|session| matches(&session.title) || matches(&session.date))
+                    {
+                        let mut linked = self.learning.resources.sessions.contains(&session.id);
+                        if ui
+                            .checkbox(
+                                &mut linked,
+                                format!(
+                                    "{} · {} · {} min",
+                                    session.date, session.title, session.minutes
+                                ),
+                            )
+                            .changed()
+                        {
+                            change = Some((StudyLink::Session(session.id), linked));
+                        }
+                    }
+                });
             });
-        self.learning.resources_open = open;
         if let Some((target, linked)) = change {
             self.send(Command::LinkStudyItem {
                 workspace: self.learning.selected.clone(),
@@ -831,65 +780,87 @@ impl App {
         }
     }
 
-    fn card_library(&mut self, ctx: &egui::Context) {
-        let mut open = true;
+    /// Every recall card, with an editor for the chosen one.
+    pub(crate) fn card_library(&mut self, ui: &mut egui::Ui) {
+        let cards: Vec<&Card> = self
+            .workspace
+            .cards
+            .iter()
+            .filter(|card| {
+                self.learning
+                    .recall_workspace
+                    .as_ref()
+                    .is_none_or(|project| card.workspace_id.as_ref() == Some(project))
+            })
+            .collect();
+        if cards.is_empty() {
+            ui.label(RichText::new("No cards here yet. Create one on the page.").weak());
+            return;
+        }
+        let editing = self.learning.card_edit.as_ref().map(|card| card.id.clone());
         let mut edit = None;
-        egui::Window::new("Manage recall cards")
-            .open(&mut open)
-            .default_width(490.)
-            .show(ctx, |ui| {
-                egui::ScrollArea::vertical()
-                    .max_height(190.)
-                    .show(ui, |ui| {
-                        for card in self.workspace.cards.iter().filter(|card| {
-                            self.learning
-                                .recall_workspace
-                                .as_ref()
-                                .is_none_or(|project| card.workspace_id.as_ref() == Some(project))
-                        }) {
-                            if ui.link(&card.question).clicked() {
-                                edit = Some(card.clone());
-                            }
-                        }
-                    });
-                if let Some(card) = edit.take() {
-                    self.learning.card_edit = Some(card);
-                }
-                if let Some(card) = &mut self.learning.card_edit {
-                    ui.separator();
-                    ui.add(
-                        egui::TextEdit::multiline(&mut card.question)
-                            .hint_text("Question")
-                            .desired_width(f32::INFINITY),
-                    );
-                    ui.add(
-                        egui::TextEdit::multiline(&mut card.answer)
-                            .hint_text("Answer")
-                            .desired_width(f32::INFINITY),
-                    );
-                    pick_workspace(
-                        ui,
-                        "edit-card-workspace",
-                        &mut card.workspace_id,
-                        &self.workspace.projects,
-                        "No workspace",
-                    );
-                    let id = card.id.clone();
-                    let revision = card.revision;
-                    let title = card.question.clone();
-                    let button = ui.add_enabled(
-                        !self.pending_forms.contains(&FormKind::Card),
-                        egui::Button::new("Save card"),
-                    );
-                    if button.clicked() {
-                        let card = card.clone();
-                        self.submit_form(Form::RecallCard(card));
-                    }
-                    if ui.button("Delete card…").clicked() {
-                        self.learning.remove = Some((StudyItem::Card { id, revision }, title));
+        let room = if editing.is_some() {
+            (ui.available_height() - 320.).max(120.)
+        } else {
+            ui.available_height()
+        };
+        egui::ScrollArea::vertical()
+            .id_salt("card-library")
+            .max_height(room)
+            .auto_shrink([false, editing.is_some()])
+            .show_rows(ui, 30., cards.len(), |ui, rows| {
+                let width = ui.available_width();
+                for card in &cards[rows] {
+                    let selected = editing.as_ref() == Some(&card.id);
+                    if crate::widgets::list_row(ui, selected, &card.question, width).clicked() {
+                        edit = Some((*card).clone());
                     }
                 }
             });
-        self.learning.manage_cards = open;
+        if let Some(card) = edit {
+            self.learning.card_edit = Some(card);
+        }
+        let Some(card) = &mut self.learning.card_edit else {
+            return;
+        };
+        ui.separator();
+        ui.add(
+            egui::TextEdit::multiline(&mut card.question)
+                .hint_text("Question")
+                .desired_rows(3)
+                .desired_width(f32::INFINITY),
+        );
+        ui.add(
+            egui::TextEdit::multiline(&mut card.answer)
+                .hint_text("Answer")
+                .desired_rows(4)
+                .desired_width(f32::INFINITY),
+        );
+        pick_workspace(
+            ui,
+            "edit-card-workspace",
+            &mut card.workspace_id,
+            &self.workspace.projects,
+            "No workspace",
+        );
+        let card = card.clone();
+        ui.horizontal(|ui| {
+            let save = ui.add_enabled(
+                !self.pending_forms.contains(&FormKind::Card),
+                egui::Button::new("Save card"),
+            );
+            if save.clicked() {
+                self.submit_form(Form::RecallCard(card.clone()));
+            }
+            if ui.button("Delete card…").clicked() {
+                self.learning.remove = Some((
+                    StudyItem::Card {
+                        id: card.id.clone(),
+                        revision: card.revision,
+                    },
+                    card.question.clone(),
+                ));
+            }
+        });
     }
 }
